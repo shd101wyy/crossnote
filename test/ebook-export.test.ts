@@ -546,8 +546,8 @@ describe('the eBook export', () => {
 
   // The file type a note names (`export_on_save`) is the extension of the
   // file next to the note, and no part of a path: `pdf/../../x` has the book
-  // written outside the notebook, for calibre makes the path it is given
-  // (#642).
+  // written outside the notebook — the export creates the directory of the
+  // file it is given before calibre is started (#642).
   test.each(['../dropped.txt', 'pdf/../../dropped.txt'])(
     'refuses the file type %s, which is no plain name',
     async (fileType) => {
@@ -587,10 +587,9 @@ describe('the eBook export', () => {
     });
 
     /**
-     * The note, whose front matter begins with `ebook` (its `ebook` block),
-     * exported as an EPUB begun by
-     * a save (`onSave` is the `export_on_save` block) or asked for, and the
-     * configuration that was handed to ebook-convert.
+     * The note, whose front matter begins with its `ebook` block, exported as
+     * an EPUB begun by a save (`onSave` is the `export_on_save` block) or
+     * asked for, and the configuration that was handed to ebook-convert.
      */
     async function exported({
       onSave,
@@ -701,14 +700,37 @@ describe('the eBook export', () => {
       },
     );
 
+    // Given as one word or as a mapping, not as a list, they are left out
+    // the same way: handed as they are, the converter fails on them.
+    test.each([
+      ['a string', 'ebook:\n  title: T\n  args: --pdf-page-size=A4\n'],
+      ['a mapping', 'ebook:\n  title: T\n  args:\n    size: A4\n'],
+    ])(
+      'are not given by an export begun by a save with enableScriptExecution off when they are %s; a warning says so',
+      async (_, ebook) => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          const { given } = await exported({
+            onSave: '  ebook: epub\n',
+            ebook,
+          });
+
+          expect(given).not.toHaveProperty('args');
+          expect(warn).toHaveBeenCalledTimes(1);
+        } finally {
+          warn.mockRestore();
+        }
+      },
+    );
+
     // Nothing is left out of what has no `args`, and a note whose `ebook` is
     // not a configuration at all is exported as it was.
     test.each([
-      ['no args', 'ebook:\n  title: T\n'],
-      ['args that are empty', 'ebook:\n  title: T\n  args: []\n'],
-      ['not a configuration', 'ebook: true\n'],
+      ['has no args', 'ebook:\n  title: T\n'],
+      ['has args that are empty', 'ebook:\n  title: T\n  args: []\n'],
+      ['is no configuration', 'ebook: true\n'],
     ])(
-      'makes the export of a save without a warning when the ebook block has %s',
+      'makes the export of a save without a warning when the ebook block %s',
       async (_, ebook) => {
         const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
         try {
