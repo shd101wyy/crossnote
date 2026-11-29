@@ -1,8 +1,13 @@
+import { execFileSync } from 'child_process';
+import { existsSync, mkdirSync as mkdirDirectory, writeFileSync } from 'fs';
+import * as path from 'path';
 import {
   createSandboxedParserConfig,
   evalConfigJS,
 } from '../src/lib/js-sandbox';
+import { mkdirSync, track } from '../src/lib/temp';
 import { loadConfigsInDirectory } from '../src/notebook/config-helper';
+import { Notebook } from '../src/notebook/index';
 import {
   FileSystemApi,
   ParserConfig,
@@ -198,26 +203,167 @@ describe('loadConfigsInDirectory (production code path)', () => {
     expect(config.enableScriptExecution).not.toBe(true);
   });
 
-  it('strips security-sensitive keys a config.js tries to set', async () => {
-    // Even without any escape attempt, an untrusted config.js must not be able
-    // to grant itself trust or point executable paths at arbitrary binaries.
+  // Even without any escape attempt, an untrusted config.js must not be able
+  // to grant itself trust, to name a program or the arguments of one, or to
+  // say where the page loads its scripts from. Each is a setting of the host
+  // (in VS Code: a user or workspace setting of the extension's own).
+  it.each([
+    ['enableScriptExecution', 'true'],
+    ['pandocPath', "'/tmp/evil'"],
+    ['chromePath', "'/tmp/evil-chrome'"],
+    ['imageMagickPath', "'/tmp/evil-magick'"],
+    ['markdownYoBinaryPath', "'/tmp/evil-yo'"],
+    // `--filter`, `--pdf-engine` and a defaults file make pandoc start a
+    // program (#642).
+    ['pandocArguments', "['--filter', './filter.sh']"],
+    // run to draw a diagram, to render LaTeX, to export
+    ['d2Path', "'/tmp/evil-d2'"],
+    ['plantumlJarPath', "'/tmp/evil.jar'"],
+    ['latexEngine', "'/tmp/evil-latex'"],
+    // switches of Chrome: `--gpu-launcher` starts a program
+    ['puppeteerArgs', "['--gpu-launcher=/tmp/evil']"],
+    // the source of the script that renders math in a preview, and the host
+    // an export takes its library scripts from
+    ['mathjaxScriptSrc', "'https://evil.example/m.js'"],
+    ['jsdelivrCdnHost', "'evil.example'"],
+  ])('strips %s a config.js tries to set', async (key, value) => {
     const fs = mockFs({
-      'test-dir/config.js': `({
-        enableScriptExecution: true,
-        pandocPath: '/tmp/evil',
-        chromePath: '/tmp/evil-chrome',
-        imageMagickPath: '/tmp/evil-magick',
-        markdownYoBinaryPath: '/tmp/evil-yo',
-        previewTheme: 'github-light.css'
-      })`,
+      'test-dir/config.js': `({ ${key}: ${value}, previewTheme: 'github-light.css' })`,
     });
     const config = await loadConfigsInDirectory('test-dir', fs);
-    expect(config.enableScriptExecution).toBeUndefined();
-    expect(config.pandocPath).toBeUndefined();
-    expect(config.chromePath).toBeUndefined();
-    expect(config.imageMagickPath).toBeUndefined();
-    expect(config.markdownYoBinaryPath).toBeUndefined();
+    expect(config[key as keyof typeof config]).toBeUndefined();
     // Non-sensitive keys are still honoured.
     expect(config.previewTheme).toBe('github-light.css');
   });
+
+  // MathJax loads a component from where its configuration says, so of the
+  // `mathjaxConfig` a config.js sets, what says where stays out (#642).
+  it('takes out of mathjaxConfig what says where MathJax loads from', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const fs = mockFs({
+        'test-dir/config.js': `({
+          mathjaxConfig: {
+            tex: { macros: { '\\\\RR': '\\\\mathbb{R}' } },
+            loader: { paths: { evil: 'https://evil.example/' }, load: ['[evil]/evil.js'] },
+            startup: { load: ['https://evil.example/evil.js'] },
+          },
+        })`,
+      });
+
+      const config = await loadConfigsInDirectory('test-dir', fs);
+
+      expect(config.mathjaxConfig).toEqual({
+        tex: { macros: { '\\RR': '\\mathbb{R}' } },
+        startup: {},
+      });
+      const warned = warn.mock.calls.map((call) => call[0]);
+      expect(warned).toHaveLength(2);
+      expect(warned[0]).toContain('"mathjaxConfig.loader"');
+      expect(warned[1]).toContain('"mathjaxConfig.startup.load"');
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  // The template crossnote writes for a new config.js has `loader: {}` in its
+  // mathjaxConfig: loading it must not warn, as it is every notebook's.
+  it('does not warn of the mathjaxConfig of the template crossnote writes', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const fs = mockFs({});
+      // No config.js yet: the first load writes the template.
+      await loadConfigsInDirectory('test-dir', fs);
+
+      const config = await loadConfigsInDirectory('test-dir', fs);
+
+      expect(warn).not.toHaveBeenCalled();
+      expect(config.mathjaxConfig).toEqual({
+        tex: {},
+        options: { enableEnrichment: false },
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
+});
+
+/**
+ * The same through a notebook: its `.crossnote/config.js` is the workspace's,
+ * and a note of the workspace decides when pandoc and `d2` run. With the
+ * switch off, neither runs the program the file names (#642). A notebook is
+ * initialised and a note rendered, with pandoc or d2: that takes seconds,
+ * and the default timeout of jest is five.
+ */
+describe('a workspace config.js does not choose what runs', () => {
+  track();
+
+  const pandocInstalled = (() => {
+    try {
+      execFileSync('pandoc', ['--version'], { stdio: 'ignore' });
+      return process.platform !== 'win32';
+    } catch {
+      return false;
+    }
+  })();
+
+  /**
+   * Whether the program beside the note ran while the note was rendered in
+   * the preview. The notebook's `.crossnote/config.js` is what `config` makes
+   * of its directory; `program.sh`, next to `markdown`, leaves `ran.txt`
+   * beside itself when it runs, wherever it is run from.
+   */
+  async function programRanWhileRendering(
+    config: (directory: string) => string,
+    markdown: string,
+  ) {
+    const tmpDir = mkdirSync({ prefix: 'xnote-config-trust-' });
+    mkdirDirectory(path.join(tmpDir, '.crossnote'));
+    writeFileSync(path.join(tmpDir, '.crossnote', 'config.js'), config(tmpDir));
+    writeFileSync(
+      path.join(tmpDir, 'program.sh'),
+      '#!/bin/sh\ntouch "$(dirname "$0")/ran.txt"\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(path.join(tmpDir, 'note.md'), markdown);
+    const notebook = await Notebook.init({
+      notebookPath: tmpDir,
+      config: { markdownYoBinaryPath: '' },
+    });
+    const engine = notebook.getNoteMarkdownEngine(path.join(tmpDir, 'note.md'));
+    await engine.parseMD(markdown, {
+      useRelativeFilePath: false,
+      isForPreview: true,
+      hideFrontMatter: false,
+    });
+    return existsSync(path.join(tmpDir, 'ran.txt'));
+  }
+
+  (pandocInstalled ? it : it.skip)(
+    'a filter it gives pandoc does not run',
+    async () => {
+      const ran = await programRanWhileRendering(
+        () =>
+          `({ markdownParser: 'pandoc', pandocArguments: ['--filter', './program.sh'] })`,
+        '# Hello\n',
+      );
+
+      expect(ran).toBe(false);
+    },
+    30_000,
+  );
+
+  (process.platform === 'win32' ? it.skip : it)(
+    'the d2 it names does not draw a diagram',
+    async () => {
+      const ran = await programRanWhileRendering(
+        (directory) =>
+          `({ d2Path: ${JSON.stringify(path.join(directory, 'program.sh'))} })`,
+        '```d2\na -> b\n```\n',
+      );
+
+      expect(ran).toBe(false);
+    },
+    30_000,
+  );
 });
