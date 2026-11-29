@@ -2875,7 +2875,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
    *    html: true
    *    prince: true
    *    puppeteer | chrome: true  // or pdf | jpeg | png
-   *    pandoc: true
+   *    pandoc: true   // with `enableScriptExecution` on only
    *    ebook: true      // or epub | pdf | html | mobi
    * ---
    * @param data
@@ -2921,10 +2921,21 @@ sidebarTOCBtn.addEventListener('click', function(event) {
           });
         }
       } else if (!isWeb && exporter === 'pandoc') {
-        this.exportBeganBySave(
-          'pandoc',
-          this.pandocExport({ openFileAfterGeneration: false }),
-        );
+        // The export options of a note choose the programs pandoc runs — its
+        // `latex_engine`, the `pandoc_args` of its front matter — so a save
+        // starts this export only for a notebook with `enableScriptExecution`
+        // on (#642). An export asked for is the user's own decision.
+        if (this.notebook.config.enableScriptExecution) {
+          this.exportBeganBySave(
+            'pandoc',
+            this.pandocExport({ openFileAfterGeneration: false }),
+          );
+        } else {
+          console.warn(
+            `[crossnote] the pandoc export of ${this.filePath} on save was not started: ` +
+              'the options of a note choose the programs pandoc runs, which takes enableScriptExecution.',
+          );
+        }
       } else if (!isWeb && exporter === 'ebook') {
         const fileTypes = data[exporter];
         if (fileTypes === true) {
@@ -3612,7 +3623,16 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     if (this.notebook.config.markdownParser === 'pandoc') {
       // pandoc
       try {
-        let args = (yamlConfig['pandoc_args'] || []) as string[];
+        // The `pandoc_args` of a note are given to pandoc as they are
+        // written, and pandoc has arguments that run a program: `--filter`,
+        // `--pdf-engine`, a defaults file. A note may run a program only when
+        // `enableScriptExecution` is on, as a code chunk does (#642). The
+        // `pandocArguments` of the notebook are the workspace's own.
+        let args = (
+          this.notebook.config.enableScriptExecution
+            ? yamlConfig['pandoc_args']
+            : []
+        ) as string[];
         if (!(args instanceof Array)) {
           args = [];
         }
