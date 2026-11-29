@@ -204,7 +204,6 @@ export interface NotebookConfig {
    * {
    *   tex: {},
    *   options: {},
-   *   loader: {},
    * }
    */
   mathjaxConfig: JsonObject;

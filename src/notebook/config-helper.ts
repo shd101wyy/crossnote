@@ -3,6 +3,7 @@ import * as less from 'less';
 import * as path from 'path';
 import { resolveRelativeCssUrls } from '../lib/css-urls';
 import { createSandboxedParserConfig, evalConfigJS } from '../lib/js-sandbox';
+import { mathJaxConfigOfAConfigFile } from '../markdown-engine/mathjax-config';
 import {
   FileSystemApi,
   NotebookConfig,
@@ -18,10 +19,19 @@ import {
  * Config keys that a workspace-provided `.crossnote/config.js` must NOT be able
  * to set, because they control code execution or which executables are spawned.
  * Letting an untrusted repository set these would let it grant itself trust
- * (`enableScriptExecution`) or point an executable path at an arbitrary binary,
- * re-introducing the very RCE that sandboxing `config.js` is meant to close.
- * These settings are only honoured when they come from trusted VS Code
- * settings, not from the workspace file.
+ * (`enableScriptExecution`), point an executable path at an arbitrary binary,
+ * give a program the words that make it start one (`pandocArguments` has
+ * `--filter`, `--pdf-engine` and a defaults file; the switches of Chrome in
+ * `puppeteerArgs` have `--renderer-cmd-prefix`), or name where a page loads its
+ * scripts from — re-introducing the very RCE that sandboxing `config.js` is
+ * meant to close (#642). A note of the workspace decides when `d2`,
+ * `plantuml.jar` and pandoc run, so the paths alone are enough.
+ * `mathjaxConfig` is not a key of the list, as most of it is harmless: what
+ * says where MathJax loads from is taken out of it
+ * (`mathJaxConfigOfAConfigFile`).
+ * They are honoured from the settings of VS Code only, not from a
+ * `config.js` — the workspace's, or the user's own in their config
+ * directory, which this function reads the same way.
  */
 const SECURITY_SENSITIVE_CONFIG_KEYS: readonly (keyof NotebookConfig)[] = [
   'enableScriptExecution',
@@ -29,6 +39,13 @@ const SECURITY_SENSITIVE_CONFIG_KEYS: readonly (keyof NotebookConfig)[] = [
   'pandocPath',
   'imageMagickPath',
   'markdownYoBinaryPath',
+  'pandocArguments',
+  'latexEngine',
+  'd2Path',
+  'plantumlJarPath',
+  'puppeteerArgs',
+  'mathjaxScriptSrc',
+  'jsdelivrCdnHost',
 ];
 
 /**
@@ -43,10 +60,22 @@ function stripSensitiveConfigKeys(
     if (key in sanitized) {
       delete sanitized[key];
       console.warn(
-        `crossnote: ignoring "${key}" set in .crossnote/config.js — this ` +
-          `setting can only be configured via trusted editor settings.`,
+        `crossnote: ignoring "${key}" set in .crossnote/config.js — it ` +
+          `decides what runs or what is loaded, and a config.js is not ` +
+          `trusted with it; it can be set in the settings of the editor.`,
       );
     }
+  }
+  if (sanitized.mathjaxConfig) {
+    sanitized.mathjaxConfig = mathJaxConfigOfAConfigFile(
+      sanitized.mathjaxConfig,
+      (path) =>
+        console.warn(
+          `crossnote: ignoring "${path}" set in .crossnote/config.js — it ` +
+            `names where MathJax gets a component or a font from, or is a ` +
+            `section of it that is not read from a config.js.`,
+        ),
+    ) as NotebookConfig['mathjaxConfig'];
   }
   return sanitized;
 }

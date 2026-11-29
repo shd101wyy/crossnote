@@ -77,9 +77,11 @@ export async function createConfigContext(
  *
  * with `globalCss` concatenated and, in vscode mode, `previewTheme` always
  * taken from VS Code settings (the extension resolves light/dark variants
- * there before the merge). Sensitive keys stripped from workspace config.js
- * evaluation by the sandbox can therefore only come from the user-owned
- * layers.
+ * there before the merge). The keys that decide what runs or what is loaded
+ * are taken out of both `config.js` layers by the loader
+ * (`SECURITY_SENSITIVE_CONFIG_KEYS`), so in vscode mode they can only come
+ * from VS Code settings — and in standalone mode there is nowhere to set
+ * them.
  */
 export async function loadServerConfig(
   context: ServerConfigContext,
