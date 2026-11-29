@@ -141,9 +141,9 @@ const MATHJAX_SECTIONS = new Set([
  * The keys that say where MathJax gets something from. It loads its
  * components — extensions, fonts, the speech engine — from where its
  * configuration says: `loader` holds the places, `load`, `packages` and
- * `bases` name components, `font` a font package, and `fontPath`,
- * `fontURL` and `dynamicPrefix` directories; and a component whose name
- * carries no `[prefix]` is a URL as it is written.
+ * `bases` name components, `font`, `fontData` and `fontExtensions` a font
+ * package, and `fontPath`, `fontURL` and `dynamicPrefix` directories; and a
+ * component whose name carries no `[prefix]` is a URL as it is written.
  */
 const MATHJAX_KEYS_OF_A_SOURCE = new Set([
   'loader',
@@ -154,6 +154,8 @@ const MATHJAX_KEYS_OF_A_SOURCE = new Set([
   'packages',
   'bases',
   'font',
+  'fontData',
+  'fontExtensions',
   'fontPath',
   'fontURL',
   'dynamicPrefix',
@@ -166,6 +168,14 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
+/** An empty object or list: nothing was set, as in the `loader: {}` of the template. */
+function isEmpty(value: unknown): boolean {
+  return (
+    value == null ||
+    (typeof value === 'object' && Object.keys(value).length === 0)
+  );
+}
+
 function withoutKeysOfASource(
   object: Record<string, unknown>,
   at: string,
@@ -174,7 +184,7 @@ function withoutKeysOfASource(
   const kept: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(object)) {
     if (MATHJAX_KEYS_OF_A_SOURCE.has(name)) {
-      onDrop(`${at}.${name}`);
+      drop(value, `${at}.${name}`, onDrop);
     } else {
       kept[name] = value;
     }
@@ -182,18 +192,30 @@ function withoutKeysOfASource(
   return kept;
 }
 
+function drop(
+  value: unknown,
+  at: string,
+  onDrop: (path: string) => void,
+): void {
+  // Nothing set is nothing to warn about: crossnote's own template has
+  // `loader: {}`.
+  if (!isEmpty(value)) {
+    onDrop(at);
+  }
+}
+
 /**
  * The configuration of MathJax as a `config.js` may give it: the sections
  * that choose how math is drawn, without a key that says where MathJax gets
  * something from — at the top of a section, and in what a section holds
- * (`output.chtml.fontURL`, `tex.autoload.packages`). The macros and the
+ * (`tex.autoload.packages`, `chtml.fontURL`). The macros and the
  * environments are looked into by no one: their keys are the names the user
  * gave them, and a macro may well be called `font`.
  *
  * So a workspace's `config.js` cannot have the page load a script from where
  * it says (#642). What a host passes to `Notebook.init` does not come through
  * here: only the file is not trusted with this. `onDrop` is told of each key
- * that is taken out, by its path.
+ * that is taken out and had something in it, by its path.
  */
 export function mathJaxConfigOfAConfigFile(
   mathjaxConfig: unknown,
@@ -206,7 +228,7 @@ export function mathJaxConfigOfAConfigFile(
   for (const [section, value] of Object.entries(mathjaxConfig)) {
     const at = `mathjaxConfig.${section}`;
     if (!MATHJAX_SECTIONS.has(section)) {
-      onDrop(at);
+      drop(value, at, onDrop);
       continue;
     }
     kept[section] = isPlainObject(value)

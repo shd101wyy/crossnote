@@ -48,6 +48,21 @@ describe('the mathjaxConfig a config.js may give', () => {
       ['mathjaxConfig.output.font', 'mathjaxConfig.cjk.font'],
     ],
     [
+      'a font extension, and a font package by its data',
+      {
+        output: {
+          fontExtensions: [`${EVIL}y`],
+          fontData: { NAME: `${EVIL}o` },
+        },
+        chtml: { fontData: { NAME: `${EVIL}z` } },
+      },
+      [
+        'mathjaxConfig.output.fontExtensions',
+        'mathjaxConfig.output.fontData',
+        'mathjaxConfig.chtml.fontData',
+      ],
+    ],
+    [
       'the directories of fonts and of their dynamic files',
       {
         output: {
@@ -69,6 +84,19 @@ describe('the mathjaxConfig a config.js may give', () => {
       { 'mathjax-newcm-font': { fontURL: EVIL }, 'some-extension': { x: 1 } },
       ['mathjaxConfig.mathjax-newcm-font', 'mathjaxConfig.some-extension'],
     ],
+    [
+      'a place, a loader or a source named inside a section',
+      {
+        tex: { paths: { evil: EVIL } },
+        startup: { loader: { load: [] } },
+        options: { source: { evil: EVIL } },
+      },
+      [
+        'mathjaxConfig.tex.paths',
+        'mathjaxConfig.startup.loader',
+        'mathjaxConfig.options.source',
+      ],
+    ],
   ])('takes out %s, and says which', (_, given, dropped) => {
     const paths: string[] = [];
 
@@ -79,6 +107,20 @@ describe('the mathjaxConfig a config.js may give', () => {
     for (const path of dropped) {
       expect(kept).not.toHaveProperty(path.replace(/^mathjaxConfig\./, ''));
     }
+  });
+
+  // crossnote's own template of a `config.js` has `loader: {}`, and so has
+  // every file it wrote: those must not warn on each load.
+  test('says nothing of a key that had nothing in it', () => {
+    const paths: string[] = [];
+
+    const kept = mathJaxConfigOfAConfigFile(
+      { tex: { tags: 'ams' }, options: {}, loader: {}, startup: { load: [] } },
+      (path) => paths.push(path),
+    );
+
+    expect(kept).toEqual({ tex: { tags: 'ams' }, options: {}, startup: {} });
+    expect(paths).toEqual([]);
   });
 
   test.each([
@@ -104,6 +146,8 @@ describe('the mathjaxConfig a config.js may give', () => {
         environments: { font: ['[{', '}]'] },
       },
       options: { enableEnrichment: true, menuSettings: { zoom: 'Click' } },
+      // as MathJax also spells it
+      menusettings: { zoom: 'Click' },
       startup: { typeset: false, elements: ['#x'] },
       output: { scale: 1.2, chtml: { scale: 1.1, mtextInheritFont: true } },
       mml: { forceReparse: true },

@@ -54,6 +54,11 @@ const SOURCES: [string, Record<string, unknown>][] = [
     },
   ],
   ['a component of its own address', { loader: { load: [`${EVIL}evil.js`] } }],
+  ['a font extension', { output: { fontExtensions: [`${EVIL}y`] } }],
+  [
+    'a font package by its data',
+    { output: { fontData: { NAME: `${EVIL}o` } } },
+  ],
 ];
 
 async function open(page: Page, config: Record<string, unknown>) {
@@ -76,7 +81,13 @@ async function open(page: Page, config: Record<string, unknown>) {
   });
   await page.addScriptTag({ url: `${server.url}/mathjax/tex-mml-chtml.js` });
   await page.evaluate(async () => {
-    await (window as unknown as MarkedWindow).MathJax.startup.promise;
+    // A stand-in that is no font package can leave the startup unsettled:
+    // wait for it, but not for good.
+    const MathJax = (window as unknown as MarkedWindow).MathJax;
+    await Promise.race([
+      MathJax.startup.promise,
+      new Promise((resolve) => setTimeout(resolve, 8000)),
+    ]);
   });
   // A component asked for when a formula is met may come after startup.
   await page.waitForTimeout(1500);

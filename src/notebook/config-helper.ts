@@ -72,8 +72,8 @@ function stripSensitiveConfigKeys(
       (path) =>
         console.warn(
           `crossnote: ignoring "${path}" set in .crossnote/config.js — it ` +
-            `says where MathJax loads a component or a font from, and a ` +
-            `config.js is not trusted with that.`,
+            `names where MathJax gets a component or a font from, or is a ` +
+            `section of it that is not read from a config.js.`,
         ),
     ) as NotebookConfig['mathjaxConfig'];
   }

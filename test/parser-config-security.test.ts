@@ -265,14 +265,35 @@ describe('loadConfigsInDirectory (production code path)', () => {
       warn.mockRestore();
     }
   });
+
+  // The template crossnote writes for a new config.js has `loader: {}` in its
+  // mathjaxConfig: loading it must not warn, as it is every notebook's.
+  it('does not warn of the mathjaxConfig of the template crossnote writes', async () => {
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const fs = mockFs({});
+      // No config.js yet: the first load writes the template.
+      await loadConfigsInDirectory('test-dir', fs);
+
+      const config = await loadConfigsInDirectory('test-dir', fs);
+
+      expect(warn).not.toHaveBeenCalled();
+      expect(config.mathjaxConfig).toEqual({
+        tex: {},
+        options: { enableEnrichment: false },
+      });
+    } finally {
+      warn.mockRestore();
+    }
+  });
 });
 
-// A notebook is initialised and a note rendered, with pandoc or d2: these
-// take seconds, and the default timeout of jest is five.
 /**
  * The same through a notebook: its `.crossnote/config.js` is the workspace's,
  * and a note of the workspace decides when pandoc and `d2` run. With the
- * switch off, neither runs the program the file names (#642).
+ * switch off, neither runs the program the file names (#642). A notebook is
+ * initialised and a note rendered, with pandoc or d2: that takes seconds,
+ * and the default timeout of jest is five.
  */
 describe('a workspace config.js does not choose what runs', () => {
   track();
