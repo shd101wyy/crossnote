@@ -115,3 +115,112 @@ export function mathJaxConfigOf(
     },
   };
 }
+
+/**
+ * The sections of the configuration of MathJax that choose how math is
+ * drawn. The others are of packages of its own (`loader`), of a font
+ * package, or of an extension — none of which a `config.js` loads.
+ */
+const MATHJAX_SECTIONS = new Set([
+  'tex',
+  'mml',
+  'options',
+  'startup',
+  'ui',
+  'menuSettings',
+  'menusettings',
+  'output',
+  'svg',
+  'chtml',
+  'cjk',
+  'a11y',
+  'sre',
+]);
+
+/**
+ * The keys that say where MathJax gets something from. It loads its
+ * components — extensions, fonts, the speech engine — from where its
+ * configuration says: `loader` holds the places, `load`, `packages` and
+ * `bases` name components, `font` a font package, and `fontPath`,
+ * `fontURL` and `dynamicPrefix` directories; and a component whose name
+ * carries no `[prefix]` is a URL as it is written.
+ */
+const MATHJAX_KEYS_OF_A_SOURCE = new Set([
+  'loader',
+  'paths',
+  'source',
+  'load',
+  'load_delayed',
+  'packages',
+  'bases',
+  'font',
+  'fontPath',
+  'fontURL',
+  'dynamicPrefix',
+]);
+
+/** The keys of `tex` whose own keys are names the user gives: of macros, of environments. */
+const MATHJAX_NAME_MAPS = new Set(['macros', 'environments', 'textMacros']);
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function withoutKeysOfASource(
+  object: Record<string, unknown>,
+  at: string,
+  onDrop: (path: string) => void,
+): Record<string, unknown> {
+  const kept: Record<string, unknown> = {};
+  for (const [name, value] of Object.entries(object)) {
+    if (MATHJAX_KEYS_OF_A_SOURCE.has(name)) {
+      onDrop(`${at}.${name}`);
+    } else {
+      kept[name] = value;
+    }
+  }
+  return kept;
+}
+
+/**
+ * The configuration of MathJax as a `config.js` may give it: the sections
+ * that choose how math is drawn, without a key that says where MathJax gets
+ * something from — at the top of a section, and in what a section holds
+ * (`output.chtml.fontURL`, `tex.autoload.packages`). The macros and the
+ * environments are looked into by no one: their keys are the names the user
+ * gave them, and a macro may well be called `font`.
+ *
+ * So a workspace's `config.js` cannot have the page load a script from where
+ * it says (#642). What a host passes to `Notebook.init` does not come through
+ * here: only the file is not trusted with this. `onDrop` is told of each key
+ * that is taken out, by its path.
+ */
+export function mathJaxConfigOfAConfigFile(
+  mathjaxConfig: unknown,
+  onDrop: (path: string) => void = () => {},
+): Record<string, unknown> {
+  if (!isPlainObject(mathjaxConfig)) {
+    return {};
+  }
+  const kept: Record<string, unknown> = {};
+  for (const [section, value] of Object.entries(mathjaxConfig)) {
+    const at = `mathjaxConfig.${section}`;
+    if (!MATHJAX_SECTIONS.has(section)) {
+      onDrop(at);
+      continue;
+    }
+    kept[section] = isPlainObject(value)
+      ? Object.fromEntries(
+          Object.entries(withoutKeysOfASource(value, at, onDrop)).map(
+            ([name, held]) => [
+              name,
+              isPlainObject(held) && !MATHJAX_NAME_MAPS.has(name)
+                ? withoutKeysOfASource(held, `${at}.${name}`, onDrop)
+                : held,
+            ],
+          ),
+        )
+      : value;
+  }
+  return kept;
+}
