@@ -121,9 +121,23 @@ describe('normalizeWavedromSource (shd101wyy/vscode-markdown-preview-enhanced#23
 
     it('strips an attribute of several addresses when one of them is such a URL', () => {
       const out = normalizeWavedromSource(
-        '{signal:[{name:["image",{srcset:"a.png 1x, javascript:alert(1) 2x"},"x"],wave:"01"}]}',
+        '{signal:[{name:["image",{srcset:"a.png 1x,javascript:alert(1) 2x",href:"icon.png"},"x"],wave:"01"}]}',
       );
-      expect(out).not.toContain('javascript:');
+      // The attribute is gone; the element and its other attributes stay.
+      expect(JSON.parse(out as string).signal[0].name).toEqual([
+        'image',
+        { href: 'icon.png' },
+        'x',
+      ]);
+    });
+
+    it('keeps an attribute of several ordinary addresses', () => {
+      const out = normalizeWavedromSource(
+        '{signal:[{name:["image",{srcset:"a.png 1x, b.png 2x"},"x"],wave:"01"}]}',
+      );
+      expect(JSON.parse(out as string).signal[0].name[1]).toEqual({
+        srcset: 'a.png 1x, b.png 2x',
+      });
     });
 
     it('drops script label elements with text payloads', () => {

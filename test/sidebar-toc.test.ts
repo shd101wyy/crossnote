@@ -1,7 +1,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { load } from 'cheerio';
-import { isDangerousUrl, URL_ATTRIBUTES } from '../src/lib/dangerous-urls';
+import { hasDangerousAddress } from '../src/lib/dangerous-urls';
 import { mkdirSync, track } from '../src/lib/temp';
 import { MarkdownEngine } from '../src/markdown-engine';
 import { Notebook } from '../src/notebook';
@@ -41,10 +41,7 @@ function threatsOf(html: string): string[] {
       return;
     }
     for (const [name, value] of Object.entries(el.attribs)) {
-      if (
-        URL_ATTRIBUTES.includes(name.toLowerCase()) &&
-        isDangerousUrl(value)
-      ) {
+      if (hasDangerousAddress(name, value)) {
         found.push(`${name}="${value}"`);
       }
     }

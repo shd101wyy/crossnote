@@ -32,14 +32,15 @@ export const URL_ATTRIBUTES = [
 
 /**
  * Attributes whose values are several addresses: `srcset`, an image and a
- * descriptor for each candidate, and `ping`, the addresses a browser tells
- * when a link is followed.
+ * descriptor for each candidate of an `img` or a `source`; `imagesrcset`, the
+ * same on a `link` that preloads an image; and `ping`, the addresses a browser
+ * tells when a link is followed.
  */
-export const URL_LIST_ATTRIBUTES = ['srcset', 'ping'];
+const URL_LIST_ATTRIBUTES = ['srcset', 'imagesrcset', 'ping'];
 
 /**
  * What comes between the addresses of a list of addresses: whitespace, and a
- * comma, which ends the descriptor of a candidate of `srcset` and is where
+ * comma, which ends the descriptor of a candidate of a `srcset` and is where
  * the address of the next begins.
  */
 const BETWEEN_ADDRESSES = /[\s,]+/;
@@ -53,7 +54,7 @@ export function isDangerousUrl(value: string): boolean {
  * True if an address in a value of several addresses uses a scheme that can
  * execute script.
  */
-export function isDangerousUrlList(value: string): boolean {
+function isDangerousUrlList(value: string): boolean {
   return value.split(BETWEEN_ADDRESSES).some(isDangerousUrl);
 }
 
