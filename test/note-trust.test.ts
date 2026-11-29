@@ -17,14 +17,15 @@ jest.mock('less', () => ({
 }));
 
 /**
- * What a note may not make happen while `enableScriptExecution` is off, as it
- * is by default: run a program, as a code chunk may, or choose a file to
- * write (#642). A note's `pandoc_args` and the pandoc export a save starts
+ * A note may run a program only when `enableScriptExecution` is on, as a code
+ * chunk may (#642): its `pandoc_args` and the pandoc export a save starts
  * hand its words to pandoc, which runs the program a `--filter`, a
- * `--pdf-engine` or a defaults file names. The `pandocArguments` of the
- * notebook are given to pandoc as before.
+ * `--pdf-engine` or a defaults file names. Each is shown with the switch off
+ * and on. The `pandocArguments` of the notebook are given to pandoc as
+ * before. That a note chooses no file to write is with the exports, in the
+ * tests of `chrome-export` and of `ebook-export`.
  */
-describe('a note while enableScriptExecution is off (#642)', () => {
+describe('whether a note may run a program (#642)', () => {
   track();
 
   /**

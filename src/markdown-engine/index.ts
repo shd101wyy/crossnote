@@ -338,14 +338,29 @@ function isExistingFile(filePath: string): boolean {
  * (`chrome: png`, `ebook: [epub, mobi]`), and an export makes it the
  * extension of the file it writes next to the note. So it is a name and no
  * part of a path: given as `../x`, the file would be written somewhere else
- * (#642).
+ * (#642). What is not a string at all — a list gives a number or `true` — is
+ * no name either.
  */
 const FILE_TYPE = /^[a-z0-9]+$/i;
 
 function assertFileType(fileType: string): void {
-  if (!FILE_TYPE.test(fileType)) {
+  if (typeof fileType !== 'string' || !FILE_TYPE.test(fileType)) {
     throw new Error(`Invalid file type: ${fileType}`);
   }
+}
+
+/**
+ * The file an export of the note writes: the note's own, with the extension
+ * of the export in place of its own. The extension is taken as the string it
+ * is: put into a `RegExp` unescaped, an extension with a `|` or a `*` in it
+ * matched more than the end of the name, and the file left the folder of the
+ * note.
+ */
+function withExtension(filePath: string, extension: string): string {
+  return path.join(
+    path.dirname(filePath),
+    path.basename(filePath, path.extname(filePath)) + '.' + extension,
+  );
 }
 
 /**
@@ -1936,9 +1951,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     offline = false,
     runAllCodeChunks = false,
   }: { offline?: boolean; runAllCodeChunks?: boolean } = {}): Promise<string> {
-    let dest = this.filePath;
-    const extname = path.extname(dest);
-    dest = dest.replace(new RegExp(extname + '$'), '.html');
+    const dest = withExtension(this.filePath, 'html');
 
     const html = await this.htmlExportDocument({ offline, runAllCodeChunks });
 
@@ -2040,9 +2053,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       isForPreview: false,
       runAllCodeChunks,
     }));
-    let dest = this.filePath;
-    const extname = path.extname(dest);
-    dest = dest.replace(new RegExp(extname + '$'), '.' + fileType);
+    const dest = withExtension(this.filePath, fileType);
 
     html = await this.generateHTMLTemplateForExport(html, yamlConfig, {
       isForPrint: true,
@@ -2237,9 +2248,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       isForPreview: false,
       runAllCodeChunks,
     }));
-    let dest = this.filePath;
-    const extname = path.extname(dest);
-    dest = dest.replace(new RegExp(extname + '$'), '.pdf');
+    const dest = withExtension(this.filePath, 'pdf');
 
     html = await this.generateHTMLTemplateForExport(html, yamlConfig, {
       isForPrint: true,
@@ -2361,12 +2370,15 @@ sidebarTOCBtn.addEventListener('click', function(event) {
   public async eBookExport({
     fileType = 'epub',
     runAllCodeChunks = false,
+    begunBySave = false,
   }: {
     /**
      * fileType: 'epub', 'pdf', 'mobi' or 'html'
      */
     fileType: string;
     runAllCodeChunks?: boolean;
+    /** The export was begun by a save of the note, not asked for. */
+    begunBySave?: boolean;
   }): Promise<string> {
     assertFileType(fileType);
     const inputString = await this.fs.readFile(this.filePath);
@@ -2382,18 +2394,29 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       emojiToSvg,
     }));
 
-    let dest = this.filePath;
-    const extname = path.extname(dest);
-    dest = dest.replace(
-      new RegExp(extname + '$'),
-      '.' + fileType.toLowerCase(),
-    );
+    const extname = path.extname(this.filePath);
+    const dest = withExtension(this.filePath, fileType.toLowerCase());
 
     const ebookConfig = (yamlConfig['ebook'] || {}) as Record<string, unknown>;
     if (!ebookConfig) {
       throw new Error(
         'eBook config not found. Please insert ebook front-matter to your markdown file.',
       );
+    }
+
+    // The `args` of a note are given to ebook-convert as they are written,
+    // and it has arguments that write files where they say
+    // (`--debug-pipeline`). An export begun by a save gives them only with
+    // `enableScriptExecution` on, as the `pandoc_args` of a note are given
+    // (#642); one asked for is the user's own decision.
+    if (begunBySave && !this.notebook.config.enableScriptExecution) {
+      if ('args' in ebookConfig) {
+        delete ebookConfig['args'];
+        console.warn(
+          `[crossnote] the eBook export of ${this.filePath} on save was made without the args of the note: ` +
+            'they are given to ebook-convert as written, which takes enableScriptExecution.',
+        );
+      }
     }
 
     if (ebookConfig['cover']) {
@@ -2896,7 +2919,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
    *    prince: true
    *    puppeteer | chrome: true  // or pdf | jpeg | png
    *    pandoc: true   // with `enableScriptExecution` on only
-   *    ebook: true      // or epub | pdf | html | mobi
+   *    ebook: true      // or epub | pdf | html | mobi; the `args` of the note with `enableScriptExecution` on only
    * ---
    * An exporter that is set to `false`, or to nothing, is not run.
    * @param data
@@ -2965,18 +2988,21 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         if (fileTypes === true) {
           this.exportBeganBySave(
             'eBook as epub',
-            this.eBookExport({ fileType: 'epub' }),
+            this.eBookExport({ fileType: 'epub', begunBySave: true }),
           );
         } else if (typeof fileTypes === 'string') {
           this.exportBeganBySave(
             `eBook as ${fileTypes}`,
-            this.eBookExport({ fileType: fileTypes }),
+            this.eBookExport({ fileType: fileTypes, begunBySave: true }),
           );
         } else if (fileTypes instanceof Array) {
           fileTypes.forEach((fileType) => {
             this.exportBeganBySave(
               `eBook as ${fileType}`,
-              this.eBookExport({ fileType: fileType as string }),
+              this.eBookExport({
+                fileType: fileType as string,
+                begunBySave: true,
+              }),
             );
           });
         }

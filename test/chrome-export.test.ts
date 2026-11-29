@@ -229,8 +229,11 @@ describe('Chrome export waits for Mermaid', () => {
     jest.clearAllMocks();
   });
 
-  async function createEngine(content: string = markdown) {
-    fs.writeFileSync(path.join(directory, 'note.md'), content);
+  async function createEngine(
+    content: string = markdown,
+    fileName: string = 'note.md',
+  ) {
+    fs.writeFileSync(path.join(directory, fileName), content);
     const notebook = await Notebook.init({
       notebookPath: directory,
       config: {
@@ -240,7 +243,7 @@ describe('Chrome export waits for Mermaid', () => {
         puppeteerWaitForTimeout: 0,
       },
     });
-    return notebook.getNoteMarkdownEngine('note.md');
+    return notebook.getNoteMarkdownEngine(fileName);
   }
 
   test.each(['pdf', 'png', 'jpeg'])(
@@ -340,12 +343,28 @@ describe('Chrome export waits for Mermaid', () => {
     }
   });
 
+  // A file type that is not a plain name could become a path: with a
+  // directory of the repository to pass through, the file was written
+  // outside the notebook (#642).
   test.each([
     '../moved.pdf',
     'x/../../moved.pdf',
     String.raw`pdf\..\moved.pdf`,
-  ])(
-    'refuses the file type %s, which would write elsewhere',
+  ])('refuses the file type %s, which is no plain name', async (fileType) => {
+    const harness = browserHarness();
+    jest
+      .mocked(launch)
+      .mockResolvedValue(harness.browser as unknown as Browser);
+    const engine = await createEngine('# Plain Markdown');
+
+    await expect(engine.chromeExport({ fileType })).rejects.toThrow(
+      `Invalid file type: ${fileType}`,
+    );
+    expect(launch).not.toHaveBeenCalled();
+  });
+
+  test.each([[true], [123], [['png']]])(
+    'refuses a file type that is %p, not a string',
     async (fileType) => {
       const harness = browserHarness();
       jest
@@ -353,10 +372,30 @@ describe('Chrome export waits for Mermaid', () => {
         .mockResolvedValue(harness.browser as unknown as Browser);
       const engine = await createEngine('# Plain Markdown');
 
-      await expect(engine.chromeExport({ fileType })).rejects.toThrow(
-        `Invalid file type: ${fileType}`,
-      );
+      await expect(
+        engine.chromeExport({ fileType: fileType as unknown as string }),
+      ).rejects.toThrow(`Invalid file type: ${fileType}`);
       expect(launch).not.toHaveBeenCalled();
+    },
+  );
+
+  // The extension of the note is a string, not a pattern: unescaped in a
+  // `RegExp`, the extension `.[\s\S]*x` matched the whole path, and the file
+  // of the export was written as `.pdf` in the working directory.
+  (process.platform === 'win32' ? test.skip : test)(
+    'writes the file next to a note whose extension is not a plain name',
+    async () => {
+      const harness = browserHarness();
+      jest
+        .mocked(launch)
+        .mockResolvedValue(harness.browser as unknown as Browser);
+      const engine = await createEngine('# Plain Markdown', 'note.[\\s\\S]*x');
+
+      const dest = await engine.chromeExport();
+
+      expect(dest).toBe(path.join(directory, 'note.pdf'));
+      expect(fs.existsSync(path.join(directory, 'note.pdf'))).toBe(true);
+      expect(fs.existsSync('.pdf')).toBe(false);
     },
   );
 
