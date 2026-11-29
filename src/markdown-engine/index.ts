@@ -3905,7 +3905,14 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     }
 
     if (this.notebook.config.parserConfig.onDidParseMarkdown) {
-      html = await this.notebook.config.parserConfig.onDidParseMarkdown(html);
+      const withHook =
+        await this.notebook.config.parserConfig.onDidParseMarkdown(html);
+      // The hook is the notebook's own (`parser.js` of a workspace among
+      // them), so what it adds did not come through the sanitizer: it is
+      // read and sanitized as markup built outside the page is.
+      if (withHook !== html) {
+        html = sanitizeStableHTML(withHook);
+      }
     }
 
     if (options.runAllCodeChunks) {
