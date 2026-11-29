@@ -119,6 +119,13 @@ describe('normalizeWavedromSource (shd101wyy/vscode-markdown-preview-enhanced#23
       expect(out).not.toContain('javascript:');
     });
 
+    it('strips an attribute of several addresses when one of them is such a URL', () => {
+      const out = normalizeWavedromSource(
+        '{signal:[{name:["image",{srcset:"a.png 1x, javascript:alert(1) 2x"},"x"],wave:"01"}]}',
+      );
+      expect(out).not.toContain('javascript:');
+    });
+
     it('drops script label elements with text payloads', () => {
       const out = normalizeWavedromSource(
         '{signal:[{name:["script","window.__x=1"],wave:"01"}]}',

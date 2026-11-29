@@ -1,5 +1,5 @@
 import JSON5 from 'json5';
-import { isDangerousUrl, URL_ATTRIBUTES } from '../lib/dangerous-urls';
+import { hasDangerousAddress } from '../lib/dangerous-urls';
 
 /**
  * SVG element tags that WaveDrom must never emit from diagram data.
@@ -146,9 +146,8 @@ function sanitizeWavedromData(value: unknown, parentKey?: string): unknown {
       }
       const attrValue = value[key];
       if (
-        URL_ATTRIBUTES.includes(key.toLowerCase()) &&
         typeof attrValue === 'string' &&
-        isDangerousUrl(attrValue)
+        hasDangerousAddress(key, attrValue)
       ) {
         delete value[key];
         continue;

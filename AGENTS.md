@@ -111,6 +111,7 @@ This project processes untrusted markdown content that may contain malicious HTM
 - `<script>`, `<object>`, `<embed>`, `<applet>` tags
 - All `on*` event handler attributes
 - `javascript:`, `vbscript:`, `data:text/html` URLs
+- The `srcset`, `poster` and `ping` attributes when an address in them has such a scheme — every address of a `srcset` and of a `ping` is read, and a comma ends an address as it does for a browser (`hasDangerousAddress` in `src/lib/dangerous-urls.ts`)
 - `srcdoc` on iframes; forces `sandbox=""` on all iframes
 - A `<base>` with an address and a `<meta http-equiv="refresh">` — neither runs script, both send the page to another address (a `<base>` with a `target` only stays)
 - The address of a `<use>` element unless it is a fragment of the page (`#…`): the file it names was never sanitized
