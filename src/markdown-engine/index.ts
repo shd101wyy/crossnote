@@ -2408,15 +2408,20 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     // and it has arguments that write files where they say
     // (`--debug-pipeline`). An export begun by a save gives them only with
     // `enableScriptExecution` on, as the `pandoc_args` of a note are given
-    // (#642); one asked for is the user's own decision.
-    if (begunBySave && !this.notebook.config.enableScriptExecution) {
-      if ('args' in ebookConfig) {
-        delete ebookConfig['args'];
-        console.warn(
-          `[crossnote] the eBook export of ${this.filePath} on save was made without the args of the note: ` +
-            'they are given to ebook-convert as written, which takes enableScriptExecution.',
-        );
-      }
+    // (#642); one asked for is the user's own decision. What has no `args`,
+    // or an empty list of them, has nothing to leave out — an `ebook` that is
+    // not a configuration at all among that.
+    const args = ebookConfig['args'];
+    if (
+      begunBySave &&
+      !this.notebook.config.enableScriptExecution &&
+      (Array.isArray(args) ? args.length > 0 : Boolean(args))
+    ) {
+      delete ebookConfig['args'];
+      console.warn(
+        `[crossnote] the eBook export of ${this.filePath} on save was made without the args of the note: ` +
+          'they are given to ebook-convert as written, which takes enableScriptExecution.',
+      );
     }
 
     if (ebookConfig['cover']) {
