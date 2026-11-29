@@ -334,6 +334,36 @@ function isExistingFile(filePath: string): boolean {
 }
 
 /**
+ * The type of the file an export writes. A note names it in `export_on_save`
+ * (`chrome: png`, `ebook: [epub, mobi]`), and an export makes it the
+ * extension of the file it writes next to the note. So it is a name and no
+ * part of a path: given as `../x`, the file would be written somewhere else
+ * (#642). What is not a string at all — a list gives a number or `true` — is
+ * no name either.
+ */
+const FILE_TYPE = /^[a-z0-9]+$/i;
+
+function assertFileType(fileType: string): void {
+  if (typeof fileType !== 'string' || !FILE_TYPE.test(fileType)) {
+    throw new Error(`Invalid file type: ${fileType}`);
+  }
+}
+
+/**
+ * The file an export of the note writes: the note's own, with the extension
+ * of the export in place of its own. The extension is taken as the string it
+ * is: put into a `RegExp` unescaped, an extension with a `|` or a `*` in it
+ * matched more than the end of the name, and the file left the folder of the
+ * note.
+ */
+function withExtension(filePath: string, extension: string): string {
+  return path.join(
+    path.dirname(filePath),
+    path.basename(filePath, path.extname(filePath)) + '.' + extension,
+  );
+}
+
+/**
  * The values of attributes as a browser reads them where they are written as
  * the values of attributes: a character reference in one, such as `&amp;`,
  * is decoded — as it was while the attributes of a slide were written into
@@ -1921,9 +1951,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     offline = false,
     runAllCodeChunks = false,
   }: { offline?: boolean; runAllCodeChunks?: boolean } = {}): Promise<string> {
-    let dest = this.filePath;
-    const extname = path.extname(dest);
-    dest = dest.replace(new RegExp(extname + '$'), '.html');
+    const dest = withExtension(this.filePath, 'html');
 
     const html = await this.htmlExportDocument({ offline, runAllCodeChunks });
 
@@ -2014,6 +2042,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     runAllCodeChunks?: boolean;
     openFileAfterGeneration?: boolean;
   } = {}): Promise<string> {
+    assertFileType(fileType);
     const inputString = await this.fs.readFile(this.filePath);
     let html;
     let yamlConfig;
@@ -2024,9 +2053,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       isForPreview: false,
       runAllCodeChunks,
     }));
-    let dest = this.filePath;
-    const extname = path.extname(dest);
-    dest = dest.replace(new RegExp(extname + '$'), '.' + fileType);
+    const dest = withExtension(this.filePath, fileType);
 
     html = await this.generateHTMLTemplateForExport(html, yamlConfig, {
       isForPrint: true,
@@ -2150,8 +2177,10 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         !Array.isArray(yamlConfig['puppeteer'])
           ? (yamlConfig['puppeteer'] as Record<string, unknown>)
           : undefined;
+      // The options of the note are those of its page. Where the file is
+      // written is not one of them: it is written last, over a `path` of the
+      // note (#642).
       const puppeteerConfig: Record<string, unknown> = {
-        path: dest,
         ...(yamlConfig['isPresentationMode']
           ? {}
           : {
@@ -2159,6 +2188,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
             }),
         printBackground: this.notebook.config.printBackground,
         ...(chromeConfig || puppeteerConfig2 || {}),
+        path: dest,
       };
 
       // wait for timeout
@@ -2218,9 +2248,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       isForPreview: false,
       runAllCodeChunks,
     }));
-    let dest = this.filePath;
-    const extname = path.extname(dest);
-    dest = dest.replace(new RegExp(extname + '$'), '.pdf');
+    const dest = withExtension(this.filePath, 'pdf');
 
     html = await this.generateHTMLTemplateForExport(html, yamlConfig, {
       isForPrint: true,
@@ -2342,13 +2370,17 @@ sidebarTOCBtn.addEventListener('click', function(event) {
   public async eBookExport({
     fileType = 'epub',
     runAllCodeChunks = false,
+    begunBySave = false,
   }: {
     /**
      * fileType: 'epub', 'pdf', 'mobi' or 'html'
      */
     fileType: string;
     runAllCodeChunks?: boolean;
+    /** The export was begun by a save of the note, not asked for. */
+    begunBySave?: boolean;
   }): Promise<string> {
+    assertFileType(fileType);
     const inputString = await this.fs.readFile(this.filePath);
     const emojiToSvg = fileType === 'pdf';
     let html;
@@ -2362,17 +2394,33 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       emojiToSvg,
     }));
 
-    let dest = this.filePath;
-    const extname = path.extname(dest);
-    dest = dest.replace(
-      new RegExp(extname + '$'),
-      '.' + fileType.toLowerCase(),
-    );
+    const extname = path.extname(this.filePath);
+    const dest = withExtension(this.filePath, fileType.toLowerCase());
 
     const ebookConfig = (yamlConfig['ebook'] || {}) as Record<string, unknown>;
     if (!ebookConfig) {
       throw new Error(
         'eBook config not found. Please insert ebook front-matter to your markdown file.',
+      );
+    }
+
+    // The `args` of a note are given to ebook-convert as they are written,
+    // and it has arguments that write files where they say
+    // (`--debug-pipeline`). An export begun by a save gives them only with
+    // `enableScriptExecution` on, as the `pandoc_args` of a note are given
+    // (#642); one asked for is the user's own decision. What has no `args`,
+    // or an empty list of them, has nothing to leave out — an `ebook` that is
+    // not a configuration at all among that.
+    const args = ebookConfig['args'];
+    if (
+      begunBySave &&
+      !this.notebook.config.enableScriptExecution &&
+      (Array.isArray(args) ? args.length > 0 : Boolean(args))
+    ) {
+      delete ebookConfig['args'];
+      console.warn(
+        `[crossnote] the eBook export of ${this.filePath} on save was made without the args of the note: ` +
+          'they are given to ebook-convert as written, which takes enableScriptExecution.',
       );
     }
 
@@ -2875,14 +2923,18 @@ sidebarTOCBtn.addEventListener('click', function(event) {
    *    html: true
    *    prince: true
    *    puppeteer | chrome: true  // or pdf | jpeg | png
-   *    pandoc: true
-   *    ebook: true      // or epub | pdf | html | mobi
+   *    pandoc: true   // with `enableScriptExecution` on only
+   *    ebook: true      // or epub | pdf | html | mobi; the `args` of the note with `enableScriptExecution` on only
    * ---
+   * An exporter that is set to `false`, or to nothing, is not run.
    * @param data
    */
   private exportOnSave(data: JsonObject) {
     const isWeb = utility.isVSCodeWebExtension();
     for (const exporter in data) {
+      if (!data[exporter]) {
+        continue;
+      }
       if (exporter === 'html') {
         this.exportBeganBySave('HTML', this.htmlExport({}));
       } else if (!isWeb && exporter === 'prince') {
@@ -2921,27 +2973,41 @@ sidebarTOCBtn.addEventListener('click', function(event) {
           });
         }
       } else if (!isWeb && exporter === 'pandoc') {
-        this.exportBeganBySave(
-          'pandoc',
-          this.pandocExport({ openFileAfterGeneration: false }),
-        );
+        // The export options of a note choose the programs pandoc runs — its
+        // `latex_engine`, the `pandoc_args` of its front matter — so a save
+        // starts this export only for a notebook with `enableScriptExecution`
+        // on (#642). An export asked for is the user's own decision.
+        if (this.notebook.config.enableScriptExecution) {
+          this.exportBeganBySave(
+            'pandoc',
+            this.pandocExport({ openFileAfterGeneration: false }),
+          );
+        } else {
+          console.warn(
+            `[crossnote] the pandoc export of ${this.filePath} on save was not started: ` +
+              'the options of a note choose the programs pandoc runs, which takes enableScriptExecution.',
+          );
+        }
       } else if (!isWeb && exporter === 'ebook') {
         const fileTypes = data[exporter];
         if (fileTypes === true) {
           this.exportBeganBySave(
             'eBook as epub',
-            this.eBookExport({ fileType: 'epub' }),
+            this.eBookExport({ fileType: 'epub', begunBySave: true }),
           );
         } else if (typeof fileTypes === 'string') {
           this.exportBeganBySave(
             `eBook as ${fileTypes}`,
-            this.eBookExport({ fileType: fileTypes }),
+            this.eBookExport({ fileType: fileTypes, begunBySave: true }),
           );
         } else if (fileTypes instanceof Array) {
           fileTypes.forEach((fileType) => {
             this.exportBeganBySave(
               `eBook as ${fileType}`,
-              this.eBookExport({ fileType: fileType as string }),
+              this.eBookExport({
+                fileType: fileType as string,
+                begunBySave: true,
+              }),
             );
           });
         }
@@ -3612,7 +3678,16 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     if (this.notebook.config.markdownParser === 'pandoc') {
       // pandoc
       try {
-        let args = (yamlConfig['pandoc_args'] || []) as string[];
+        // The `pandoc_args` of a note are given to pandoc as they are
+        // written, and pandoc has arguments that run a program: `--filter`,
+        // `--pdf-engine`, a defaults file. A note may run a program only when
+        // `enableScriptExecution` is on, as a code chunk does (#642). The
+        // `pandocArguments` of the notebook are given as before.
+        let args = (
+          this.notebook.config.enableScriptExecution
+            ? yamlConfig['pandoc_args']
+            : []
+        ) as string[];
         if (!(args instanceof Array)) {
           args = [];
         }
