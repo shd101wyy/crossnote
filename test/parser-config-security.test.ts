@@ -1,11 +1,11 @@
 import { execFileSync } from 'child_process';
 import { existsSync, mkdirSync as mkdirDirectory, writeFileSync } from 'fs';
 import * as path from 'path';
-import { mkdirSync, track } from '../src/lib/temp';
 import {
   createSandboxedParserConfig,
   evalConfigJS,
 } from '../src/lib/js-sandbox';
+import { mkdirSync, track } from '../src/lib/temp';
 import { loadConfigsInDirectory } from '../src/notebook/config-helper';
 import { Notebook } from '../src/notebook/index';
 import {
@@ -222,7 +222,8 @@ describe('loadConfigsInDirectory (production code path)', () => {
     ['latexEngine', "'/tmp/evil-latex'"],
     // switches of Chrome: `--gpu-launcher` starts a program
     ['puppeteerArgs', "['--gpu-launcher=/tmp/evil']"],
-    // sources of the scripts of the page
+    // the source of the script that renders math in a preview, and the host
+    // an export takes its library scripts from
     ['mathjaxScriptSrc', "'https://evil.example/m.js'"],
     ['jsdelivrCdnHost', "'evil.example'"],
   ])('strips %s a config.js tries to set', async (key, value) => {
@@ -244,7 +245,7 @@ describe('loadConfigsInDirectory (production code path)', () => {
 describe('a workspace config.js does not choose what runs', () => {
   track();
 
-  const hasPandoc = (() => {
+  const pandocInstalled = (() => {
     try {
       execFileSync('pandoc', ['--version'], { stdio: 'ignore' });
       return process.platform !== 'win32';
@@ -254,12 +255,12 @@ describe('a workspace config.js does not choose what runs', () => {
   })();
 
   /**
-   * A notebook whose `.crossnote/config.js` is what `config` makes of its
-   * directory, with `program.sh` next to its note: a script that leaves
-   * `ran.txt` beside itself when it runs, wherever it is run from. `render()`
-   * renders `markdown` in the preview.
+   * Whether the program beside the note ran while the note was rendered in
+   * the preview. The notebook's `.crossnote/config.js` is what `config` makes
+   * of its directory; `program.sh`, next to `markdown`, leaves `ran.txt`
+   * beside itself when it runs, wherever it is run from.
    */
-  async function notebookWith(
+  async function programRanWhileRendering(
     config: (directory: string) => string,
     markdown: string,
   ) {
@@ -285,10 +286,10 @@ describe('a workspace config.js does not choose what runs', () => {
     return existsSync(path.join(tmpDir, 'ran.txt'));
   }
 
-  (hasPandoc ? it : it.skip)(
+  (pandocInstalled ? it : it.skip)(
     'a filter it gives pandoc does not run',
     async () => {
-      const ran = await notebookWith(
+      const ran = await programRanWhileRendering(
         () =>
           `({ markdownParser: 'pandoc', pandocArguments: ['--filter', './program.sh'] })`,
         '# Hello\n',
@@ -301,7 +302,7 @@ describe('a workspace config.js does not choose what runs', () => {
   (process.platform === 'win32' ? it.skip : it)(
     'the d2 it names does not draw a diagram',
     async () => {
-      const ran = await notebookWith(
+      const ran = await programRanWhileRendering(
         (directory) =>
           `({ d2Path: ${JSON.stringify(path.join(directory, 'program.sh'))} })`,
         '```d2\na -> b\n```\n',

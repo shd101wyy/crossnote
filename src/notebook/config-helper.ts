@@ -25,8 +25,9 @@ import {
  * scripts from — re-introducing the very RCE that sandboxing `config.js` is
  * meant to close (#642). A note of the workspace decides when `d2`,
  * `plantuml.jar` and pandoc run, so the paths alone are enough.
- * These settings are only honoured when they come from trusted VS Code
- * settings, not from the workspace file.
+ * They are honoured from the settings of VS Code only, not from a
+ * `config.js` — the workspace's, or the user's own in their config
+ * directory, which this function reads the same way.
  */
 const SECURITY_SENSITIVE_CONFIG_KEYS: readonly (keyof NotebookConfig)[] = [
   'enableScriptExecution',
