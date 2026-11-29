@@ -309,6 +309,57 @@ describe('Chrome export waits for Mermaid', () => {
     expect(harness.browser.close).toHaveBeenCalledTimes(1);
   });
 
+  // The options a note gives in `chrome` / `puppeteer` are those of its
+  // page. Where the file is written is crossnote's: the file of the note,
+  // next to it (#642).
+  test('writes the file next to the note, whatever path the note gives', async () => {
+    const elsewhere = fs.mkdtempSync(
+      path.join(os.tmpdir(), 'crossnote-chrome-elsewhere-'),
+    );
+    const harness = browserHarness();
+    const pdf = jest.spyOn(harness.page, 'pdf');
+    jest
+      .mocked(launch)
+      .mockResolvedValue(harness.browser as unknown as Browser);
+    const engine = await createEngine(
+      `---\nchrome:\n  path: ${path.join(elsewhere, 'moved.pdf')}\n  landscape: true\n---\n\n# Plain Markdown\n`,
+    );
+
+    try {
+      const dest = await engine.chromeExport();
+
+      expect(dest).toBe(path.join(directory, 'note.pdf'));
+      expect(fs.existsSync(path.join(directory, 'note.pdf'))).toBe(true);
+      expect(fs.existsSync(path.join(elsewhere, 'moved.pdf'))).toBe(false);
+      expect(pdf.mock.calls[0][0]).toMatchObject({
+        path: dest,
+        landscape: true,
+      });
+    } finally {
+      fs.rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  test.each([
+    '../moved.pdf',
+    'x/../../moved.pdf',
+    String.raw`pdf\..\moved.pdf`,
+  ])(
+    'refuses the file type %s, which would write elsewhere',
+    async (fileType) => {
+      const harness = browserHarness();
+      jest
+        .mocked(launch)
+        .mockResolvedValue(harness.browser as unknown as Browser);
+      const engine = await createEngine('# Plain Markdown');
+
+      await expect(engine.chromeExport({ fileType })).rejects.toThrow(
+        `Invalid file type: ${fileType}`,
+      );
+      expect(launch).not.toHaveBeenCalled();
+    },
+  );
+
   test('closes Chrome when navigation fails', async () => {
     const harness = browserHarness();
     harness.page.goto = async () => {

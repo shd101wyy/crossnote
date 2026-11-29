@@ -120,7 +120,7 @@ This project processes untrusted markdown content that may contain malicious HTM
 ## Important Context
 
 - `markdown-it` is configured with `html: true` (intentional — users need raw HTML in markdown)
-- `enableScriptExecution` controls code chunk execution, **not** HTML sanitization
+- `enableScriptExecution` controls code chunk execution, **not** HTML sanitization — and it is the only thing that lets a note run a program: a note's `pandoc_args`, the pandoc export a save starts, LaTeX, the JavaScript files it imports. Front matter is note content: it may not name a program, nor where a file is written (`assertFileType`, the `path` of a Chrome export), without the switch
 - The webview build (`build.js` → `webviewConfig`) bundles all deps for `platform: 'browser'`
 - The library build marks all `package.json` dependencies as `external`
 - After making changes, run `pnpm build` so the downstream `vscode-markdown-preview-enhanced` repo can pick up the updated `out/` artifacts via `yarn add ../crossnote`

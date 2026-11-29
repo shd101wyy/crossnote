@@ -17,14 +17,14 @@ jest.mock('less', () => ({
 }));
 
 /**
- * The `pandoc_args` of a note, and the pandoc export that a save starts,
- * hand the words of a note to a program: pandoc runs the program that a
- * `--filter`, a `--pdf-engine` or a defaults file names. A note may run a
- * program only when `enableScriptExecution` is on, as a code chunk does
- * (#642). The `pandocArguments` of the notebook are the workspace's own and
- * are given to pandoc as before.
+ * What a note may not make happen while `enableScriptExecution` is off, as it
+ * is by default: run a program, as a code chunk may, or choose a file to
+ * write (#642). A note's `pandoc_args` and the pandoc export a save starts
+ * hand its words to pandoc, which runs the program a `--filter`, a
+ * `--pdf-engine` or a defaults file names. The `pandocArguments` of the
+ * notebook are given to pandoc as before.
  */
-describe('pandoc for a note (#642)', () => {
+describe('a note while enableScriptExecution is off (#642)', () => {
   track();
 
   /**
@@ -86,6 +86,7 @@ describe('pandoc for a note (#642)', () => {
         frontMatter,
       );
 
+      expect(pandocRender).toHaveBeenCalledTimes(1);
       expect(pandocRender.mock.calls[0][1]).toEqual([
         '--shift-heading-level-by=1',
         '--filter',
@@ -99,6 +100,7 @@ describe('pandoc for a note (#642)', () => {
         'pandoc_args: --filter\n',
       );
 
+      expect(pandocRender).toHaveBeenCalledTimes(1);
       expect(pandocRender.mock.calls[0][1]).toEqual([
         '--shift-heading-level-by=1',
       ]);
@@ -171,13 +173,22 @@ describe('pandoc for a note (#642)', () => {
     );
   });
 
-  describe('a pandoc export begun by a save', () => {
-    async function savedNote(config: Partial<NotebookConfig>) {
-      const tmpDir = mkdirSync({ prefix: 'xnote-pandoc-save-' });
+  describe('an export begun by a save', () => {
+    /**
+     * A note that exports on save what `exportOnSave` (the front matter of
+     * `export_on_save`) says. `parse()` is what a host does when the note is
+     * saved. The exports are replaced by spies: what is started is the
+     * question, not what they do.
+     */
+    async function savedNote(
+      exportOnSave: string,
+      config: Partial<NotebookConfig>,
+    ) {
+      const tmpDir = mkdirSync({ prefix: 'xnote-export-on-save-' });
       const filePath = path.join(tmpDir, 'note.md');
       fs.writeFileSync(
         filePath,
-        '---\nexport_on_save:\n  pandoc: true\n  html: true\n---\n\n# Hello\n',
+        `---\nexport_on_save:\n${exportOnSave}---\n\n# Hello\n`,
       );
       const notebook = await Notebook.init({
         notebookPath: tmpDir,
@@ -199,28 +210,57 @@ describe('pandoc for a note (#642)', () => {
       return { filePath, pandoc, html };
     }
 
-    test('is not started while enableScriptExecution is off; the other exporters are', async () => {
+    describe('the pandoc export', () => {
+      test('is not started while enableScriptExecution is off; a warning says so, and the other exporters are', async () => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          const { pandoc, html } = await savedNote(
+            '  pandoc: true\n  html: true\n',
+            {},
+          );
+
+          expect(pandoc).not.toHaveBeenCalled();
+          expect(html).toHaveBeenCalledTimes(1);
+          expect(warn).toHaveBeenCalledTimes(1);
+          expect(warn.mock.calls[0][0]).toMatch(
+            /^\[crossnote\] the pandoc export of .* on save was not started: .*enableScriptExecution\.$/,
+          );
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      test('is started with enableScriptExecution on', async () => {
+        const { pandoc, html } = await savedNote(
+          '  pandoc: true\n  html: true\n',
+          { enableScriptExecution: true },
+        );
+
+        expect(pandoc).toHaveBeenCalledTimes(1);
+        expect(pandoc).toHaveBeenCalledWith({ openFileAfterGeneration: false });
+        expect(html).toHaveBeenCalledTimes(1);
+      });
+    });
+
+    test.each([
+      ['false', 'false'],
+      ['nothing', ''],
+    ])('does not start an exporter that is set to %s', async (_, value) => {
       const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
       try {
-        const { filePath, pandoc, html } = await savedNote({});
+        const { pandoc, html } = await savedNote(
+          `  html: ${value}\n  pandoc: ${value}\n`,
+          // With the switch on the pandoc export is not held back by it: only
+          // the value of the entry keeps it from starting.
+          { enableScriptExecution: true },
+        );
 
         expect(pandoc).not.toHaveBeenCalled();
-        expect(html).toHaveBeenCalledTimes(1);
-        expect(warn).toHaveBeenCalledWith(
-          `[crossnote] the pandoc export of ${filePath} on save was not started: ` +
-            'the options of a note choose the programs pandoc runs, which takes enableScriptExecution.',
-        );
+        expect(html).not.toHaveBeenCalled();
+        expect(warn).not.toHaveBeenCalled();
       } finally {
         warn.mockRestore();
       }
-    });
-
-    test('is started with enableScriptExecution on', async () => {
-      const { pandoc, html } = await savedNote({ enableScriptExecution: true });
-
-      expect(pandoc).toHaveBeenCalledTimes(1);
-      expect(pandoc).toHaveBeenCalledWith({ openFileAfterGeneration: false });
-      expect(html).toHaveBeenCalledTimes(1);
     });
   });
 });

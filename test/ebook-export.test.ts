@@ -543,6 +543,34 @@ describe('the eBook export', () => {
     });
   });
 
+  // The file type a note names (`export_on_save`) is the extension of the
+  // file next to the note, and no part of a path: `../x` would have the book
+  // written outside the notebook (#642).
+  test.each(['../dropped.txt', 'pdf/../../dropped.txt'])(
+    'refuses the file type %s, which would write elsewhere',
+    async (fileType) => {
+      const filePath = path.join(tmpDir, 'note.md');
+      fs.writeFileSync(
+        filePath,
+        '---\nebook:\n  title: T\n---\n\n- [A](other.md)\n',
+      );
+      const notebook = await Notebook.init({
+        notebookPath: tmpDir,
+        config: {
+          markdownParser: 'markdown-it',
+          markdownYoBinaryPath: '',
+          previewTheme: 'github-light.css',
+        },
+      });
+      const engine = new MarkdownEngine({ notebook, filePath });
+
+      await expect(engine.eBookExport({ fileType })).rejects.toThrow(
+        `Invalid file type: ${fileType}`,
+      );
+      expect(ebookConvert).not.toHaveBeenCalled();
+    },
+  );
+
   describe('begun by a save', () => {
     const fetch_ = globalThis.fetch;
     let consoleError: jest.SpyInstance;

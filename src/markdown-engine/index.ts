@@ -334,6 +334,21 @@ function isExistingFile(filePath: string): boolean {
 }
 
 /**
+ * The type of the file an export writes. A note names it in `export_on_save`
+ * (`chrome: png`, `ebook: [epub, mobi]`), and an export makes it the
+ * extension of the file it writes next to the note. So it is a name and no
+ * part of a path: given as `../x`, the file would be written somewhere else
+ * (#642).
+ */
+const FILE_TYPE = /^[a-z0-9]+$/i;
+
+function assertFileType(fileType: string): void {
+  if (!FILE_TYPE.test(fileType)) {
+    throw new Error(`Invalid file type: ${fileType}`);
+  }
+}
+
+/**
  * The values of attributes as a browser reads them where they are written as
  * the values of attributes: a character reference in one, such as `&amp;`,
  * is decoded — as it was while the attributes of a slide were written into
@@ -2014,6 +2029,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     runAllCodeChunks?: boolean;
     openFileAfterGeneration?: boolean;
   } = {}): Promise<string> {
+    assertFileType(fileType);
     const inputString = await this.fs.readFile(this.filePath);
     let html;
     let yamlConfig;
@@ -2150,8 +2166,10 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         !Array.isArray(yamlConfig['puppeteer'])
           ? (yamlConfig['puppeteer'] as Record<string, unknown>)
           : undefined;
+      // The options of the note are those of its page. Where the file is
+      // written is not one of them: it is written last, over a `path` of the
+      // note (#642).
       const puppeteerConfig: Record<string, unknown> = {
-        path: dest,
         ...(yamlConfig['isPresentationMode']
           ? {}
           : {
@@ -2159,6 +2177,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
             }),
         printBackground: this.notebook.config.printBackground,
         ...(chromeConfig || puppeteerConfig2 || {}),
+        path: dest,
       };
 
       // wait for timeout
@@ -2349,6 +2368,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     fileType: string;
     runAllCodeChunks?: boolean;
   }): Promise<string> {
+    assertFileType(fileType);
     const inputString = await this.fs.readFile(this.filePath);
     const emojiToSvg = fileType === 'pdf';
     let html;
@@ -2878,11 +2898,15 @@ sidebarTOCBtn.addEventListener('click', function(event) {
    *    pandoc: true   // with `enableScriptExecution` on only
    *    ebook: true      // or epub | pdf | html | mobi
    * ---
+   * An exporter that is set to `false`, or to nothing, is not run.
    * @param data
    */
   private exportOnSave(data: JsonObject) {
     const isWeb = utility.isVSCodeWebExtension();
     for (const exporter in data) {
+      if (!data[exporter]) {
+        continue;
+      }
       if (exporter === 'html') {
         this.exportBeganBySave('HTML', this.htmlExport({}));
       } else if (!isWeb && exporter === 'prince') {
@@ -3627,7 +3651,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         // written, and pandoc has arguments that run a program: `--filter`,
         // `--pdf-engine`, a defaults file. A note may run a program only when
         // `enableScriptExecution` is on, as a code chunk does (#642). The
-        // `pandocArguments` of the notebook are the workspace's own.
+        // `pandocArguments` of the notebook are given as before.
         let args = (
           this.notebook.config.enableScriptExecution
             ? yamlConfig['pandoc_args']
