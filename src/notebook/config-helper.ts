@@ -18,8 +18,13 @@ import {
  * Config keys that a workspace-provided `.crossnote/config.js` must NOT be able
  * to set, because they control code execution or which executables are spawned.
  * Letting an untrusted repository set these would let it grant itself trust
- * (`enableScriptExecution`) or point an executable path at an arbitrary binary,
- * re-introducing the very RCE that sandboxing `config.js` is meant to close.
+ * (`enableScriptExecution`), point an executable path at an arbitrary binary,
+ * give a program the words that make it start one (`pandocArguments` has
+ * `--filter`, `--pdf-engine` and a defaults file; the switches of Chrome in
+ * `puppeteerArgs` have `--gpu-launcher`), or name where the page loads its
+ * scripts from — re-introducing the very RCE that sandboxing `config.js` is
+ * meant to close (#642). A note of the workspace decides when `d2`,
+ * `plantuml.jar` and pandoc run, so the paths alone are enough.
  * These settings are only honoured when they come from trusted VS Code
  * settings, not from the workspace file.
  */
@@ -29,6 +34,13 @@ const SECURITY_SENSITIVE_CONFIG_KEYS: readonly (keyof NotebookConfig)[] = [
   'pandocPath',
   'imageMagickPath',
   'markdownYoBinaryPath',
+  'pandocArguments',
+  'latexEngine',
+  'd2Path',
+  'plantumlJarPath',
+  'puppeteerArgs',
+  'mathjaxScriptSrc',
+  'jsdelivrCdnHost',
 ];
 
 /**

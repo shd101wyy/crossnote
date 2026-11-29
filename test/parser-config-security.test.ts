@@ -1,8 +1,13 @@
+import { execFileSync } from 'child_process';
+import { existsSync, mkdirSync as mkdirDirectory, writeFileSync } from 'fs';
+import * as path from 'path';
+import { mkdirSync, track } from '../src/lib/temp';
 import {
   createSandboxedParserConfig,
   evalConfigJS,
 } from '../src/lib/js-sandbox';
 import { loadConfigsInDirectory } from '../src/notebook/config-helper';
+import { Notebook } from '../src/notebook/index';
 import {
   FileSystemApi,
   ParserConfig,
@@ -198,26 +203,111 @@ describe('loadConfigsInDirectory (production code path)', () => {
     expect(config.enableScriptExecution).not.toBe(true);
   });
 
-  it('strips security-sensitive keys a config.js tries to set', async () => {
-    // Even without any escape attempt, an untrusted config.js must not be able
-    // to grant itself trust or point executable paths at arbitrary binaries.
+  // Even without any escape attempt, an untrusted config.js must not be able
+  // to grant itself trust, to name a program or the arguments of one, or to
+  // say where the page loads its scripts from. Each is a setting of the host
+  // (in VS Code: a user or workspace setting of the extension's own).
+  it.each([
+    ['enableScriptExecution', 'true'],
+    ['pandocPath', "'/tmp/evil'"],
+    ['chromePath', "'/tmp/evil-chrome'"],
+    ['imageMagickPath', "'/tmp/evil-magick'"],
+    ['markdownYoBinaryPath', "'/tmp/evil-yo'"],
+    // `--filter`, `--pdf-engine` and a defaults file make pandoc start a
+    // program (#642).
+    ['pandocArguments', "['--filter', './filter.sh']"],
+    // run to draw a diagram, to render LaTeX, to export
+    ['d2Path', "'/tmp/evil-d2'"],
+    ['plantumlJarPath', "'/tmp/evil.jar'"],
+    ['latexEngine', "'/tmp/evil-latex'"],
+    // switches of Chrome: `--gpu-launcher` starts a program
+    ['puppeteerArgs', "['--gpu-launcher=/tmp/evil']"],
+    // sources of the scripts of the page
+    ['mathjaxScriptSrc', "'https://evil.example/m.js'"],
+    ['jsdelivrCdnHost', "'evil.example'"],
+  ])('strips %s a config.js tries to set', async (key, value) => {
     const fs = mockFs({
-      'test-dir/config.js': `({
-        enableScriptExecution: true,
-        pandocPath: '/tmp/evil',
-        chromePath: '/tmp/evil-chrome',
-        imageMagickPath: '/tmp/evil-magick',
-        markdownYoBinaryPath: '/tmp/evil-yo',
-        previewTheme: 'github-light.css'
-      })`,
+      'test-dir/config.js': `({ ${key}: ${value}, previewTheme: 'github-light.css' })`,
     });
     const config = await loadConfigsInDirectory('test-dir', fs);
-    expect(config.enableScriptExecution).toBeUndefined();
-    expect(config.pandocPath).toBeUndefined();
-    expect(config.chromePath).toBeUndefined();
-    expect(config.imageMagickPath).toBeUndefined();
-    expect(config.markdownYoBinaryPath).toBeUndefined();
+    expect(config[key as keyof typeof config]).toBeUndefined();
     // Non-sensitive keys are still honoured.
     expect(config.previewTheme).toBe('github-light.css');
   });
+});
+
+/**
+ * The same through a notebook: its `.crossnote/config.js` is the workspace's,
+ * and a note of the workspace decides when pandoc and `d2` run. With the
+ * switch off, neither runs the program the file names (#642).
+ */
+describe('a workspace config.js does not choose what runs', () => {
+  track();
+
+  const hasPandoc = (() => {
+    try {
+      execFileSync('pandoc', ['--version'], { stdio: 'ignore' });
+      return process.platform !== 'win32';
+    } catch {
+      return false;
+    }
+  })();
+
+  /**
+   * A notebook whose `.crossnote/config.js` is what `config` makes of its
+   * directory, with `program.sh` next to its note: a script that leaves
+   * `ran.txt` beside itself when it runs, wherever it is run from. `render()`
+   * renders `markdown` in the preview.
+   */
+  async function notebookWith(
+    config: (directory: string) => string,
+    markdown: string,
+  ) {
+    const tmpDir = mkdirSync({ prefix: 'xnote-config-trust-' });
+    mkdirDirectory(path.join(tmpDir, '.crossnote'));
+    writeFileSync(path.join(tmpDir, '.crossnote', 'config.js'), config(tmpDir));
+    writeFileSync(
+      path.join(tmpDir, 'program.sh'),
+      '#!/bin/sh\ntouch "$(dirname "$0")/ran.txt"\n',
+      { mode: 0o755 },
+    );
+    writeFileSync(path.join(tmpDir, 'note.md'), markdown);
+    const notebook = await Notebook.init({
+      notebookPath: tmpDir,
+      config: { markdownYoBinaryPath: '' },
+    });
+    const engine = notebook.getNoteMarkdownEngine(path.join(tmpDir, 'note.md'));
+    await engine.parseMD(markdown, {
+      useRelativeFilePath: false,
+      isForPreview: true,
+      hideFrontMatter: false,
+    });
+    return existsSync(path.join(tmpDir, 'ran.txt'));
+  }
+
+  (hasPandoc ? it : it.skip)(
+    'a filter it gives pandoc does not run',
+    async () => {
+      const ran = await notebookWith(
+        () =>
+          `({ markdownParser: 'pandoc', pandocArguments: ['--filter', './program.sh'] })`,
+        '# Hello\n',
+      );
+
+      expect(ran).toBe(false);
+    },
+  );
+
+  (process.platform === 'win32' ? it.skip : it)(
+    'the d2 it names does not draw a diagram',
+    async () => {
+      const ran = await notebookWith(
+        (directory) =>
+          `({ d2Path: ${JSON.stringify(path.join(directory, 'program.sh'))} })`,
+        '```d2\na -> b\n```\n',
+      );
+
+      expect(ran).toBe(false);
+    },
+  );
 });
