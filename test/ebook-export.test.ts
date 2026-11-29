@@ -7,6 +7,7 @@ import { ebookConvert } from '../src/converters/ebook-convert';
 import { mkdirSync, track } from '../src/lib/temp';
 import { MarkdownEngine } from '../src/markdown-engine';
 import { Notebook } from '../src/notebook';
+import { NotebookConfig } from '../src/notebook/types';
 import {
   getCrossnoteBuildDirectory,
   setCrossnoteBuildDirectory,
@@ -541,6 +542,207 @@ describe('the eBook export', () => {
         expect(convert).not.toHaveBeenCalled();
       });
     });
+  });
+
+  // The file type a note names (`export_on_save`) is the extension of the
+  // file next to the note, and no part of a path: `pdf/../../x` has the book
+  // written outside the notebook — the export creates the directory of the
+  // file it is given before calibre is started (#642).
+  test.each(['../dropped.txt', 'pdf/../../dropped.txt'])(
+    'refuses the file type %s, which is no plain name',
+    async (fileType) => {
+      const filePath = path.join(tmpDir, 'note.md');
+      fs.writeFileSync(
+        filePath,
+        '---\nebook:\n  title: T\n---\n\n- [A](other.md)\n',
+      );
+      const notebook = await Notebook.init({
+        notebookPath: tmpDir,
+        config: {
+          markdownParser: 'markdown-it',
+          markdownYoBinaryPath: '',
+          previewTheme: 'github-light.css',
+        },
+      });
+      const engine = new MarkdownEngine({ notebook, filePath });
+
+      await expect(engine.eBookExport({ fileType })).rejects.toThrow(
+        `Invalid file type: ${fileType}`,
+      );
+      expect(ebookConvert).not.toHaveBeenCalled();
+    },
+  );
+
+  // The `args` of the `ebook` of a note are given to ebook-convert as they
+  // are written, and it has arguments that write files where they say
+  // (`--debug-pipeline`). An export begun by a save gives them only with
+  // `enableScriptExecution` on; one asked for is the user's own decision
+  // (#642).
+  describe('the `args` of the `ebook` of a note', () => {
+    const convert = ebookConvert as jest.MockedFunction<typeof ebookConvert>;
+    const args = ['--pdf-page-size', 'A4'];
+
+    afterEach(() => {
+      convert.mockReset();
+    });
+
+    /**
+     * The note, whose front matter begins with its `ebook` block, exported as
+     * an EPUB begun by a save (`onSave` is the `export_on_save` block) or
+     * asked for, and the configuration that was handed to ebook-convert.
+     */
+    async function exported({
+      onSave,
+      ebook = 'ebook:\n  title: T\n  args:\n    - --pdf-page-size\n    - A4\n',
+      config = {},
+    }: {
+      onSave?: string;
+      ebook?: string;
+      config?: Partial<NotebookConfig>;
+    }) {
+      const filePath = path.join(tmpDir, 'note.md');
+      fs.writeFileSync(
+        filePath,
+        `---\n${ebook}${onSave ? `export_on_save:\n${onSave}` : ''}---\n\n- [A](other.md)\n`,
+      );
+      const notebook = await Notebook.init({
+        notebookPath: tmpDir,
+        config: {
+          markdownParser: 'markdown-it',
+          markdownYoBinaryPath: '',
+          previewTheme: 'github-light.css',
+          ...config,
+        },
+      });
+      const engine = new MarkdownEngine({ notebook, filePath });
+      if (onSave) {
+        // The export runs on its own: it has reached calibre, or has reported
+        // its failure, before this goes on — so a failure fails this test only.
+        const error = jest.spyOn(console, 'error').mockImplementation(() => {});
+        try {
+          await engine.parseMD(fs.readFileSync(filePath, 'utf8'), {
+            isForPreview: true,
+            useRelativeFilePath: false,
+            hideFrontMatter: false,
+            triggeredBySave: true,
+          });
+          await waitFor(
+            () => convert.mock.calls.length > 0 || error.mock.calls.length > 0,
+          );
+          expect(error).not.toHaveBeenCalled();
+        } finally {
+          error.mockRestore();
+        }
+      } else {
+        await engine.eBookExport({ fileType: 'epub' });
+      }
+      return {
+        filePath,
+        given: convert.mock.calls[0][2] as Record<string, unknown>,
+      };
+    }
+
+    // Every way a save can ask for the book, for each is a call of its own.
+    test.each([
+      ['true', '  ebook: true\n'],
+      ['a file type', '  ebook: epub\n'],
+      ['a list of file types', '  ebook: [epub]\n'],
+    ])(
+      'are not given by an export begun by a save with %s while enableScriptExecution is off; a warning says so',
+      async (_, onSave) => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          const { filePath, given } = await exported({ onSave });
+
+          expect(given).not.toHaveProperty('args');
+          expect(warn).toHaveBeenCalledTimes(1);
+          expect(warn.mock.calls[0][0]).toMatch(
+            new RegExp(
+              `^\\[crossnote\\] the eBook export of ${filePath} on save was made without the args of the note: .*enableScriptExecution\\.$`,
+            ),
+          );
+        } finally {
+          warn.mockRestore();
+        }
+      },
+    );
+
+    test('are given by an export begun by a save with enableScriptExecution on', async () => {
+      const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+      try {
+        const { given } = await exported({
+          onSave: '  ebook: epub\n',
+          config: { enableScriptExecution: true },
+        });
+
+        expect(given['args']).toEqual(args);
+        expect(warn).not.toHaveBeenCalled();
+      } finally {
+        warn.mockRestore();
+      }
+    });
+
+    test.each([
+      ['off', {}],
+      ['on', { enableScriptExecution: true }],
+    ])(
+      'are given by an export asked for with the switch %s',
+      async (_, config) => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          const { given } = await exported({ config });
+
+          expect(given['args']).toEqual(args);
+          expect(warn).not.toHaveBeenCalled();
+        } finally {
+          warn.mockRestore();
+        }
+      },
+    );
+
+    // Given as one word or as a mapping, not as a list, they are left out
+    // the same way: handed as they are, the converter fails on them.
+    test.each([
+      ['a string', 'ebook:\n  title: T\n  args: --pdf-page-size=A4\n'],
+      ['a mapping', 'ebook:\n  title: T\n  args:\n    size: A4\n'],
+    ])(
+      'are not given by an export begun by a save with enableScriptExecution off when they are %s; a warning says so',
+      async (_, ebook) => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          const { given } = await exported({
+            onSave: '  ebook: epub\n',
+            ebook,
+          });
+
+          expect(given).not.toHaveProperty('args');
+          expect(warn).toHaveBeenCalledTimes(1);
+        } finally {
+          warn.mockRestore();
+        }
+      },
+    );
+
+    // Nothing is left out of what has no `args`, and a note whose `ebook` is
+    // not a configuration at all is exported as it was.
+    test.each([
+      ['has no args', 'ebook:\n  title: T\n'],
+      ['has args that are empty', 'ebook:\n  title: T\n  args: []\n'],
+      ['is no configuration', 'ebook: true\n'],
+    ])(
+      'makes the export of a save without a warning when the ebook block %s',
+      async (_, ebook) => {
+        const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+        try {
+          await exported({ onSave: '  ebook: epub\n', ebook });
+
+          expect(convert).toHaveBeenCalledTimes(1);
+          expect(warn).not.toHaveBeenCalled();
+        } finally {
+          warn.mockRestore();
+        }
+      },
+    );
   });
 
   describe('begun by a save', () => {
