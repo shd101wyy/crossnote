@@ -10,7 +10,7 @@ import * as cheerio from 'cheerio';
 import type { CheerioAPI } from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
 import { normalizeWavedromSource } from '../renderers/wavedrom-source';
-import { isDangerousUrl, URL_ATTRIBUTES } from '../lib/dangerous-urls';
+import { hasDangerousAddress, URL_ATTRIBUTES } from '../lib/dangerous-urls';
 
 const DANGEROUS_TAGS = ['object', 'embed', 'applet'];
 
@@ -151,10 +151,7 @@ function sanitize($: CheerioAPI, notesAreHTML: boolean): void {
       }
 
       // Strip dangerous URL schemes from URL-bearing attributes
-      if (
-        URL_ATTRIBUTES.includes(attr.toLowerCase()) &&
-        isDangerousUrl(attribs[attr])
-      ) {
+      if (hasDangerousAddress(attr, attribs[attr])) {
         delete attribs[attr];
       }
     }

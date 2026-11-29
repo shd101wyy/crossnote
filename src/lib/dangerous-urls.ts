@@ -26,9 +26,49 @@ export const URL_ATTRIBUTES = [
   'xlink:href',
   // reveal.js loads it in an iframe of its own making
   'data-background-iframe',
+  // the image a `video` shows before it is played
+  'poster',
 ];
+
+/**
+ * Attributes whose values are several addresses: `srcset`, an image and a
+ * descriptor for each candidate of an `img` or a `source`; `imagesrcset`, the
+ * same on a `link` that preloads an image; and `ping`, the addresses a browser
+ * tells when a link is followed.
+ */
+const URL_LIST_ATTRIBUTES = ['srcset', 'imagesrcset', 'ping'];
+
+/**
+ * What comes between the addresses of a list of addresses: whitespace, and a
+ * comma, which ends the descriptor of a candidate of a `srcset` or of an
+ * `imagesrcset` and is where the address of the next begins.
+ */
+const BETWEEN_ADDRESSES = /[\s,]+/;
 
 /** True if a URL value uses a scheme that can execute script. */
 export function isDangerousUrl(value: string): boolean {
   return DANGEROUS_URL_PATTERN.test(value.replace(LEFT_OUT_OF_AN_ADDRESS, ''));
+}
+
+/**
+ * True if an address in a value of several addresses uses a scheme that can
+ * execute script.
+ */
+function isDangerousUrlList(value: string): boolean {
+  return value.split(BETWEEN_ADDRESSES).some(isDangerousUrl);
+}
+
+/**
+ * True if an attribute has an address that must not survive sanitization: the
+ * attribute is one whose values are addresses, and one of them uses a scheme
+ * that can execute script.
+ */
+export function hasDangerousAddress(name: string, value: string): boolean {
+  const attributeName = name.toLowerCase();
+  if (URL_ATTRIBUTES.includes(attributeName)) {
+    return isDangerousUrl(value);
+  }
+  return (
+    URL_LIST_ATTRIBUTES.includes(attributeName) && isDangerousUrlList(value)
+  );
 }

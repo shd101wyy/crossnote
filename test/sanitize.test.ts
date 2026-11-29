@@ -155,6 +155,83 @@ describe('sanitizeRenderedHTML (CVE-2025-65716)', () => {
       const result = sanitize('<img src="data:image/png;base64,abc123">');
       expect(result).toContain('data:image/png');
     });
+
+    // `srcset` and `imagesrcset` hold an image and a descriptor for each
+    // candidate, `ping` the addresses a browser tells when a link is
+    // followed, and `poster` the one image of a video: an address in any of
+    // them is read as the one address of an `href` is.
+    it.each([
+      [
+        'a poster',
+        '<video poster="javascript:alert(1)"></video>',
+        '<video></video>',
+      ],
+      [
+        'a ping',
+        '<a ping="https://example.com/ javascript:alert(1)">Click</a>',
+        '<a>Click</a>',
+      ],
+      [
+        'the one image of a srcset',
+        '<img srcset="javascript:alert(1) 1x">',
+        '<img>',
+      ],
+      [
+        'the second image of a srcset',
+        '<img srcset="a.png 1x, javascript:alert(1) 2x">',
+        '<img>',
+      ],
+      // A comma ends the descriptor: the browser reads a second image here.
+      [
+        'an image of a srcset that follows a descriptor with no space',
+        '<img srcset="a.png 1x,javascript:alert(1) 2x">',
+        '<img>',
+      ],
+      [
+        'a page of a srcset',
+        '<img srcset="data:text/html,<script>alert(1)</script> 1x">',
+        '<img>',
+      ],
+      // A `link` at the start of a page is moved to its head, where the body
+      // is not read from: it follows a paragraph here.
+      [
+        'the imagesrcset of a link that preloads an image',
+        '<p>x</p><link rel="preload" as="image" imagesrcset="a.png 1x,javascript:alert(1) 2x">',
+        '<p>x</p><link rel="preload" as="image">',
+      ],
+      // A browser leaves a control character at the start of an address out.
+      [
+        'an image of a srcset with a control character before its scheme',
+        '<img srcset="&#1;javascript:alert(1) 1x">',
+        '<img>',
+      ],
+      [
+        'a ping with a control character before its scheme',
+        '<a ping="&#1;javascript:alert(1)">Click</a>',
+        '<a>Click</a>',
+      ],
+    ])(
+      'takes out %s when an address in it runs script',
+      (_, html, expected) => {
+        expect(sanitize(html)).toBe(expected);
+      },
+    );
+
+    it.each([
+      'a.png 1x, b.png 2x',
+      'a,b.png 1x',
+      'data:image/png;base64,abc123 1x',
+      '/my files/a b.png 1x',
+    ])('keeps the srcset %s', (srcset) => {
+      const result = sanitize(`<img srcset="${srcset}">`);
+      expect(result).toBe(`<img srcset="${srcset}">`);
+    });
+
+    it('keeps a ping, a poster and an imagesrcset of ordinary addresses', () => {
+      const html =
+        '<a ping="https://example.com/a https://example.com/b">Click</a><video poster="/poster.png"></video><link rel="preload" as="image" imagesrcset="a.png 1x, b.png 2x">';
+      expect(sanitize(html)).toBe(html);
+    });
   });
 
   describe('a plaintext element', () => {
