@@ -40,8 +40,8 @@ const URL_LIST_ATTRIBUTES = ['srcset', 'imagesrcset', 'ping'];
 
 /**
  * What comes between the addresses of a list of addresses: whitespace, and a
- * comma, which ends the descriptor of a candidate of a `srcset` and is where
- * the address of the next begins.
+ * comma, which ends the descriptor of a candidate of a `srcset` or of an
+ * `imagesrcset` and is where the address of the next begins.
  */
 const BETWEEN_ADDRESSES = /[\s,]+/;
 
