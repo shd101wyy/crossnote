@@ -1,6 +1,7 @@
 import React from 'react';
 import { createRoot } from 'react-dom/client';
 import RefreshingIcon from '../../src/webview/components/RefreshingIcon';
+import SidebarToc from '../../src/webview/components/SidebarToc';
 import PreviewContainer from '../../src/webview/containers/preview';
 
 /**
@@ -10,8 +11,12 @@ import PreviewContainer from '../../src/webview/containers/preview';
  * (monaco, context menu, …).
  */
 function Harness() {
-  const { hiddenPreviewElement, isRefreshingPreview, previewElement } =
-    PreviewContainer.useContainer();
+  const {
+    clickSidebarTocButton,
+    hiddenPreviewElement,
+    isRefreshingPreview,
+    previewElement,
+  } = PreviewContainer.useContainer();
   return (
     <>
       <div
@@ -24,6 +29,17 @@ function Harness() {
         data-for="preview"
         ref={previewElement}
       />
+      {window.location.pathname === '/sidebar-position.html' && (
+        <>
+          <button
+            onClick={clickSidebarTocButton}
+            style={{ position: 'fixed', zIndex: 50, top: 0, right: 0 }}
+          >
+            Toggle sidebar TOC
+          </button>
+          <SidebarToc />
+        </>
+      )}
       {isRefreshingPreview && (
         <div data-testid="refreshing-icon">
           <RefreshingIcon />

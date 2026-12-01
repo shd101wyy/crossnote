@@ -2,7 +2,14 @@ import CryptoJS, { SHA256 } from 'crypto-js';
 import { escape } from 'html-escaper';
 import $ from 'jquery';
 import JSON5 from 'json5';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useContextMenu } from 'react-contexify';
 import { createContainer } from 'unstated-next';
 import { Backlink, WebviewConfig } from '../../notebook';
@@ -269,6 +276,70 @@ function caretAtPoint(
   return null;
 }
 
+interface SidebarReadingAnchor {
+  node: Node;
+  range?: Range;
+}
+
+function getSidebarAnchorRect(anchor: SidebarReadingAnchor) {
+  if (anchor.range) {
+    return anchor.range.startContainer === anchor.node
+      ? anchor.range.getBoundingClientRect()
+      : null;
+  }
+  return (anchor.node as Element).getBoundingClientRect();
+}
+
+function findSidebarReadingAnchor(
+  preview: HTMLElement,
+): SidebarReadingAnchor | null {
+  const { left, width } = preview.getBoundingClientRect();
+  const xs = [0.15, 0.3, 0.5].map((ratio) =>
+    inScreenPixels(left + width * ratio),
+  );
+  let fallback: SidebarReadingAnchor | null = null;
+  const height = getWindowHeight();
+  for (let y = 1; y < height; y += 4) {
+    // Prefer text near the top, but preserve an earlier visible element
+    // (such as an image) before searching farther down past blank space.
+    if (y >= 96 && fallback) {
+      return fallback;
+    }
+    for (const x of xs) {
+      const element = document.elementFromPoint(x, y);
+      if (!element || element === preview || !preview.contains(element)) {
+        continue;
+      }
+      fallback ??= { node: element };
+      const caret = caretAtPoint(x, y);
+      if (
+        caret?.node.nodeType !== Node.TEXT_NODE ||
+        !element.contains(caret.node)
+      ) {
+        continue;
+      }
+      const text = caret.node as Text;
+      const offset = Math.min(caret.offset, text.length - 1);
+      if (offset < 0) {
+        continue;
+      }
+      const range = document.createRange();
+      range.setStart(text, offset);
+      range.setEnd(text, offset + 1);
+      const rect = range.getBoundingClientRect();
+      if (
+        rect.height &&
+        inScreenPixels(rect.bottom) > 0 &&
+        inScreenPixels(rect.top) <= y &&
+        inScreenPixels(rect.bottom) >= y
+      ) {
+        return { node: text, range };
+      }
+    }
+  }
+  return fallback;
+}
+
 interface SourceRange {
   start: { line: number; character: number };
   end: { line: number; character: number };
@@ -393,9 +464,22 @@ const PreviewContainer = createContainer(() => {
   const wavedromCache = useRef<Record<string, string>>({});
   const mermaidCache = useRef<Record<string, string>>({});
   const scrollTimeout = useRef<NodeJS.Timeout | null>(null);
+  const retryCanceledSourceScroll = useRef(false);
+  const pendingForcedSourceScroll = useRef<{
+    sourceUri?: string;
+    line: number;
+    topRatio: number;
+    character?: number;
+  } | null>(null);
   // Set to true during each animation tick scroll so scrollPreview can skip it.
   // requestAnimationFrame fires after scroll events, so resetting there works.
   const isAnimatingScroll = useRef<boolean>(false);
+  const sidebarReadingAnchor = useRef<{
+    anchor: SidebarReadingAnchor;
+    scrollTop: number;
+    width: number;
+    height: number;
+  } | null>(null);
   // const refreshingTimeout = useRef<NodeJS.Timeout | null>(null);
   const isLoadingPreviewRef = useRef<boolean>(true);
   /**
@@ -543,7 +627,6 @@ const PreviewContainer = createContainer(() => {
       return window['Reveal'].toggleOverview();
     } else {
       setShowSidebarToc((x) => !x);
-      scrollMap.current = null;
     }
   }, [isPresentationMode]);
 
@@ -982,6 +1065,7 @@ const PreviewContainer = createContainer(() => {
     if (scrollTimeout.current) {
       clearTimeout(scrollTimeout.current);
       scrollTimeout.current = null;
+      pendingForcedSourceScroll.current = null;
     }
     previewScrollDelay.current = 0;
 
@@ -1430,6 +1514,7 @@ const PreviewContainer = createContainer(() => {
       return;
     }
 
+    pendingForcedSourceScroll.current = null;
     const delay = 10;
     const helper = (duration = 0) => {
       if (scrollTimeout.current) {
@@ -1437,11 +1522,14 @@ const PreviewContainer = createContainer(() => {
       }
 
       scrollTimeout.current = setTimeout(() => {
+        scrollTimeout.current = null;
         if (!previewElement.current) {
+          pendingForcedSourceScroll.current = null;
           return;
         }
 
         if (duration <= 0) {
+          pendingForcedSourceScroll.current = null;
           previewScrollDelay.current = Date.now() + 500;
           isAnimatingScroll.current = true;
           setWindowScrollTop(scrollTop);
@@ -1464,6 +1552,7 @@ const PreviewContainer = createContainer(() => {
           isAnimatingScroll.current = false;
         });
         if (getWindowScrollTop() === scrollTop) {
+          pendingForcedSourceScroll.current = null;
           return;
         }
 
@@ -1519,7 +1608,7 @@ const PreviewContainer = createContainer(() => {
   );
 
   const scrollToRevealSourceLine = useCallback(
-    (line: number, topRatio = 0.372, character?: number) => {
+    (line: number, topRatio = 0.372, character?: number, forced = false) => {
       cursorLine.current = line;
       writeSessionStorage(
         `crossnote.cursorLine.${sourceUri.current}`,
@@ -1529,12 +1618,25 @@ const PreviewContainer = createContainer(() => {
       // disable preview onscroll
       previewScrollDelay.current = Date.now() + 500;
 
+      const previousTimer = scrollTimeout.current;
       if (isPresentationMode) {
         scrollSyncToSlide(line);
       } else if (character !== undefined) {
         scrollSyncToSourcePosition(line, character, topRatio);
       } else {
         scrollSyncToLine(line, topRatio);
+      }
+      if (
+        forced &&
+        scrollTimeout.current !== null &&
+        scrollTimeout.current !== previousTimer
+      ) {
+        pendingForcedSourceScroll.current = {
+          sourceUri: sourceUri.current,
+          line,
+          topRatio,
+          character,
+        };
       }
     },
     [
@@ -2186,6 +2288,8 @@ const PreviewContainer = createContainer(() => {
         data.command === 'changeTextEditorSelection' &&
         (config.scrollSync || data.forced)
       ) {
+        const retry = retryCanceledSourceScroll.current;
+        retryCanceledSourceScroll.current = false;
         const line = parseInt(data.line, 10);
         let topRatio = parseFloat(data.topRatio);
         if (isNaN(topRatio)) {
@@ -2195,14 +2299,14 @@ const PreviewContainer = createContainer(() => {
         const character =
           typeof data.character === 'number' ? data.character : undefined;
         if (character === undefined) {
-          if (cursorLine.current !== line) {
-            scrollToRevealSourceLine(line, topRatio);
+          if (retry || cursorLine.current !== line) {
+            scrollToRevealSourceLine(line, topRatio, undefined, !!data.forced);
           }
         } else {
           const position = `${line}:${character}:${topRatio}`;
-          if (data.forced || lastSyncedPosition.current !== position) {
+          if (retry || data.forced || lastSyncedPosition.current !== position) {
             lastSyncedPosition.current = position;
-            scrollToRevealSourceLine(line, topRatio, character);
+            scrollToRevealSourceLine(line, topRatio, character, !!data.forced);
           }
         }
       } else if (data.command === 'highlightSourceSelection') {
@@ -2335,10 +2439,12 @@ const PreviewContainer = createContainer(() => {
 
   const onResizeEventHandler = useCallback(() => {
     scrollMap.current = null;
+    sidebarReadingAnchor.current = null;
   }, []);
 
   const onSidebarResized = useCallback(() => {
     scrollMap.current = null;
+    sidebarReadingAnchor.current = null;
   }, []);
 
   /**
@@ -2378,12 +2484,90 @@ const PreviewContainer = createContainer(() => {
     );
   }, [config]);
 
+  // The body class changes the preview width immediately. Measure on both
+  // sides of that change before painting or processing its scroll event.
+  useLayoutEffect(() => {
+    const body = document.body;
+    if (body.classList.contains('show-sidebar-toc') === showSidebarToc) {
+      return;
+    }
+    const preview = previewElement.current;
+    const scrollTop = getWindowScrollTop();
+    // A queued source scroll is expressed in pixels from the old layout.
+    const forced =
+      scrollTimeout.current !== null ? pendingForcedSourceScroll.current : null;
+    if (scrollTimeout.current !== null) {
+      clearTimeout(scrollTimeout.current);
+      scrollTimeout.current = null;
+      pendingForcedSourceScroll.current = null;
+      retryCanceledSourceScroll.current = !forced;
+    }
+    const previous = sidebarReadingAnchor.current;
+    let anchor: SidebarReadingAnchor | null = null;
+    if (preview && scrollTop > 0) {
+      if (
+        previous?.scrollTop === scrollTop &&
+        previous.width === preview.getBoundingClientRect().width &&
+        previous.height === getWindowHeight() &&
+        preview.contains(previous.anchor.node)
+      ) {
+        const rect = getSidebarAnchorRect(previous.anchor);
+        if (
+          rect?.height &&
+          inScreenPixels(rect.bottom) > 0 &&
+          inScreenPixels(rect.top) < getWindowHeight() &&
+          inScreenPixels(rect.right) > 0 &&
+          inScreenPixels(rect.left) < window.innerWidth
+        ) {
+          anchor = previous.anchor;
+        }
+      }
+      anchor ??= findSidebarReadingAnchor(preview);
+    }
+    const before = anchor && getSidebarAnchorRect(anchor);
+    body.classList.toggle('show-sidebar-toc', showSidebarToc);
+    scrollMap.current = null;
+    sidebarReadingAnchor.current = null;
+    // The explicit editor command may only arrive once. Resolve its source
+    // position against the new layout instead of dropping the request.
+    if (forced && forced.sourceUri === sourceUri.current) {
+      scrollToRevealSourceLine(
+        forced.line,
+        forced.topRatio,
+        forced.character,
+        true,
+      );
+      return;
+    }
+    const after = anchor && getSidebarAnchorRect(anchor);
+    if (!anchor || !before || !after) {
+      return;
+    }
+    const current = getWindowScrollTop();
+    const delta = inScreenPixels(after.top - before.top);
+    if (Math.abs(delta) >= 1 || current !== scrollTop) {
+      isAnimatingScroll.current = true;
+      setWindowScrollTop(current + delta);
+      requestAnimationFrame(() => {
+        isAnimatingScroll.current = false;
+      });
+    }
+    // Keep the same character across a round trip without user scrolling.
+    if (preview) {
+      sidebarReadingAnchor.current = {
+        anchor,
+        scrollTop: getWindowScrollTop(),
+        width: preview.getBoundingClientRect().width,
+        height: getWindowHeight(),
+      };
+    }
+  }, [showSidebarToc, scrollToRevealSourceLine]);
+
   /**
    * Sidebar ToC HTML
    */
   useEffect(() => {
     if (showSidebarToc) {
-      document.body.classList.add('show-sidebar-toc');
       if (sidebarTocElement.current) {
         if (sidebarTocHtml.length > 0) {
           sidebarTocElement.current.innerHTML = sanitizeHtml(sidebarTocHtml);
@@ -2394,8 +2578,6 @@ const PreviewContainer = createContainer(() => {
           sidebarTocElement.current.innerHTML = `<p style="text-align:center;font-style: italic;">Outline (empty)</p>`;
         }
       }
-    } else {
-      document.body.classList.remove('show-sidebar-toc');
     }
   }, [showSidebarToc, sidebarTocHtml, bindAnchorElementsClickEvent]);
 
