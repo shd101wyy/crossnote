@@ -2770,6 +2770,9 @@ const PreviewContainer = createContainer(() => {
    * Ctrl+wheel (Cmd+wheel on macOS) zoom handler.
    */
   useEffect(() => {
+    if (config.mouseWheelZoom === false) {
+      return;
+    }
     const handler = (e: WheelEvent) => {
       if (!(e.ctrlKey || e.metaKey)) {
         return;
@@ -2791,7 +2794,7 @@ const PreviewContainer = createContainer(() => {
         capture: true,
       } as EventListenerOptions);
     };
-  }, [zoomIn, zoomOut]);
+  }, [config.mouseWheelZoom, zoomIn, zoomOut]);
 
   /**
    * On load

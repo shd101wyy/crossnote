@@ -654,6 +654,18 @@ export interface NotebookConfig {
   enablePreviewContextMenuAnimation: boolean;
 
   /**
+   * Whether scrolling with the mouse wheel while holding `Ctrl` (or `Cmd` on
+   * macOS) zooms the preview in and out.
+   *
+   * When disabled, `Ctrl`/`Cmd` + mouse wheel leaves the preview's zoom level
+   * unchanged; other zoom controls (keyboard shortcuts, context menu, footer
+   * buttons, commands) continue to work.
+   *
+   * @default `true`
+   */
+  mouseWheelZoom: boolean;
+
+  /**
    * Whether to always show backlinks in preview.
    */
   alwaysShowBacklinksInPreview: boolean;
@@ -797,6 +809,7 @@ export function getDefaultNotebookConfig(): NotebookConfig {
     useVSCodeThemeForContextMenu: false,
     enablePreviewContextMenu: true,
     enablePreviewContextMenuAnimation: true,
+    mouseWheelZoom: true,
   };
 }
 
