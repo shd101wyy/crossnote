@@ -470,36 +470,56 @@ for (const [label, media] of [
     ).toBeLessThanOrEqual(5);
   });
 }
-test('bottom clamp preserves a forced replay without echoing the layout scroll', async ({
-  page,
-}) => {
-  const { toggle } = await openPreview(page, { scrollSync: true });
-  await page.evaluate(() =>
-    window.scrollTo(0, document.documentElement.scrollHeight),
-  );
-  const animation = await scrollAnimationDriver(page);
-  const before = await page.evaluate(() => window.scrollY);
-  await page.evaluate(() => {
-    (window as unknown as { outbound: string[] }).outbound.length = 0;
+for (const delayed of [false, true]) {
+  test(`bottom clamp preserves forced replay with ${delayed ? 'deferred' : 'normal'} scroll delivery`, async ({
+    page,
+  }) => {
+    const { toggle } = await openPreview(page, { scrollSync: true });
+    await page.evaluate(() =>
+      window.scrollTo(0, document.documentElement.scrollHeight),
+    );
+    const animation = await scrollAnimationDriver(page);
+    const before = await page.evaluate(() => window.scrollY);
+    await page.evaluate(() => {
+      (window as unknown as { outbound: string[] }).outbound.length = 0;
+    });
+    await dispatchSourcePosition(page, { line: 20, topRatio: 0, forced: true });
+    if (delayed) {
+      // The VS Code Webview can deliver the layout scroll after a paint callback.
+      await page.evaluate(() => {
+        window.addEventListener(
+          'scroll',
+          (event) => {
+            event.stopImmediatePropagation();
+            requestAnimationFrame(() =>
+              requestAnimationFrame(() =>
+                window.dispatchEvent(new Event('scroll')),
+              ),
+            );
+          },
+          { capture: true, once: true },
+        );
+      });
+    }
+    const probes = await countHitTests(page);
+    await toggle.evaluate((button) => (button as HTMLElement).click());
+    await nextPaint(page);
+    expect(await page.evaluate(() => window.scrollY)).toBeLessThan(before);
+    expect.soft(await probes()).toBe(0);
+    await nextPaint(page);
+    const echoes = await page.evaluate(() =>
+      (window as unknown as { outbound: string[] }).outbound.filter(
+        (c) => c === 'revealLine' || c === 'revealSourcePosition',
+      ),
+    );
+    await animation.settle();
+    const offset = await page
+      .locator('[data-for="preview"] #section-10')
+      .evaluate((el) => el.getBoundingClientRect().top);
+    expect.soft(Math.abs(offset)).toBeLessThanOrEqual(5);
+    expect(echoes).toEqual([]);
   });
-  await dispatchSourcePosition(page, { line: 20, topRatio: 0, forced: true });
-  const probes = await countHitTests(page);
-  await toggle.evaluate((button) => (button as HTMLElement).click());
-  await nextPaint(page);
-  expect(await page.evaluate(() => window.scrollY)).toBeLessThan(before);
-  expect.soft(await probes()).toBe(0);
-  const echoes = await page.evaluate(() =>
-    (window as unknown as { outbound: string[] }).outbound.filter(
-      (c) => c === 'revealLine' || c === 'revealSourcePosition',
-    ),
-  );
-  await animation.settle();
-  const offset = await page
-    .locator('[data-for="preview"] #section-10')
-    .evaluate((el) => el.getBoundingClientRect().top);
-  expect.soft(Math.abs(offset)).toBeLessThanOrEqual(5);
-  expect(echoes).toEqual([]);
-});
+}
 
 for (const content of ['', 'visible text '.repeat(120)]) {
   test(`ignores a hidden ${content ? 'text range' : 'element'} after reflow`, async ({

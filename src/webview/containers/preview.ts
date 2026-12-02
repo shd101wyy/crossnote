@@ -473,6 +473,7 @@ const PreviewContainer = createContainer(() => {
   } | null>(null);
   // Ignore programmatic scroll events until the next frame. Renewing the guard
   // cancels the earlier release if another scroll starts before that frame.
+  const pendingSidebarScrollTop = useRef<number | null>(null);
   const scrollGuardFrame = useRef<number | null>(null);
   const guardProgrammaticScroll = useCallback(() => {
     if (scrollGuardFrame.current !== null)
@@ -1064,7 +1065,12 @@ const PreviewContainer = createContainer(() => {
     // Skip scroll events that were triggered by our own animation ticks.
     // Programmatic scrolling is guarded before each setWindowScrollTop call and
     // reset via requestAnimationFrame (which fires after scroll events).
-    if (scrollGuardFrame.current !== null) {
+    const sidebarTop = pendingSidebarScrollTop.current;
+    pendingSidebarScrollTop.current = null;
+    if (
+      scrollGuardFrame.current !== null ||
+      sidebarTop === getWindowScrollTop()
+    ) {
       return;
     }
 
@@ -2538,7 +2544,12 @@ const PreviewContainer = createContainer(() => {
     // position against the new layout instead of dropping the request.
     // Reflow can clamp scrollTop and queue a scroll before the replay's first tick.
     const current = getWindowScrollTop();
-    if (current !== scrollTop) guardProgrammaticScroll();
+    // A Webview may deliver the queued event after the frame guard expires.
+    // Ignore that offset once, while allowing a user scroll to a different one.
+    if (current !== scrollTop) {
+      pendingSidebarScrollTop.current = current;
+      guardProgrammaticScroll();
+    }
     if (replay) {
       scrollToRevealSourceLine(
         replay.line,
@@ -2562,6 +2573,7 @@ const PreviewContainer = createContainer(() => {
     if (Math.abs(delta) >= 1) {
       guardProgrammaticScroll();
       setWindowScrollTop(current + delta);
+      pendingSidebarScrollTop.current = getWindowScrollTop();
     }
     // Keep the same character across a round trip without user scrolling.
     if (preview) {
