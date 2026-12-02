@@ -471,8 +471,8 @@ const PreviewContainer = createContainer(() => {
     topRatio: number;
     character?: number;
   } | null>(null);
-  // Set to true during each animation tick scroll so scrollPreview can skip it.
-  // requestAnimationFrame fires after scroll events, so resetting there works.
+  // Ignore programmatic scroll events until the next frame. Renewing the guard
+  // cancels the earlier release if another scroll starts before that frame.
   const scrollGuardFrame = useRef<number | null>(null);
   const guardProgrammaticScroll = useCallback(() => {
     if (scrollGuardFrame.current !== null)

@@ -483,9 +483,11 @@ test('bottom clamp preserves a forced replay without echoing the layout scroll',
     (window as unknown as { outbound: string[] }).outbound.length = 0;
   });
   await dispatchSourcePosition(page, { line: 20, topRatio: 0, forced: true });
+  const probes = await countHitTests(page);
   await toggle.evaluate((button) => (button as HTMLElement).click());
   await nextPaint(page);
   expect(await page.evaluate(() => window.scrollY)).toBeLessThan(before);
+  expect.soft(await probes()).toBe(0);
   const echoes = await page.evaluate(() =>
     (window as unknown as { outbound: string[] }).outbound.filter(
       (c) => c === 'revealLine' || c === 'revealSourcePosition',
@@ -588,4 +590,47 @@ test('bottom clamp in blank space does not echo back to the editor', async ({
       ),
     ),
   ).toEqual([]);
+});
+
+async function countHitTests(page: Page) {
+  const count = await page.evaluateHandle(() => {
+    const original = document.elementFromPoint.bind(document);
+    const counter = { calls: 0 };
+    document.elementFromPoint = (x, y) => {
+      counter.calls++;
+      return original(x, y);
+    };
+    return counter;
+  });
+  return () => count.evaluate((value) => value.calls);
+}
+
+test('rescans after zoom when the closed layout keeps its width and scroll offset', async ({
+  page,
+}) => {
+  const { toggle } = await openPreview(page, {
+    styles: 'html {overflow-anchor:none}',
+  });
+  await page.evaluate(() => window.scrollTo(0, 90));
+  await toggle.evaluate((button) => (button as HTMLElement).click());
+  await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
+  const preview = page.locator('[data-for="preview"]');
+  const width = await preview.evaluate(
+    (el) => el.getBoundingClientRect().width,
+  );
+  const before = await page.evaluate(() => window.scrollY);
+  expect(before).toBeGreaterThan(0);
+  await page.evaluate(() => window.postMessage({ command: 'zoomIn' }, '*'));
+  await expect
+    .poll(() => page.evaluate(() => document.body.style.zoom))
+    .toBe('1.1');
+  await page.evaluate((y) => window.scrollTo(0, y), before);
+  expect(await preview.evaluate((el) => el.getBoundingClientRect().width)).toBe(
+    width,
+  );
+  expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  const probes = await countHitTests(page);
+  await toggle.evaluate((button) => (button as HTMLElement).click());
+  await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
+  expect(await probes()).toBeGreaterThan(0);
 });
