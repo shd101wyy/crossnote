@@ -473,7 +473,14 @@ const PreviewContainer = createContainer(() => {
   } | null>(null);
   // Set to true during each animation tick scroll so scrollPreview can skip it.
   // requestAnimationFrame fires after scroll events, so resetting there works.
-  const isAnimatingScroll = useRef<boolean>(false);
+  const scrollGuardFrame = useRef<number | null>(null);
+  const guardProgrammaticScroll = useCallback(() => {
+    if (scrollGuardFrame.current !== null)
+      cancelAnimationFrame(scrollGuardFrame.current);
+    scrollGuardFrame.current = requestAnimationFrame(() => {
+      scrollGuardFrame.current = null;
+    });
+  }, []);
   const sidebarReadingAnchor = useRef<{
     anchor: SidebarReadingAnchor;
     scrollTop: number;
@@ -1055,9 +1062,9 @@ const PreviewContainer = createContainer(() => {
     }
 
     // Skip scroll events that were triggered by our own animation ticks.
-    // isAnimatingScroll is set true before each setWindowScrollTop call and
+    // Programmatic scrolling is guarded before each setWindowScrollTop call and
     // reset via requestAnimationFrame (which fires after scroll events).
-    if (isAnimatingScroll.current) {
+    if (scrollGuardFrame.current !== null) {
       return;
     }
 
@@ -1509,60 +1516,57 @@ const PreviewContainer = createContainer(() => {
     }
   }, []);
 
-  const scrollToPosition = useCallback((scrollTop: number) => {
-    if (!previewElement.current) {
-      return;
-    }
-
-    pendingForcedSourceScroll.current = null;
-    const delay = 10;
-    const helper = (duration = 0) => {
-      if (scrollTimeout.current) {
-        clearTimeout(scrollTimeout.current);
+  const scrollToPosition = useCallback(
+    (scrollTop: number) => {
+      if (!previewElement.current) {
+        return;
       }
 
-      scrollTimeout.current = setTimeout(() => {
-        scrollTimeout.current = null;
-        if (!previewElement.current) {
-          pendingForcedSourceScroll.current = null;
-          return;
+      pendingForcedSourceScroll.current = null;
+      const delay = 10;
+      const helper = (duration = 0) => {
+        if (scrollTimeout.current) {
+          clearTimeout(scrollTimeout.current);
         }
 
-        if (duration <= 0) {
-          pendingForcedSourceScroll.current = null;
+        scrollTimeout.current = setTimeout(() => {
+          scrollTimeout.current = null;
+          if (!previewElement.current) {
+            pendingForcedSourceScroll.current = null;
+            return;
+          }
+
+          if (duration <= 0) {
+            pendingForcedSourceScroll.current = null;
+            previewScrollDelay.current = Date.now() + 500;
+            guardProgrammaticScroll();
+            setWindowScrollTop(scrollTop);
+            return;
+          }
+
+          const difference = scrollTop - getWindowScrollTop();
+
+          const perTick = (difference / duration) * delay;
+
+          // disable preview onscroll
           previewScrollDelay.current = Date.now() + 500;
-          isAnimatingScroll.current = true;
-          setWindowScrollTop(scrollTop);
-          requestAnimationFrame(() => {
-            isAnimatingScroll.current = false;
-          });
-          return;
-        }
 
-        const difference = scrollTop - getWindowScrollTop();
+          guardProgrammaticScroll();
+          setWindowScrollTop(getWindowScrollTop() + perTick);
+          if (getWindowScrollTop() === scrollTop) {
+            pendingForcedSourceScroll.current = null;
+            return;
+          }
 
-        const perTick = (difference / duration) * delay;
+          helper(duration - delay);
+        }, delay);
+      };
 
-        // disable preview onscroll
-        previewScrollDelay.current = Date.now() + 500;
-
-        isAnimatingScroll.current = true;
-        setWindowScrollTop(getWindowScrollTop() + perTick);
-        requestAnimationFrame(() => {
-          isAnimatingScroll.current = false;
-        });
-        if (getWindowScrollTop() === scrollTop) {
-          pendingForcedSourceScroll.current = null;
-          return;
-        }
-
-        helper(duration - delay);
-      }, delay);
-    };
-
-    const scrollDuration = 120;
-    helper(scrollDuration);
-  }, []);
+      const scrollDuration = 120;
+      helper(scrollDuration);
+    },
+    [guardProgrammaticScroll],
+  );
 
   const scrollSyncToLine = useCallback(
     (line: number, topRatio: number = 0.372) => {
@@ -2502,9 +2506,11 @@ const PreviewContainer = createContainer(() => {
       pendingForcedSourceScroll.current = null;
       retryCanceledSourceScroll.current = !forced;
     }
+    const replay =
+      forced && forced.sourceUri === sourceUri.current ? forced : null;
     const previous = sidebarReadingAnchor.current;
     let anchor: SidebarReadingAnchor | null = null;
-    if (preview && scrollTop > 0) {
+    if (!replay && preview && scrollTop > 0) {
       if (
         previous?.scrollTop === scrollTop &&
         previous.width === preview.getBoundingClientRect().width &&
@@ -2530,27 +2536,32 @@ const PreviewContainer = createContainer(() => {
     sidebarReadingAnchor.current = null;
     // The explicit editor command may only arrive once. Resolve its source
     // position against the new layout instead of dropping the request.
-    if (forced && forced.sourceUri === sourceUri.current) {
+    // Reflow can clamp scrollTop and queue a scroll before the replay's first tick.
+    const current = getWindowScrollTop();
+    if (current !== scrollTop) guardProgrammaticScroll();
+    if (replay) {
       scrollToRevealSourceLine(
-        forced.line,
-        forced.topRatio,
-        forced.character,
+        replay.line,
+        replay.topRatio,
+        replay.character,
         true,
       );
       return;
     }
     const after = anchor && getSidebarAnchorRect(anchor);
-    if (!anchor || !before || !after) {
+    if (
+      !anchor ||
+      !before ||
+      !(before.width || before.height) ||
+      !after ||
+      !(after.width || after.height)
+    ) {
       return;
     }
-    const current = getWindowScrollTop();
     const delta = inScreenPixels(after.top - before.top);
-    if (Math.abs(delta) >= 1 || current !== scrollTop) {
-      isAnimatingScroll.current = true;
+    if (Math.abs(delta) >= 1) {
+      guardProgrammaticScroll();
       setWindowScrollTop(current + delta);
-      requestAnimationFrame(() => {
-        isAnimatingScroll.current = false;
-      });
     }
     // Keep the same character across a round trip without user scrolling.
     if (preview) {
@@ -2561,7 +2572,7 @@ const PreviewContainer = createContainer(() => {
         height: getWindowHeight(),
       };
     }
-  }, [showSidebarToc, scrollToRevealSourceLine]);
+  }, [showSidebarToc, scrollToRevealSourceLine, guardProgrammaticScroll]);
 
   /**
    * Sidebar ToC HTML
@@ -2805,6 +2816,7 @@ const PreviewContainer = createContainer(() => {
     let frame = 0;
     const observer = new MutationObserver(() => {
       domTextIndex.current = null;
+      sidebarReadingAnchor.current = null;
       if (sourceSelection.current && !frame) {
         frame = requestAnimationFrame(() => {
           frame = 0;
@@ -2880,6 +2892,7 @@ const PreviewContainer = createContainer(() => {
    */
   useEffect(() => {
     document.body.style.zoom = String(zoomLevel);
+    sidebarReadingAnchor.current = null;
     // The scroll map is in the pixels the window scrolls in, which the zoom changes.
     scrollMap.current = null;
 

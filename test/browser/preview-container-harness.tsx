@@ -29,7 +29,7 @@ function Harness() {
         data-for="preview"
         ref={previewElement}
       />
-      {window.location.pathname === '/sidebar-position.html' && (
+      {document.body.hasAttribute('data-sidebar-toc') && (
         <>
           <button
             onClick={clickSidebarTocButton}

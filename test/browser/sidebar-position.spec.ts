@@ -5,6 +5,23 @@ import { build } from 'esbuild';
 import { escape } from 'html-escaper';
 import less from 'less';
 
+let bundle: string;
+let css: string;
+test.beforeAll(async () => {
+  const { outputFiles } = await build({
+    entryPoints: [path.join(__dirname, 'preview-container-harness.tsx')],
+    bundle: true,
+    format: 'iife',
+    platform: 'browser',
+    write: false,
+  });
+  bundle = outputFiles[0].text;
+  const result = await less.render(
+    readFileSync(path.resolve(__dirname, '../../styles/preview.less'), 'utf8'),
+  );
+  css = result.css;
+});
+
 async function openPreview(
   page: Page,
   {
@@ -21,15 +38,7 @@ async function openPreview(
     media?: string;
   } = {},
 ) {
-  const { outputFiles } = await build({
-    entryPoints: [path.join(__dirname, 'preview-container-harness.tsx')],
-    bundle: true,
-    write: false,
-  });
-  const { css } = await less.render(
-    readFileSync(path.resolve(__dirname, '../../styles/preview.less'), 'utf8'),
-  );
-  const url = 'http://crossnote.test/sidebar-position.html';
+  const url = 'http://crossnote.test/reading.html';
   const sourceUri = 'file:///repro.md';
   await page.route(url, (route) =>
     route.fulfill({
@@ -41,7 +50,7 @@ async function openPreview(
             .markdown-preview { font: 18px/24px sans-serif; padding: 24px; box-sizing: border-box; }
             ${styles}
           </style>
-          </head><body class="preview-container"></body></html>`,
+          </head><body class="preview-container" data-sidebar-toc></body></html>`,
     }),
   );
   await page.setViewportSize({ width: 900, height: 600 });
@@ -55,7 +64,7 @@ async function openPreview(
     });
   });
   await page.goto(url);
-  await page.addScriptTag({ content: outputFiles[0].text });
+  await page.addScriptTag({ content: bundle });
   const paragraph =
     'Words that wrap at different positions in the two layouts. '.repeat(8);
   const html = Array.from({ length: 28 }, (_, i) => {
@@ -461,3 +470,122 @@ for (const [label, media] of [
     ).toBeLessThanOrEqual(5);
   });
 }
+test('bottom clamp preserves a forced replay without echoing the layout scroll', async ({
+  page,
+}) => {
+  const { toggle } = await openPreview(page, { scrollSync: true });
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  );
+  const animation = await scrollAnimationDriver(page);
+  const before = await page.evaluate(() => window.scrollY);
+  await page.evaluate(() => {
+    (window as unknown as { outbound: string[] }).outbound.length = 0;
+  });
+  await dispatchSourcePosition(page, { line: 20, topRatio: 0, forced: true });
+  await toggle.evaluate((button) => (button as HTMLElement).click());
+  await nextPaint(page);
+  expect(await page.evaluate(() => window.scrollY)).toBeLessThan(before);
+  const echoes = await page.evaluate(() =>
+    (window as unknown as { outbound: string[] }).outbound.filter(
+      (c) => c === 'revealLine' || c === 'revealSourcePosition',
+    ),
+  );
+  await animation.settle();
+  const offset = await page
+    .locator('[data-for="preview"] #section-10')
+    .evaluate((el) => el.getBoundingClientRect().top);
+  expect.soft(Math.abs(offset)).toBeLessThanOrEqual(5);
+  expect(echoes).toEqual([]);
+});
+
+for (const content of ['', 'visible text '.repeat(120)]) {
+  test(`ignores a hidden ${content ? 'text range' : 'element'} after reflow`, async ({
+    page,
+  }) => {
+    const { toggle } = await openPreview(page, {
+      media: `<div id="disappears">${content}</div>`,
+      styles:
+        'html {overflow-anchor:none} .markdown-preview::after {content:"";display:block;height:5000px} #disappears {height:180px;margin:340px 0 600px} body:not(.show-sidebar-toc) #disappears {display:none}',
+    });
+    await page
+      .locator('[data-for="preview"] #disappears')
+      .last()
+      .evaluate((el) =>
+        window.scrollBy(0, el.getBoundingClientRect().top + 60),
+      );
+    const before = await page.evaluate(() => window.scrollY);
+    await toggle.evaluate((button) => (button as HTMLElement).click());
+    await nextPaint(page);
+    expect(await page.evaluate(() => window.scrollY)).toBe(before);
+  });
+}
+
+test('captures fresh reading content after HTML replacement and a zoom change', async ({
+  page,
+}) => {
+  const { heading, toggle, sourceUri } = await openPreview(page);
+  await heading.evaluate((el) => el.scrollIntoView());
+  await toggle.click();
+  await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
+  await page.evaluate((sourceUri) => {
+    const preview = document.querySelector('[data-for="preview"]')!;
+    window.postMessage(
+      {
+        command: 'updateHtml',
+        sourceUri,
+        class: 'rendered',
+        markdown: '',
+        tocHTML: '<a href="#replacement">Replacement</a>',
+        html: preview.innerHTML.replace('id="section-18"', 'id="replacement"'),
+        totalLineCount: 58,
+      },
+      '*',
+    );
+  }, sourceUri);
+  const fresh = page.locator('[data-for="preview"] #replacement');
+  await expect(fresh).toBeVisible();
+  await fresh.evaluate((el) => el.scrollIntoView());
+  await toggle.click();
+  await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
+  await toggle.click();
+  await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
+  await page.evaluate(() => window.postMessage({ command: 'zoomIn' }, '*'));
+  await expect
+    .poll(() => page.evaluate(() => document.body.style.zoom))
+    .toBe('1.1');
+  await fresh.evaluate((el) => el.scrollIntoView());
+  const top = () => fresh.evaluate((el) => el.getBoundingClientRect().top);
+  const before = await top();
+  await toggle.click();
+  await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
+  expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(5);
+});
+
+test('bottom clamp in blank space does not echo back to the editor', async ({
+  page,
+}) => {
+  const { toggle } = await openPreview(page, {
+    scrollSync: true,
+    styles:
+      '.markdown-preview::after {content:"";display:block;height:2000px}.show-sidebar-toc .markdown-preview::after {height:5000px}',
+  });
+  await page.evaluate(() =>
+    window.scrollTo(0, document.documentElement.scrollHeight),
+  );
+  await nextPaint(page);
+  const before = await page.evaluate(() => window.scrollY);
+  await page.evaluate(() => {
+    (window as unknown as { outbound: string[] }).outbound.length = 0;
+  });
+  await toggle.evaluate((button) => (button as HTMLElement).click());
+  await nextPaint(page);
+  expect(await page.evaluate(() => window.scrollY)).toBeLessThan(before);
+  expect(
+    await page.evaluate(() =>
+      (window as unknown as { outbound: string[] }).outbound.filter(
+        (c) => c === 'revealLine' || c === 'revealSourcePosition',
+      ),
+    ),
+  ).toEqual([]);
+});
