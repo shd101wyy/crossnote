@@ -1432,7 +1432,7 @@ window["initRevealPresentation"] = async function() {
           './dependencies/mermaid/mermaid.min.js',
         );
       } else {
-        mermaidScript += `<script src="https://${cdnHost}/npm/mermaid@12.4.0/dist/mermaid.min.js"></script>`;
+        mermaidScript += `<script src="https://${cdnHost}/npm/mermaid@12.4.1/dist/mermaid.min.js"></script>`;
       }
 
       mermaidInitScript = `<script type="module">${buildMermaidExportScript(

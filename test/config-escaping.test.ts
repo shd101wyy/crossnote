@@ -254,7 +254,7 @@ describe('configuration values written into a page', () => {
     const CDN_FILES = [
       'katex@0.19.1/dist/katex.min.css',
       '@fortawesome/fontawesome-free@6.4.2/css/all.min.css',
-      'mermaid@12.4.0/dist/mermaid.min.js',
+      'mermaid@12.4.1/dist/mermaid.min.js',
       'pele@1.13.0/dist/pele.global.js',
       'wavedrom@3.3.0/skins/default.js',
       'wavedrom@3.3.0/skins/narrow.js',
