@@ -2,7 +2,14 @@ import CryptoJS, { SHA256 } from 'crypto-js';
 import { escape } from 'html-escaper';
 import $ from 'jquery';
 import JSON5 from 'json5';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { useContextMenu } from 'react-contexify';
 import { createContainer } from 'unstated-next';
 import { Backlink, WebviewConfig } from '../../notebook';
@@ -269,6 +276,70 @@ function caretAtPoint(
   return null;
 }
 
+interface SidebarReadingAnchor {
+  node: Node;
+  range?: Range;
+}
+
+function getSidebarAnchorRect(anchor: SidebarReadingAnchor) {
+  if (anchor.range) {
+    return anchor.range.startContainer === anchor.node
+      ? anchor.range.getBoundingClientRect()
+      : null;
+  }
+  return (anchor.node as Element).getBoundingClientRect();
+}
+
+function findSidebarReadingAnchor(
+  preview: HTMLElement,
+): SidebarReadingAnchor | null {
+  const { left, width } = preview.getBoundingClientRect();
+  const xs = [0.15, 0.3, 0.5].map((ratio) =>
+    inScreenPixels(left + width * ratio),
+  );
+  let fallback: SidebarReadingAnchor | null = null;
+  const height = getWindowHeight();
+  for (let y = 1; y < height; y += 4) {
+    // Prefer text near the top, but preserve an earlier visible element
+    // (such as an image) before searching farther down past blank space.
+    if (y >= 96 && fallback) {
+      return fallback;
+    }
+    for (const x of xs) {
+      const element = document.elementFromPoint(x, y);
+      if (!element || element === preview || !preview.contains(element)) {
+        continue;
+      }
+      fallback ??= { node: element };
+      const caret = caretAtPoint(x, y);
+      if (
+        caret?.node.nodeType !== Node.TEXT_NODE ||
+        !element.contains(caret.node)
+      ) {
+        continue;
+      }
+      const text = caret.node as Text;
+      const offset = Math.min(caret.offset, text.length - 1);
+      if (offset < 0) {
+        continue;
+      }
+      const range = document.createRange();
+      range.setStart(text, offset);
+      range.setEnd(text, offset + 1);
+      const rect = range.getBoundingClientRect();
+      if (
+        rect.height &&
+        inScreenPixels(rect.bottom) > 0 &&
+        inScreenPixels(rect.top) <= y &&
+        inScreenPixels(rect.bottom) >= y
+      ) {
+        return { node: text, range };
+      }
+    }
+  }
+  return fallback;
+}
+
 interface SourceRange {
   start: { line: number; character: number };
   end: { line: number; character: number };
@@ -393,9 +464,30 @@ const PreviewContainer = createContainer(() => {
   const wavedromCache = useRef<Record<string, string>>({});
   const mermaidCache = useRef<Record<string, string>>({});
   const scrollTimeout = useRef<NodeJS.Timeout | null>(null);
-  // Set to true during each animation tick scroll so scrollPreview can skip it.
-  // requestAnimationFrame fires after scroll events, so resetting there works.
-  const isAnimatingScroll = useRef<boolean>(false);
+  const retryCanceledSourceScroll = useRef(false);
+  const pendingForcedSourceScroll = useRef<{
+    sourceUri?: string;
+    line: number;
+    topRatio: number;
+    character?: number;
+  } | null>(null);
+  // Ignore programmatic scroll events until the next frame. Renewing the guard
+  // cancels the earlier release if another scroll starts before that frame.
+  const pendingSidebarScrollTop = useRef<number | null>(null);
+  const scrollGuardFrame = useRef<number | null>(null);
+  const guardProgrammaticScroll = useCallback(() => {
+    if (scrollGuardFrame.current !== null)
+      cancelAnimationFrame(scrollGuardFrame.current);
+    scrollGuardFrame.current = requestAnimationFrame(() => {
+      scrollGuardFrame.current = null;
+    });
+  }, []);
+  const sidebarReadingAnchor = useRef<{
+    anchor: SidebarReadingAnchor;
+    scrollTop: number;
+    width: number;
+    height: number;
+  } | null>(null);
   // const refreshingTimeout = useRef<NodeJS.Timeout | null>(null);
   const isLoadingPreviewRef = useRef<boolean>(true);
   /**
@@ -543,7 +635,6 @@ const PreviewContainer = createContainer(() => {
       return window['Reveal'].toggleOverview();
     } else {
       setShowSidebarToc((x) => !x);
-      scrollMap.current = null;
     }
   }, [isPresentationMode]);
 
@@ -972,9 +1063,14 @@ const PreviewContainer = createContainer(() => {
     }
 
     // Skip scroll events that were triggered by our own animation ticks.
-    // isAnimatingScroll is set true before each setWindowScrollTop call and
+    // Programmatic scrolling is guarded before each setWindowScrollTop call and
     // reset via requestAnimationFrame (which fires after scroll events).
-    if (isAnimatingScroll.current) {
+    const sidebarTop = pendingSidebarScrollTop.current;
+    pendingSidebarScrollTop.current = null;
+    if (
+      scrollGuardFrame.current !== null ||
+      sidebarTop === getWindowScrollTop()
+    ) {
       return;
     }
 
@@ -982,6 +1078,7 @@ const PreviewContainer = createContainer(() => {
     if (scrollTimeout.current) {
       clearTimeout(scrollTimeout.current);
       scrollTimeout.current = null;
+      pendingForcedSourceScroll.current = null;
     }
     previewScrollDelay.current = 0;
 
@@ -1425,55 +1522,63 @@ const PreviewContainer = createContainer(() => {
     }
   }, []);
 
-  const scrollToPosition = useCallback((scrollTop: number) => {
-    if (!previewElement.current) {
-      return;
-    }
-
-    const delay = 10;
-    const helper = (duration = 0) => {
-      if (scrollTimeout.current) {
-        clearTimeout(scrollTimeout.current);
+  const scrollToPosition = useCallback(
+    (scrollTop: number) => {
+      if (!previewElement.current) {
+        return;
       }
 
-      scrollTimeout.current = setTimeout(() => {
-        if (!previewElement.current) {
-          return;
+      pendingForcedSourceScroll.current = null;
+      const delay = 10;
+      const helper = (duration = 0) => {
+        if (scrollTimeout.current) {
+          clearTimeout(scrollTimeout.current);
         }
 
-        if (duration <= 0) {
+        scrollTimeout.current = setTimeout(() => {
+          scrollTimeout.current = null;
+          if (!previewElement.current) {
+            pendingForcedSourceScroll.current = null;
+            return;
+          }
+
+          if (duration <= 0) {
+            pendingForcedSourceScroll.current = null;
+            previewScrollDelay.current = Date.now() + 500;
+            guardProgrammaticScroll();
+            setWindowScrollTop(scrollTop);
+            if (pendingSidebarScrollTop.current !== null) {
+              pendingSidebarScrollTop.current = getWindowScrollTop();
+            }
+            return;
+          }
+
+          const difference = scrollTop - getWindowScrollTop();
+
+          const perTick = (difference / duration) * delay;
+
+          // disable preview onscroll
           previewScrollDelay.current = Date.now() + 500;
-          isAnimatingScroll.current = true;
-          setWindowScrollTop(scrollTop);
-          requestAnimationFrame(() => {
-            isAnimatingScroll.current = false;
-          });
-          return;
-        }
 
-        const difference = scrollTop - getWindowScrollTop();
+          guardProgrammaticScroll();
+          setWindowScrollTop(getWindowScrollTop() + perTick);
+          if (pendingSidebarScrollTop.current !== null) {
+            pendingSidebarScrollTop.current = getWindowScrollTop();
+          }
+          if (getWindowScrollTop() === scrollTop) {
+            pendingForcedSourceScroll.current = null;
+            return;
+          }
 
-        const perTick = (difference / duration) * delay;
+          helper(duration - delay);
+        }, delay);
+      };
 
-        // disable preview onscroll
-        previewScrollDelay.current = Date.now() + 500;
-
-        isAnimatingScroll.current = true;
-        setWindowScrollTop(getWindowScrollTop() + perTick);
-        requestAnimationFrame(() => {
-          isAnimatingScroll.current = false;
-        });
-        if (getWindowScrollTop() === scrollTop) {
-          return;
-        }
-
-        helper(duration - delay);
-      }, delay);
-    };
-
-    const scrollDuration = 120;
-    helper(scrollDuration);
-  }, []);
+      const scrollDuration = 120;
+      helper(scrollDuration);
+    },
+    [guardProgrammaticScroll],
+  );
 
   const scrollSyncToLine = useCallback(
     (line: number, topRatio: number = 0.372) => {
@@ -1519,7 +1624,7 @@ const PreviewContainer = createContainer(() => {
   );
 
   const scrollToRevealSourceLine = useCallback(
-    (line: number, topRatio = 0.372, character?: number) => {
+    (line: number, topRatio = 0.372, character?: number, forced = false) => {
       cursorLine.current = line;
       writeSessionStorage(
         `crossnote.cursorLine.${sourceUri.current}`,
@@ -1529,12 +1634,25 @@ const PreviewContainer = createContainer(() => {
       // disable preview onscroll
       previewScrollDelay.current = Date.now() + 500;
 
+      const previousTimer = scrollTimeout.current;
       if (isPresentationMode) {
         scrollSyncToSlide(line);
       } else if (character !== undefined) {
         scrollSyncToSourcePosition(line, character, topRatio);
       } else {
         scrollSyncToLine(line, topRatio);
+      }
+      if (
+        forced &&
+        scrollTimeout.current !== null &&
+        scrollTimeout.current !== previousTimer
+      ) {
+        pendingForcedSourceScroll.current = {
+          sourceUri: sourceUri.current,
+          line,
+          topRatio,
+          character,
+        };
       }
     },
     [
@@ -2186,6 +2304,8 @@ const PreviewContainer = createContainer(() => {
         data.command === 'changeTextEditorSelection' &&
         (config.scrollSync || data.forced)
       ) {
+        const retry = retryCanceledSourceScroll.current;
+        retryCanceledSourceScroll.current = false;
         const line = parseInt(data.line, 10);
         let topRatio = parseFloat(data.topRatio);
         if (isNaN(topRatio)) {
@@ -2195,14 +2315,14 @@ const PreviewContainer = createContainer(() => {
         const character =
           typeof data.character === 'number' ? data.character : undefined;
         if (character === undefined) {
-          if (cursorLine.current !== line) {
-            scrollToRevealSourceLine(line, topRatio);
+          if (retry || cursorLine.current !== line) {
+            scrollToRevealSourceLine(line, topRatio, undefined, !!data.forced);
           }
         } else {
           const position = `${line}:${character}:${topRatio}`;
-          if (data.forced || lastSyncedPosition.current !== position) {
+          if (retry || data.forced || lastSyncedPosition.current !== position) {
             lastSyncedPosition.current = position;
-            scrollToRevealSourceLine(line, topRatio, character);
+            scrollToRevealSourceLine(line, topRatio, character, !!data.forced);
           }
         }
       } else if (data.command === 'highlightSourceSelection') {
@@ -2335,10 +2455,12 @@ const PreviewContainer = createContainer(() => {
 
   const onResizeEventHandler = useCallback(() => {
     scrollMap.current = null;
+    sidebarReadingAnchor.current = null;
   }, []);
 
   const onSidebarResized = useCallback(() => {
     scrollMap.current = null;
+    sidebarReadingAnchor.current = null;
   }, []);
 
   /**
@@ -2378,12 +2500,103 @@ const PreviewContainer = createContainer(() => {
     );
   }, [config]);
 
+  // The body class changes the preview width immediately. Measure on both
+  // sides of that change before painting or processing its scroll event.
+  useLayoutEffect(() => {
+    const body = document.body;
+    if (body.classList.contains('show-sidebar-toc') === showSidebarToc) {
+      return;
+    }
+    const preview = previewElement.current;
+    const scrollTop = getWindowScrollTop();
+    // A queued source scroll is expressed in pixels from the old layout.
+    const forced =
+      scrollTimeout.current !== null ? pendingForcedSourceScroll.current : null;
+    if (scrollTimeout.current !== null) {
+      clearTimeout(scrollTimeout.current);
+      scrollTimeout.current = null;
+      pendingForcedSourceScroll.current = null;
+      retryCanceledSourceScroll.current = !forced;
+    }
+    const replay =
+      forced && forced.sourceUri === sourceUri.current ? forced : null;
+    const previous = sidebarReadingAnchor.current;
+    let anchor: SidebarReadingAnchor | null = null;
+    if (!replay && preview && scrollTop > 0) {
+      if (
+        previous?.scrollTop === scrollTop &&
+        previous.width === preview.getBoundingClientRect().width &&
+        previous.height === getWindowHeight() &&
+        preview.contains(previous.anchor.node)
+      ) {
+        const rect = getSidebarAnchorRect(previous.anchor);
+        if (
+          rect?.height &&
+          inScreenPixels(rect.bottom) > 0 &&
+          inScreenPixels(rect.top) < getWindowHeight() &&
+          inScreenPixels(rect.right) > 0 &&
+          inScreenPixels(rect.left) < window.innerWidth
+        ) {
+          anchor = previous.anchor;
+        }
+      }
+      anchor ??= findSidebarReadingAnchor(preview);
+    }
+    const before = anchor && getSidebarAnchorRect(anchor);
+    body.classList.toggle('show-sidebar-toc', showSidebarToc);
+    scrollMap.current = null;
+    sidebarReadingAnchor.current = null;
+    // The explicit editor command may only arrive once. Resolve its source
+    // position against the new layout instead of dropping the request.
+    // Reflow can clamp scrollTop and queue a scroll before the replay's first tick.
+    const current = getWindowScrollTop();
+    // A Webview may deliver the queued event after the frame guard expires.
+    // Ignore that offset once, while allowing a user scroll to a different one.
+    if (current !== scrollTop) {
+      pendingSidebarScrollTop.current = current;
+      guardProgrammaticScroll();
+    }
+    if (replay) {
+      scrollToRevealSourceLine(
+        replay.line,
+        replay.topRatio,
+        replay.character,
+        true,
+      );
+      return;
+    }
+    const after = anchor && getSidebarAnchorRect(anchor);
+    if (
+      !anchor ||
+      !before ||
+      !(before.width || before.height) ||
+      !after ||
+      !(after.width || after.height)
+    ) {
+      return;
+    }
+    const delta = inScreenPixels(after.top - before.top);
+    if (Math.abs(delta) >= 1) {
+      guardProgrammaticScroll();
+      setWindowScrollTop(current + delta);
+      pendingSidebarScrollTop.current = getWindowScrollTop();
+    }
+    // Keep the same character across a round trip without user scrolling.
+    if (preview) {
+      sidebarReadingAnchor.current = {
+        anchor,
+        scrollTop: getWindowScrollTop(),
+        width: preview.getBoundingClientRect().width,
+        height: getWindowHeight(),
+      };
+    }
+  }, [showSidebarToc, scrollToRevealSourceLine, guardProgrammaticScroll]);
+
   /**
    * Sidebar ToC HTML
    */
   useEffect(() => {
     if (showSidebarToc) {
-      document.body.classList.add('show-sidebar-toc');
       if (sidebarTocElement.current) {
         if (sidebarTocHtml.length > 0) {
           sidebarTocElement.current.innerHTML = sanitizeHtml(sidebarTocHtml);
@@ -2394,8 +2607,6 @@ const PreviewContainer = createContainer(() => {
           sidebarTocElement.current.innerHTML = `<p style="text-align:center;font-style: italic;">Outline (empty)</p>`;
         }
       }
-    } else {
-      document.body.classList.remove('show-sidebar-toc');
     }
   }, [showSidebarToc, sidebarTocHtml, bindAnchorElementsClickEvent]);
 
@@ -2623,6 +2834,7 @@ const PreviewContainer = createContainer(() => {
     let frame = 0;
     const observer = new MutationObserver(() => {
       domTextIndex.current = null;
+      sidebarReadingAnchor.current = null;
       if (sourceSelection.current && !frame) {
         frame = requestAnimationFrame(() => {
           frame = 0;
@@ -2698,6 +2910,7 @@ const PreviewContainer = createContainer(() => {
    */
   useEffect(() => {
     document.body.style.zoom = String(zoomLevel);
+    sidebarReadingAnchor.current = null;
     // The scroll map is in the pixels the window scrolls in, which the zoom changes.
     scrollMap.current = null;
 
