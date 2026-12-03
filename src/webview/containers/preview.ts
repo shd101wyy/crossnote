@@ -1547,6 +1547,9 @@ const PreviewContainer = createContainer(() => {
             previewScrollDelay.current = Date.now() + 500;
             guardProgrammaticScroll();
             setWindowScrollTop(scrollTop);
+            if (pendingSidebarScrollTop.current !== null) {
+              pendingSidebarScrollTop.current = getWindowScrollTop();
+            }
             return;
           }
 
@@ -1559,6 +1562,9 @@ const PreviewContainer = createContainer(() => {
 
           guardProgrammaticScroll();
           setWindowScrollTop(getWindowScrollTop() + perTick);
+          if (pendingSidebarScrollTop.current !== null) {
+            pendingSidebarScrollTop.current = getWindowScrollTop();
+          }
           if (getWindowScrollTop() === scrollTop) {
             pendingForcedSourceScroll.current = null;
             return;

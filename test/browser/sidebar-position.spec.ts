@@ -484,27 +484,33 @@ for (const delayed of [false, true]) {
       (window as unknown as { outbound: string[] }).outbound.length = 0;
     });
     await dispatchSourcePosition(page, { line: 20, topRatio: 0, forced: true });
-    if (delayed) {
-      // The VS Code Webview can deliver the layout scroll after a paint callback.
-      await page.evaluate(() => {
-        window.addEventListener(
-          'scroll',
-          (event) => {
+    // Hold native scroll delivery until the replay has moved and its frame guard has expired.
+    const releaseScroll = delayed
+      ? await page.evaluateHandle(() => {
+          let received = false;
+          const hold = (event: Event) => {
+            received = true;
             event.stopImmediatePropagation();
-            requestAnimationFrame(() =>
-              requestAnimationFrame(() =>
-                window.dispatchEvent(new Event('scroll')),
-              ),
-            );
-          },
-          { capture: true, once: true },
-        );
-      });
-    }
+          };
+          window.addEventListener('scroll', hold, true);
+          return () => {
+            window.removeEventListener('scroll', hold, true);
+            if (received) window.dispatchEvent(new Event('scroll'));
+            return received;
+          };
+        })
+      : null;
     const probes = await countHitTests(page);
     await toggle.evaluate((button) => (button as HTMLElement).click());
     await nextPaint(page);
-    expect(await page.evaluate(() => window.scrollY)).toBeLessThan(before);
+    const clamped = await page.evaluate(() => window.scrollY);
+    expect(clamped).toBeLessThan(before);
+    if (releaseScroll) {
+      await animation.tick();
+      await nextPaint(page);
+      expect(await page.evaluate(() => window.scrollY)).toBeLessThan(clamped);
+      expect(await releaseScroll.evaluate((release) => release())).toBe(true);
+    }
     expect.soft(await probes()).toBe(0);
     await nextPaint(page);
     const echoes = await page.evaluate(() =>
