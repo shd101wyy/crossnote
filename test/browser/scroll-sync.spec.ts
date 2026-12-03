@@ -100,11 +100,30 @@ function createDocument() {
   add('wrapped paragraph', wrapped, `<p>${escape(wrapped)}</p>`);
   lineOf['second line of the wrapped paragraph'] =
     lineOf['wrapped paragraph'] + 1;
+  // A code block: its block names its fence line, which shows no text.
+  const code = `${FILLER}\n${FILLER}`;
+  add(
+    'code block',
+    `\`\`\`\n${code}\n\`\`\``,
+    `<pre><code>${escape(code)}</code></pre>`,
+  );
+  lineOf['last line of the code block'] = lineOf['code block'] + 2;
+  // A block whose text renders longer than it is written, as the text of a
+  // block with a formula does: by 70 characters, before its other text.
+  add(
+    'longer block',
+    `$x$ ${FILLER}`,
+    `<p><span class="math">${'q'.repeat(71)}</span>${escape(FILLER)}</p>`,
+  );
+  // A paragraph of the filler alone, longer than the matches that are kept
+  // of one text: 160 repetitions.
+  const long = FILLER.repeat(160);
+  add('long paragraph', long, `<p>${escape(long)}</p>`);
   // Content the source has no line for, and blank lines after the last block
   // and before the last line.
   const trailing = '<div class="tall"></div>'.repeat(TRAILING_BLOCKS);
   source.push('', '', '');
-  lineOf['last block'] = lineOf['wrapped paragraph'];
+  lineOf['last block'] = lineOf['long paragraph'];
   lineOf['after the last block'] = source.length - 2;
   lineOf['last line'] = source.length - 1;
   return {
@@ -353,27 +372,11 @@ function clickInPreview(page: Page, selector: string) {
 }
 
 /**
- * Select the characters from `start` to `end` of the first text node of the
- * block at source `line`, as selecting in the preview does.
+ * Select the characters from `start` to `end` of the text of the block at
+ * source `line`, as selecting in the preview does.
  */
 function selectText(page: Page, line: number, start: number, end: number) {
-  return page.evaluate(
-    ({ line, start, end }) => {
-      const block = document.querySelector(
-        `.markdown-preview:not(.hidden-preview) [data-source-line="${line + 1}"]`,
-      ) as HTMLElement;
-      const text = document
-        .createTreeWalker(block, NodeFilter.SHOW_TEXT)
-        .nextNode() as Text;
-      const range = document.createRange();
-      range.setStart(text, start);
-      range.setEnd(text, end);
-      const selection = window.getSelection() as Selection;
-      selection.removeAllRanges();
-      selection.addRange(range);
-    },
-    { line, start, end },
-  );
+  return textAt(page, line, start, end, true);
 }
 
 function postToPreview(page: Page, message: object) {
@@ -896,27 +899,53 @@ test('a forced sync without a column reaches the line the preview last showed', 
 });
 
 /**
- * Window y of the middle of the character `column` of the first text node of
- * the block at source `line`, in the pixels the window scrolls in.
+ * The characters from `start` to `end` of the text of the block at source
+ * `line`, counted over its text nodes: selected in the page when `select` is
+ * set, as selecting in the preview does. Returns the window y of the middle
+ * of the first one, in the pixels the window scrolls in.
  */
-function textMiddleAt(page: Page, line: number, column: number) {
+function textAt(
+  page: Page,
+  line: number,
+  start: number,
+  end: number,
+  select: boolean = false,
+) {
   return page.evaluate(
-    ({ line, column }) => {
+    ({ line, start, end, select }) => {
       const scale = (window as unknown as PageWindow).rectScale();
       const block = document.querySelector(
         `.markdown-preview:not(.hidden-preview) [data-source-line="${line + 1}"]`,
       ) as HTMLElement;
-      const text = document
-        .createTreeWalker(block, NodeFilter.SHOW_TEXT)
-        .nextNode() as Text;
+      const point = (offset: number): [Node, number] => {
+        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          const length = (node as Text).data.length;
+          if (offset < length) {
+            return [node, offset];
+          }
+          offset -= length;
+        }
+        throw new Error(`no character ${offset} in the block`);
+      };
       const range = document.createRange();
-      range.setStart(text, column);
-      range.setEnd(text, column + 1);
-      const rect = range.getBoundingClientRect();
+      range.setStart(...point(start));
+      range.setEnd(...point(end));
+      if (select) {
+        const selection = window.getSelection() as Selection;
+        selection.removeAllRanges();
+        selection.addRange(range);
+      }
+      const rect = range.getClientRects()[0];
       return (rect.top + rect.height / 2) * scale;
     },
-    { line, column },
+    { line, start, end, select },
   );
+}
+
+/** Window y of the middle of the character `column` of the text of the block at source `line`. */
+function textMiddleAt(page: Page, line: number, column: number) {
+  return textAt(page, line, column, column + 1);
 }
 
 test('the preview scroll reveals the paragraph in view when its text repeats more often than matches are kept', async ({
@@ -1004,6 +1033,143 @@ test('a paragraph written across two source lines is in sync on its second line 
       { message: 'the selection in the second line of the paragraph' },
     )
     .toEqual([second, column, second, column + 10]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('a code block is in sync on its lines', async ({ page }) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  // The block names the fence line, which shows no text. The code is the
+  // filler, which has repeated more than 600 times before the block.
+  const first = lineOf['code block'];
+  // Its second line of code.
+  const second = lineOf['last line of the code block'];
+  // The line break is a character of the text node.
+  const column = 20;
+  const inTextNode = FILLER.length + 1 + column;
+  await syncToLine(page, second, column);
+  await expect
+    .poll(
+      async () =>
+        Math.abs(
+          (await textMiddleAt(page, first, inTextNode)) - TOP_RATIO * height,
+        ),
+      { message: 'the second line of the code block, by its text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, first, inTextNode, inTextNode + 10);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection in the second line of the code block' },
+    )
+    .toEqual([second, column, second, column + 10]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('the first characters of a paragraph are in sync when the text before them repeats everywhere else', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  // The paragraph is the filler alone, which the 200 paragraphs before it
+  // end with too: the text around its first characters reads the same at
+  // the end of every one of them.
+  const line = lineOf['wrapped paragraph'];
+  await syncToLine(page, line, 2);
+  await expect
+    .poll(
+      async () =>
+        Math.abs((await textMiddleAt(page, line, 2)) - TOP_RATIO * height),
+      { message: 'the first characters of the paragraph, by their text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, line, 0, 10);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection in the first characters of the paragraph' },
+    )
+    .toEqual([line, 0, line, 10]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('a block whose text renders longer than it is written is in sync', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  // The block renders 70 characters more than it is written, before its
+  // text, as a block with a formula does: where its text is expected in the
+  // block is 70 characters off.
+  const line = lineOf['longer block'];
+  // In a word of the filler, after the formula: where the block's text is
+  // 70 characters off.
+  const word = FILLER.indexOf('onsectetur');
+  const column = '$x$ '.length + word;
+  const inText = 71 + word;
+  await syncToLine(page, line, column);
+  await expect
+    .poll(
+      async () =>
+        Math.abs((await textMiddleAt(page, line, inText)) - TOP_RATIO * height),
+      { message: 'the text after the formula, by its text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, line, inText, inText + 10);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection after the formula' },
+    )
+    .toEqual([line, column, line, column + 10]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('a sync reaches the text far into a paragraph that repeats', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  const line = lineOf['long paragraph'];
+  // In its 150th repetition: not among the matches that are kept when the
+  // text is looked for from the start of the paragraph.
+  const column = FILLER.length * 150 + 20;
+  await syncToLine(page, line, column);
+  await expect
+    .poll(
+      async () =>
+        Math.abs((await textMiddleAt(page, line, column)) - TOP_RATIO * height),
+      { message: 'far into the paragraph, by its text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, line, column, column + 10);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection far into the paragraph' },
+    )
+    .toEqual([line, column, line, column + 10]);
 
   expect(pageErrors).toEqual([]);
 });

@@ -8,6 +8,7 @@ import {
   domOffsetAtBoundary,
   findCorrespondingOffsets,
   sourceOffsetAt,
+  sourceOffsetOfLine,
   sourceRangeToOffsets,
 } from '../src/webview/lib/source-text-map';
 
@@ -106,6 +107,22 @@ describe('sourceOffsetAt', () => {
   });
 });
 
+describe('sourceOffsetOfLine', () => {
+  it('finds the first visible character at or after the line', () => {
+    const index = buildSourceTextIndex('# Title\n\n```js\nconst x = 1;\n```\n');
+    expect(index.text[sourceOffsetOfLine(index, 0)]).toBe('t');
+    // The fence line shows no text: the code follows it.
+    expect(index.text[sourceOffsetOfLine(index, 2)]).toBe('c');
+    expect(sourceOffsetOfLine(index, 3)).toBe('title'.length);
+  });
+
+  it('returns -1 when no visible text follows', () => {
+    const index = buildSourceTextIndex('alpha\n\n```\n```\n');
+    expect(sourceOffsetOfLine(index, 2)).toBe(-1);
+    expect(sourceOffsetOfLine(index, 9)).toBe(-1);
+  });
+});
+
 describe('buildDomTextIndex / domOffsetAt', () => {
   it('maps caret positions in text nodes to visible-text offsets', () => {
     const root = document.createElement('div');
@@ -143,31 +160,43 @@ describe('findCorrespondingOffsets', () => {
     expect(findCorrespondingOffsets('ownershallpay', 5, to)).toEqual([5, 22]);
   });
 
-  it('looks for the matches from where the text is expected, so that one far into a text that repeats is among them', () => {
+  it('looks for the matches nearest to where the text is expected, so that one far into a text that repeats is among them', () => {
     const unit = 'the same words again. ';
     const to = unit.repeat(300);
     const at = 5;
     // From the start alone, only the first 200 are looked at.
     expect(findCorrespondingOffsets(unit, at, to)).toHaveLength(200);
+    const expected = unit.length * 250 + at;
+    // The nearest come first: the one expected, the one before it, the one
+    // after it.
     expect(
-      findCorrespondingOffsets(unit, at, to, 24, 200, unit.length * 250)[0],
-    ).toBe(unit.length * 250 + at);
-    // What starts before `near` is looked at after that, when fewer than
-    // 200 matches follow it.
-    const fromNearEnd = findCorrespondingOffsets(
+      findCorrespondingOffsets(unit, at, to, expected).slice(0, 3),
+    ).toEqual([expected, expected - unit.length, expected + unit.length]);
+    // When fewer than 200 follow the place expected, the ones before it are
+    // looked at until there are.
+    const nearEnd = findCorrespondingOffsets(
       unit,
       at,
       to,
-      24,
-      200,
-      unit.length * 298,
-    );
-    expect(fromNearEnd).toHaveLength(200);
-    expect(fromNearEnd.slice(0, 3)).toEqual([
       unit.length * 298 + at,
-      unit.length * 299 + at,
-      at,
-    ]);
+    );
+    expect(nearEnd).toHaveLength(200);
+    expect(nearEnd.slice(0, 3)).toEqual(
+      [298, 297, 299].map((k) => unit.length * k + at),
+    );
+    expect(nearEnd[nearEnd.length - 1]).toBe(unit.length * 100 + at);
+  });
+
+  it('finds a match whose context begins before the place the text is looked for from', () => {
+    // The position is in the first characters of a block, in a text where
+    // every block reads the same: the context of the position begins in the
+    // block before, and reads the same at the end of every block.
+    const unit = 'the same words again. ';
+    const text = unit.repeat(300);
+    for (const block of [0, 10, 150, 220, 299]) {
+      const at = block * unit.length + 2;
+      expect(findCorrespondingOffsets(text, at, text, at)[0]).toBe(at);
+    }
   });
 
   it('returns nothing when no context matches', () => {

@@ -184,6 +184,19 @@ export function sourceOffsetAt(
 }
 
 /**
+ * Visible-text offset of the first visible character at or after the source
+ * line `line` (counted from 0). Returns -1 when no visible text follows: the
+ * line a block starts at can show none, as the fence of a code block.
+ */
+export function sourceOffsetOfLine(
+  index: SourceTextIndex,
+  line: number,
+): number {
+  const first = lowerBound(index.lines, line);
+  return first < index.lines.length ? first : -1;
+}
+
+/**
  * Visible-text offsets of the first and last visible characters inside a
  * source range (`end` exclusive), or null when the range shows no text.
  */
@@ -345,27 +358,27 @@ export function domOffsetAtBoundary(
 
 const MIN_NEEDLE = 6;
 /** Characters of context on either side of a position, tried first. */
-export const MATCH_RADIUS = 24;
+const MATCH_RADIUS = 24;
 /** How many matches of one context are looked at. */
-export const MAX_MATCHES = 200;
+const MAX_MATCHES = 200;
 
 /**
  * Finds where position `at` of the visible text `from` falls in the visible
  * text `to`, by searching `to` for the text around it. Tries the widest
  * context first and narrows it until something matches; returns the
- * positions of the first context that matched — from `near` on first, where
- * the match is expected — so the caller can pick the one nearest to where it
- * expected it. Searched from the start alone, a text that repeats more often
- * than `maxResults` before the expected place would keep its match from
- * being among them.
+ * positions of the first context that matched — the ones nearest to `near`,
+ * where the position is expected in `to` — so the caller can pick the right
+ * one. Looked for from the start of `to` alone, a text that repeats more
+ * often than `maxResults` before the expected place would keep its match
+ * from being among them.
  */
 export function findCorrespondingOffsets(
   from: string,
   at: number,
   to: string,
+  near: number = 0,
   radius: number = MATCH_RADIUS,
   maxResults: number = MAX_MATCHES,
-  near: number = 0,
 ): number[] {
   const half = Math.floor(radius / 2);
   const contexts: Array<[number, number]> = [
@@ -383,20 +396,26 @@ export function findCorrespondingOffsets(
       continue;
     }
     const needle = from.slice(start, end);
+    // Where the context begins in `to` when the position is at `near`.
+    const pivot = Math.max(
+      0,
+      Math.min(to.length, Math.floor(near) - (at - start)),
+    );
     const results: number[] = [];
-    const collect = (fromOffset: number, until: number) => {
-      for (
-        let k = to.indexOf(needle, fromOffset);
-        k !== -1 && k < until && results.length < maxResults;
-        k = to.indexOf(needle, k + 1)
-      ) {
-        results.push(k + (at - start));
+    // The matches are taken alternately from after the place expected and
+    // from before it, the nearest first.
+    let forward = to.indexOf(needle, pivot);
+    let backward = pivot > 0 ? to.lastIndexOf(needle, pivot - 1) : -1;
+    while (results.length < maxResults && (forward !== -1 || backward !== -1)) {
+      if (forward !== -1) {
+        results.push(forward + (at - start));
+        forward = to.indexOf(needle, forward + 1);
       }
-    };
-    // What starts before `near` can still be the match, when no block of
-    // the preview starts where its source line does: it is looked at after.
-    collect(near, to.length);
-    collect(0, near);
+      if (results.length < maxResults && backward !== -1) {
+        results.push(backward + (at - start));
+        backward = backward > 0 ? to.lastIndexOf(needle, backward - 1) : -1;
+      }
+    }
     if (results.length) {
       return results;
     }
