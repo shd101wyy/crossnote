@@ -2315,7 +2315,8 @@ const PreviewContainer = createContainer(() => {
         const character =
           typeof data.character === 'number' ? data.character : undefined;
         if (character === undefined) {
-          // A forced request is a command of the user's: it is answered for
+          // A forced request is the host asking for that line — Sync Preview,
+          // or the side panel showing the note again — so it is answered for
           // the line the preview last showed too (#652).
           if (retry || data.forced || cursorLine.current !== line) {
             scrollToRevealSourceLine(line, topRatio, undefined, !!data.forced);
