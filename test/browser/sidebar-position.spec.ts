@@ -94,29 +94,33 @@ async function openPreview(
     { html, sourceUri },
   );
   const toggle = page.getByRole('button', { name: 'Toggle sidebar TOC' });
+  // A click on the element, not at its position: before Chromium 128 the
+  // button, fixed inside the zoomed body, is laid out outside the viewport.
+  const clickToggle = () =>
+    toggle.evaluate((button) => (button as HTMLElement).click());
   const heading = page.locator('[data-for="preview"] #section-18');
   const top = () => heading.evaluate((el) => el.getBoundingClientRect().top);
   await expect(heading).toBeVisible();
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
-  return { toggle, heading, top, sourceUri };
+  return { toggle, clickToggle, heading, top, sourceUri };
 }
 
 test('keeps the current reading position when toggling the sidebar TOC', async ({
   page,
 }) => {
-  const { toggle, top, sourceUri } = await openPreview(page, {
+  const { clickToggle, top, sourceUri } = await openPreview(page, {
     longParagraph: true,
   });
   await page.locator('.md-sidebar-toc a').click();
   await expect.poll(top).toBeGreaterThanOrEqual(-2);
   await expect.poll(top).toBeLessThanOrEqual(2);
   const before = await top();
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
   expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(5);
 
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
   const reading = page.locator('[data-for="preview"] #reading');
   const readingTop = () =>
@@ -125,7 +129,7 @@ test('keeps the current reading position when toggling the sidebar TOC', async (
     window.scrollBy(0, el.getBoundingClientRect().top - 10),
   );
   const readingBefore = await readingTop();
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
   const readingAfter = await readingTop();
   // An adjacent word can wrap onto another line after the width change.
@@ -133,9 +137,9 @@ test('keeps the current reading position when toggling the sidebar TOC', async (
   expect(await top()).toBeLessThan(-100);
 
   for (let cycle = 0; cycle < 2; cycle++) {
-    await toggle.click();
+    await clickToggle();
     await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
-    await toggle.click();
+    await clickToggle();
     await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
     expect(Math.abs((await readingTop()) - readingAfter)).toBeLessThanOrEqual(
       5,
@@ -155,20 +159,20 @@ test('keeps the current reading position when toggling the sidebar TOC', async (
   }, sourceUri);
   const shortHeading = page.locator('[data-for="preview"] #short-heading');
   await expect(shortHeading).toBeVisible();
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
   expect(await page.evaluate(() => window.scrollY)).toBe(0);
 });
 
 test('finds visible content below blank space', async ({ page }) => {
-  const { toggle, heading, top } = await openPreview(page, {
+  const { clickToggle, heading, top } = await openPreview(page, {
     styles: '#section-18 { margin-top: 220px; }',
   });
   await heading.evaluate((el) =>
     window.scrollBy(0, el.getBoundingClientRect().top - 150),
   );
   const before = await top();
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
   expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(5);
 });
@@ -176,13 +180,13 @@ test('finds visible content below blank space', async ({ page }) => {
 test('uses the visible reading position after resizing the preview', async ({
   page,
 }) => {
-  const { toggle, heading } = await openPreview(page, {
+  const { clickToggle, heading } = await openPreview(page, {
     styles: 'html { overflow-anchor: none; }',
   });
   await heading.evaluate((el) =>
     window.scrollBy(0, el.getBoundingClientRect().top),
   );
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
   await page.setViewportSize({ width: 650, height: 600 });
   const reading = await page.evaluateHandle(() => {
@@ -205,7 +209,7 @@ test('uses the visible reading position after resizing the preview', async ({
   const readingTop = () =>
     reading.evaluate((range) => range.getBoundingClientRect().top);
   const before = await readingTop();
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
   // Text sampled beside the restored anchor can wrap to an adjacent line.
   expect(Math.abs((await readingTop()) - before)).toBeLessThanOrEqual(24);
@@ -349,7 +353,7 @@ async function dispatchSourcePosition(
 test('preserves a one-shot forced source position when toggling during animation', async ({
   page,
 }) => {
-  const { toggle, heading } = await openPreview(page, {
+  const { clickToggle, heading } = await openPreview(page, {
     styles: 'html { overflow-anchor: none; }',
   });
   await heading.evaluate((el) =>
@@ -360,7 +364,7 @@ test('preserves a one-shot forced source position when toggling during animation
   await dispatchSourcePosition(page, { line: 20, topRatio: 0, forced: true });
   await animation.tick();
   expect(await page.evaluate(() => window.scrollY)).toBeLessThan(start);
-  await toggle.evaluate((button) => (button as HTMLElement).click());
+  await clickToggle();
   await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
   await animation.settle();
   const target = await page
@@ -372,7 +376,7 @@ test('preserves a one-shot forced source position when toggling during animation
 test('rapid toggles during source animation do not echo a scroll to the editor', async ({
   page,
 }) => {
-  const { toggle, heading } = await openPreview(page, {
+  const { clickToggle, heading } = await openPreview(page, {
     scrollSync: true,
     styles: 'html { overflow-anchor: none; }',
   });
@@ -396,7 +400,7 @@ test('rapid toggles during source animation do not echo a scroll to the editor',
     if (host.outbound) host.outbound.length = 0;
   });
   for (const open of [false, true, false, true, false]) {
-    await toggle.evaluate((button) => (button as HTMLElement).click());
+    await clickToggle();
     await expect
       .poll(() => page.locator('body.show-sidebar-toc').count())
       .toBe(Number(open));
@@ -412,21 +416,49 @@ for (const zoomLevel of [0.5, 1, 1.5, 2]) {
   test(`preserves the heading at ${zoomLevel * 100}% zoom in both directions`, async ({
     page,
   }) => {
-    const { toggle, heading, top } = await openPreview(page, { zoomLevel });
+    const { clickToggle, heading, top } = await openPreview(page, {
+      zoomLevel,
+    });
     await expect
       .poll(() => page.evaluate(() => document.body.style.zoom))
       .toBe(String(zoomLevel));
-    await heading.evaluate((el) =>
-      window.scrollBy(0, el.getBoundingClientRect().top),
+    // The heading to the top of the window: a rectangle's pixel is not one
+    // the window scrolls in before Chromium 128.
+    const scale = await rectScale(page);
+    await heading.evaluate(
+      (el, scale) => window.scrollBy(0, el.getBoundingClientRect().top * scale),
+      scale,
     );
     const before = await top();
     for (const open of [false, true]) {
-      await toggle.click();
+      await clickToggle();
       await expect
         .poll(() => page.locator('body.show-sidebar-toc').count())
         .toBe(Number(open));
-      expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(5);
+      // Within five of the pixels the window scrolls in.
+      expect(Math.abs(((await top()) - before) * scale)).toBeLessThanOrEqual(5);
     }
+  });
+}
+
+/**
+ * The pixels the window scrolls in per pixel of a rectangle: 1 from
+ * Chromium 128 on, the zoom of the preview before, as the engine finds it.
+ */
+function rectScale(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const plain = document.createElement('div');
+    plain.style.cssText =
+      'position:absolute;top:0;left:0;width:10px;height:10px;visibility:hidden';
+    const zoomed = plain.cloneNode() as HTMLElement;
+    zoomed.style.zoom = '2';
+    document.body.append(plain, zoomed);
+    const follows =
+      zoomed.getBoundingClientRect().width >
+      plain.getBoundingClientRect().width * 1.5;
+    plain.remove();
+    zoomed.remove();
+    return follows ? 1 : parseFloat(document.body.style.zoom) || 1;
   });
 }
 
@@ -443,7 +475,7 @@ for (const [label, media] of [
   test(`preserves a visible ${label} below a large blank area`, async ({
     page,
   }) => {
-    const { toggle } = await openPreview(page, {
+    const { clickToggle } = await openPreview(page, {
       media,
       styles: '#media { display:block; margin: 340px 0 600px; }',
     });
@@ -460,7 +492,7 @@ for (const [label, media] of [
     const before = await element.evaluate(
       (el) => el.getBoundingClientRect().top,
     );
-    await toggle.click();
+    await clickToggle();
     await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
     expect(
       Math.abs(
@@ -474,7 +506,7 @@ for (const delayed of [false, true]) {
   test(`bottom clamp preserves forced replay with ${delayed ? 'deferred' : 'normal'} scroll delivery`, async ({
     page,
   }) => {
-    const { toggle } = await openPreview(page, { scrollSync: true });
+    const { clickToggle } = await openPreview(page, { scrollSync: true });
     await page.evaluate(() =>
       window.scrollTo(0, document.documentElement.scrollHeight),
     );
@@ -501,7 +533,7 @@ for (const delayed of [false, true]) {
         })
       : null;
     const probes = await countHitTests(page);
-    await toggle.evaluate((button) => (button as HTMLElement).click());
+    await clickToggle();
     await nextPaint(page);
     const clamped = await page.evaluate(() => window.scrollY);
     expect(clamped).toBeLessThan(before);
@@ -531,7 +563,7 @@ for (const content of ['', 'visible text '.repeat(120)]) {
   test(`ignores a hidden ${content ? 'text range' : 'element'} after reflow`, async ({
     page,
   }) => {
-    const { toggle } = await openPreview(page, {
+    const { clickToggle } = await openPreview(page, {
       media: `<div id="disappears">${content}</div>`,
       styles:
         'html {overflow-anchor:none} .markdown-preview::after {content:"";display:block;height:5000px} #disappears {height:180px;margin:340px 0 600px} body:not(.show-sidebar-toc) #disappears {display:none}',
@@ -543,7 +575,7 @@ for (const content of ['', 'visible text '.repeat(120)]) {
         window.scrollBy(0, el.getBoundingClientRect().top + 60),
       );
     const before = await page.evaluate(() => window.scrollY);
-    await toggle.evaluate((button) => (button as HTMLElement).click());
+    await clickToggle();
     await nextPaint(page);
     expect(await page.evaluate(() => window.scrollY)).toBe(before);
   });
@@ -552,9 +584,9 @@ for (const content of ['', 'visible text '.repeat(120)]) {
 test('captures fresh reading content after HTML replacement and a zoom change', async ({
   page,
 }) => {
-  const { heading, toggle, sourceUri } = await openPreview(page);
+  const { heading, clickToggle, sourceUri } = await openPreview(page);
   await heading.evaluate((el) => el.scrollIntoView());
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
   await page.evaluate((sourceUri) => {
     const preview = document.querySelector('[data-for="preview"]')!;
@@ -574,9 +606,9 @@ test('captures fresh reading content after HTML replacement and a zoom change', 
   const fresh = page.locator('[data-for="preview"] #replacement');
   await expect(fresh).toBeVisible();
   await fresh.evaluate((el) => el.scrollIntoView());
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
   await page.evaluate(() => window.postMessage({ command: 'zoomIn' }, '*'));
   await expect
@@ -585,7 +617,7 @@ test('captures fresh reading content after HTML replacement and a zoom change', 
   await fresh.evaluate((el) => el.scrollIntoView());
   const top = () => fresh.evaluate((el) => el.getBoundingClientRect().top);
   const before = await top();
-  await toggle.click();
+  await clickToggle();
   await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
   expect(Math.abs((await top()) - before)).toBeLessThanOrEqual(5);
 });
@@ -593,7 +625,7 @@ test('captures fresh reading content after HTML replacement and a zoom change', 
 test('bottom clamp in blank space does not echo back to the editor', async ({
   page,
 }) => {
-  const { toggle } = await openPreview(page, {
+  const { clickToggle } = await openPreview(page, {
     scrollSync: true,
     styles:
       '.markdown-preview::after {content:"";display:block;height:2000px}.show-sidebar-toc .markdown-preview::after {height:5000px}',
@@ -606,7 +638,7 @@ test('bottom clamp in blank space does not echo back to the editor', async ({
   await page.evaluate(() => {
     (window as unknown as { outbound: string[] }).outbound.length = 0;
   });
-  await toggle.evaluate((button) => (button as HTMLElement).click());
+  await clickToggle();
   await nextPaint(page);
   expect(await page.evaluate(() => window.scrollY)).toBeLessThan(before);
   expect(
@@ -634,11 +666,11 @@ async function countHitTests(page: Page) {
 test('rescans after zoom when the closed layout keeps its width and scroll offset', async ({
   page,
 }) => {
-  const { toggle } = await openPreview(page, {
+  const { clickToggle } = await openPreview(page, {
     styles: 'html {overflow-anchor:none}',
   });
   await page.evaluate(() => window.scrollTo(0, 90));
-  await toggle.evaluate((button) => (button as HTMLElement).click());
+  await clickToggle();
   await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
   const preview = page.locator('[data-for="preview"]');
   const width = await preview.evaluate(
@@ -651,12 +683,20 @@ test('rescans after zoom when the closed layout keeps its width and scroll offse
     .poll(() => page.evaluate(() => document.body.style.zoom))
     .toBe('1.1');
   await page.evaluate((y) => window.scrollTo(0, y), before);
-  expect(await preview.evaluate((el) => el.getBoundingClientRect().width)).toBe(
-    width,
+  const widthAfterZoom = await preview.evaluate(
+    (el) => el.getBoundingClientRect().width,
   );
+  // Before Chromium 128 a rectangle does not follow the zoom: the width
+  // differs by itself there, so the anchor is not reused and there is
+  // nothing to test.
+  test.skip(
+    (await rectScale(page)) !== 1,
+    'Before Chromium 128 a rectangle does not follow the zoom.',
+  );
+  expect(widthAfterZoom).toBe(width);
   expect(await page.evaluate(() => window.scrollY)).toBe(before);
   const probes = await countHitTests(page);
-  await toggle.evaluate((button) => (button as HTMLElement).click());
+  await clickToggle();
   await expect(page.locator('body')).toHaveClass(/show-sidebar-toc/);
   expect(await probes()).toBeGreaterThan(0);
 });
