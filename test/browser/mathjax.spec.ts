@@ -497,21 +497,14 @@ test('preview follows later edits when MathJax never becomes ready (#572)', asyn
 });
 
 /**
- * A MathJax that arrives after the 4s fail-open bound must still typeset
- * the preview that is already on screen, with no further `updateHtml`.
- * Otherwise a slow CDN leaves raw `$…$` until the next edit (#569 / #572).
+ * Open the preview with MathJax as the math renderer, but without loading
+ * MathJax: its configuration object only, as while its CDN has not answered.
  */
-test('late MathJax typesets the visible preview without another updateHtml (#572)', async ({
-  page,
-}) => {
-  const config = {
-    mathRenderingOption: 'MathJax',
-    markdownParser: 'markdown-it',
-    sourceUri: 'file:///tmp/crossnote-572-late.md',
-    enablePreviewZenMode: true,
-    enablePreviewContextMenu: false,
-    isVSCode: true,
-  };
+async function openPreviewBeforeMathJax(
+  page: Page,
+  config: Record<string, unknown>,
+  mathHtml: string,
+) {
   const mathJaxConfig = makeConfig();
   mathJaxConfig.startup = { typeset: false, elements: ['.hidden-preview'] };
 
@@ -543,7 +536,7 @@ test('late MathJax typesets the visible preview without another updateHtml (#572
       document.head.appendChild(meta);
       document.body.setAttribute('data-html', mathHtml);
     },
-    { configJson: JSON.stringify(config), mathHtml: FIRST_LOAD_MATH_HTML },
+    { configJson: JSON.stringify(config), mathHtml },
   );
 
   await page.addScriptTag({ content: buildMathJaxConfigScript(mathJaxConfig) });
@@ -555,6 +548,25 @@ test('late MathJax typesets the visible preview without another updateHtml (#572
       (message) => message.command === 'webviewFinishLoading',
     ),
   );
+}
+
+/**
+ * A MathJax that arrives after the 4s fail-open bound must still typeset
+ * the preview that is already on screen, with no further `updateHtml`.
+ * Otherwise a slow CDN leaves raw `$…$` until the next edit (#569 / #572).
+ */
+test('late MathJax typesets the visible preview without another updateHtml (#572)', async ({
+  page,
+}) => {
+  const config = {
+    mathRenderingOption: 'MathJax',
+    markdownParser: 'markdown-it',
+    sourceUri: 'file:///tmp/crossnote-572-late.md',
+    enablePreviewZenMode: true,
+    enablePreviewContextMenu: false,
+    isVSCode: true,
+  };
+  await openPreviewBeforeMathJax(page, config, FIRST_LOAD_MATH_HTML);
 
   const preview = page.locator('[data-for="preview"]');
   await page.evaluate(
@@ -590,6 +602,109 @@ test('late MathJax typesets the visible preview without another updateHtml (#572
   });
   await expect(preview).not.toContainText('$x^2 + y^2 = z^2$');
   await expect(preview).not.toContainText('$$E = mc^2$$');
+});
+
+/**
+ * A scroll map built while the preview still showed raw `$…$` is the map
+ * of the un-typeset layout. The late MathJax typesets the preview in place,
+ * the formula grows and every line below it lies lower than that map says:
+ * the map is dropped with the change of content, or a sync after it lands
+ * short (#572).
+ */
+test('scroll sync is right after a late MathJax typeset the preview in place (#572)', async ({
+  page,
+}) => {
+  const sourceUri = 'file:///tmp/crossnote-572-scroll-map.md';
+  await openPreviewBeforeMathJax(
+    page,
+    {
+      mathRenderingOption: 'MathJax',
+      markdownParser: 'markdown-it',
+      sourceUri,
+      scrollSync: true,
+      enablePreviewZenMode: true,
+      enablePreviewContextMenu: false,
+      isVSCode: true,
+    },
+    FIRST_LOAD_MATH_HTML,
+  );
+  const preview = page.locator('[data-for="preview"]');
+  const html =
+    '<p data-source-line="0">First paragraph.</p>' +
+    '<div class="mathjax-exps">$$E = mc^2$$</div>' +
+    Array.from(
+      { length: 40 },
+      (_, i) => `<p data-source-line="${i + 1}">Paragraph ${i + 1}.</p>`,
+    ).join('');
+  await page.evaluate(
+    ({ html, sourceUri }) => {
+      window.postMessage(
+        {
+          command: 'updateHtml',
+          html,
+          id: '',
+          class: '',
+          totalLineCount: 41,
+          tocHTML: '',
+          sourceUri,
+          sourceScheme: 'file',
+          markdown: '',
+        },
+        '*',
+      );
+    },
+    { html, sourceUri },
+  );
+  // The bound has passed: the page is on screen with its raw formula.
+  await expect(page.getByTestId('refreshing-icon')).toHaveCount(0, {
+    timeout: 8000,
+  });
+  await expect(preview).toContainText('$$E = mc^2$$');
+
+  // The first rendering drops its scroll map once more two seconds in, for
+  // images that are still loading. That would repair the map of this test by
+  // itself, so the map is built only after that time has passed.
+  await page.waitForTimeout(2500);
+
+  // `data-source-line` counts from 1, the line a sync asks for from 0.
+  const topOf = (sourceLine: number) =>
+    preview
+      .locator(`[data-source-line="${sourceLine}"]`)
+      .first()
+      .evaluate((el) => el.getBoundingClientRect().top);
+  const syncToLine = (line: number) =>
+    page.evaluate((line: number) => {
+      window.postMessage(
+        { command: 'changeTextEditorSelection', line, topRatio: 0 },
+        '*',
+      );
+    }, line);
+  const lineIsAtTheTop = async (line: number) => {
+    await expect
+      .poll(async () => Math.abs(await topOf(line + 1)))
+      .toBeLessThanOrEqual(1);
+  };
+
+  // A sync builds the scroll map of the page as it is now, formula raw.
+  await syncToLine(10);
+  await lineIsAtTheTop(10);
+  await page.evaluate(() => window.scrollTo(0, 0));
+
+  // MathJax arrives late and typesets the page in place.
+  await page.addScriptTag({ url: `${server.url}/mathjax/tex-mml-chtml.js` });
+  await expect(preview.locator('mjx-container')).toHaveCount(1, {
+    timeout: 8000,
+  });
+  // The formula has its final size once MathJax's web font is in.
+  await expect
+    .poll(() => page.evaluate(() => document.fonts.status), {
+      timeout: 15000,
+    })
+    .toBe('loaded');
+
+  // A line below the formula is put at the top of the window, where it is now.
+  await syncToLine(11);
+  await lineIsAtTheTop(11);
 });
 
 /**

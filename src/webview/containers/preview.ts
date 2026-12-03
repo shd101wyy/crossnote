@@ -2826,7 +2826,9 @@ const PreviewContainer = createContainer(() => {
   }, [onPreviewClick, onPreviewMouseDown]);
 
   /**
-   * Drop the preview text index whenever the preview content changes, and
+   * Drop the preview text index, the scroll map and the reading anchor
+   * whenever the preview content changes — a MathJax that arrives late
+   * typesets the page in place, and every line below a formula moves — and
    * re-highlight the editor selection in the new content.
    */
   useEffect(() => {
@@ -2837,6 +2839,7 @@ const PreviewContainer = createContainer(() => {
     let frame = 0;
     const observer = new MutationObserver(() => {
       domTextIndex.current = null;
+      scrollMap.current = null;
       sidebarReadingAnchor.current = null;
       if (sourceSelection.current && !frame) {
         frame = requestAnimationFrame(() => {
