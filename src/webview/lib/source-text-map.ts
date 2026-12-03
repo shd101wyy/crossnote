@@ -344,20 +344,28 @@ export function domOffsetAtBoundary(
 }
 
 const MIN_NEEDLE = 6;
+/** Characters of context on either side of a position, tried first. */
+export const MATCH_RADIUS = 24;
+/** How many matches of one context are looked at. */
+export const MAX_MATCHES = 200;
 
 /**
  * Finds where position `at` of the visible text `from` falls in the visible
  * text `to`, by searching `to` for the text around it. Tries the widest
- * context first and narrows it until something matches; returns every
- * position of the first context that matched, so the caller can pick the one
- * nearest to where it expected it.
+ * context first and narrows it until something matches; returns the
+ * positions of the first context that matched — from `near` on first, where
+ * the match is expected — so the caller can pick the one nearest to where it
+ * expected it. Searched from the start alone, a text that repeats more often
+ * than `maxResults` before the expected place would keep its match from
+ * being among them.
  */
 export function findCorrespondingOffsets(
   from: string,
   at: number,
   to: string,
-  radius: number = 24,
-  maxResults: number = 200,
+  radius: number = MATCH_RADIUS,
+  maxResults: number = MAX_MATCHES,
+  near: number = 0,
 ): number[] {
   const half = Math.floor(radius / 2);
   const contexts: Array<[number, number]> = [
@@ -376,13 +384,19 @@ export function findCorrespondingOffsets(
     }
     const needle = from.slice(start, end);
     const results: number[] = [];
-    for (
-      let k = to.indexOf(needle);
-      k !== -1 && results.length < maxResults;
-      k = to.indexOf(needle, k + 1)
-    ) {
-      results.push(k + (at - start));
-    }
+    const collect = (fromOffset: number, until: number) => {
+      for (
+        let k = to.indexOf(needle, fromOffset);
+        k !== -1 && k < until && results.length < maxResults;
+        k = to.indexOf(needle, k + 1)
+      ) {
+        results.push(k + (at - start));
+      }
+    };
+    // What starts before `near` can still be the match, when no block of
+    // the preview starts where its source line does: it is looked at after.
+    collect(near, to.length);
+    collect(0, near);
     if (results.length) {
       return results;
     }

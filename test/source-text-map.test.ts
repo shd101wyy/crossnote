@@ -143,6 +143,33 @@ describe('findCorrespondingOffsets', () => {
     expect(findCorrespondingOffsets('ownershallpay', 5, to)).toEqual([5, 22]);
   });
 
+  it('looks for the matches from where the text is expected, so that one far into a text that repeats is among them', () => {
+    const unit = 'the same words again. ';
+    const to = unit.repeat(300);
+    const at = 5;
+    // From the start alone, only the first 200 are looked at.
+    expect(findCorrespondingOffsets(unit, at, to)).toHaveLength(200);
+    expect(
+      findCorrespondingOffsets(unit, at, to, 24, 200, unit.length * 250)[0],
+    ).toBe(unit.length * 250 + at);
+    // What starts before `near` is looked at after that, when fewer than
+    // 200 matches follow it.
+    const fromNearEnd = findCorrespondingOffsets(
+      unit,
+      at,
+      to,
+      24,
+      200,
+      unit.length * 298,
+    );
+    expect(fromNearEnd).toHaveLength(200);
+    expect(fromNearEnd.slice(0, 3)).toEqual([
+      unit.length * 298 + at,
+      unit.length * 299 + at,
+      at,
+    ]);
+  });
+
   it('returns nothing when no context matches', () => {
     expect(findCorrespondingOffsets('abcdefgh', 3, 'zzzzzzzz')).toEqual([]);
   });

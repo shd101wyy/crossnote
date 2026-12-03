@@ -95,11 +95,16 @@ function createDocument() {
     }
     add(`paragraph ${i}`, paragraph(i), `<p>${escape(paragraph(i))}</p>`);
   }
+  // A paragraph written across two source lines: its block names the first.
+  const wrapped = `${FILLER}${FILLER}\n${FILLER}`;
+  add('wrapped paragraph', wrapped, `<p>${escape(wrapped)}</p>`);
+  lineOf['second line of the wrapped paragraph'] =
+    lineOf['wrapped paragraph'] + 1;
   // Content the source has no line for, and blank lines after the last block
   // and before the last line.
   const trailing = '<div class="tall"></div>'.repeat(TRAILING_BLOCKS);
   source.push('', '', '');
-  lineOf['last block'] = source.length - 5;
+  lineOf['last block'] = lineOf['wrapped paragraph'];
   lineOf['after the last block'] = source.length - 2;
   lineOf['last line'] = source.length - 1;
   return {
@@ -344,6 +349,30 @@ function clickInPreview(page: Page, selector: string) {
         document.querySelector(`.markdown-preview ${selector}`) as HTMLElement
       ).click(),
     selector,
+  );
+}
+
+/**
+ * Select the characters from `start` to `end` of the first text node of the
+ * block at source `line`, as selecting in the preview does.
+ */
+function selectText(page: Page, line: number, start: number, end: number) {
+  return page.evaluate(
+    ({ line, start, end }) => {
+      const block = document.querySelector(
+        `.markdown-preview:not(.hidden-preview) [data-source-line="${line + 1}"]`,
+      ) as HTMLElement;
+      const text = document
+        .createTreeWalker(block, NodeFilter.SHOW_TEXT)
+        .nextNode() as Text;
+      const range = document.createRange();
+      range.setStart(text, start);
+      range.setEnd(text, end);
+      const selection = window.getSelection() as Selection;
+      selection.removeAllRanges();
+      selection.addRange(range);
+    },
+    { line, start, end },
   );
 }
 
@@ -671,20 +700,7 @@ for (const legacyRects of [false, true]) {
       // pixels of the window too.
       const line = lineOf['paragraph 40'];
       await putBlockAt(page, line, height / 2);
-      await page.evaluate((line) => {
-        const block = document.querySelector(
-          `.markdown-preview:not(.hidden-preview) [data-source-line="${line + 1}"]`,
-        ) as HTMLElement;
-        const first = document
-          .createTreeWalker(block, NodeFilter.SHOW_TEXT)
-          .nextNode() as Text;
-        const range = document.createRange();
-        range.setStart(first, 0);
-        range.setEnd(first, 5);
-        const selection = window.getSelection() as Selection;
-        selection.removeAllRanges();
-        selection.addRange(range);
-      }, line);
+      await selectText(page, line, 0, 5);
       await expect
         .poll(
           async () =>
@@ -872,6 +888,143 @@ test('a forced sync without a column reaches the line the preview last showed', 
         Math.abs((await blockTops(page, [line]))[0].block - TOP_RATIO * height),
       {
         message: 'paragraph 40 again, forced and without a column',
+      },
+    )
+    .toBeLessThan(1);
+
+  expect(pageErrors).toEqual([]);
+});
+
+/**
+ * Window y of the middle of the character `column` of the first text node of
+ * the block at source `line`, in the pixels the window scrolls in.
+ */
+function textMiddleAt(page: Page, line: number, column: number) {
+  return page.evaluate(
+    ({ line, column }) => {
+      const scale = (window as unknown as PageWindow).rectScale();
+      const block = document.querySelector(
+        `.markdown-preview:not(.hidden-preview) [data-source-line="${line + 1}"]`,
+      ) as HTMLElement;
+      const text = document
+        .createTreeWalker(block, NodeFilter.SHOW_TEXT)
+        .nextNode() as Text;
+      const range = document.createRange();
+      range.setStart(text, column);
+      range.setEnd(text, column + 1);
+      const rect = range.getBoundingClientRect();
+      return (rect.top + rect.height / 2) * scale;
+    },
+    { line, column },
+  );
+}
+
+test('the preview scroll reveals the paragraph in view when its text repeats more often than matches are kept', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  // The filler repeats 300 times before paragraph 100 and 120 before
+  // paragraph 40: more than matches are kept, and fewer.
+  for (const name of ['paragraph 100', 'paragraph 40']) {
+    const line = lineOf[name];
+    const blockHeight = await page.evaluate(
+      (line) =>
+        (
+          document.querySelector(
+            `.markdown-preview:not(.hidden-preview) [data-source-line="${line + 1}"]`,
+          ) as HTMLElement
+        ).getBoundingClientRect().height,
+      line,
+    );
+    // The middle of the window is 70 % down the paragraph, in its filler.
+    await putBlockAt(page, line, height / 2 - blockHeight * 0.7);
+    await expect
+      .poll(
+        async () => (await revealedArgs(page, 'revealSourcePosition'))?.[1],
+        {
+          message: `${name}, its repeated text in view`,
+        },
+      )
+      .toBe(line);
+  }
+
+  // Text selected in the preview is selected in the editor: in the third
+  // filler of the paragraph, where its text repeats everywhere else.
+  const line = lineOf['paragraph 100'];
+  const start = 'Repeat after me.'.length + FILLER.length * 2 + 20;
+  const end = start + 10;
+  await putBlockAt(page, line, height / 2);
+  await selectText(page, line, start, end);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      {
+        message: 'the selection in the third filler of paragraph 100',
+      },
+    )
+    .toEqual([line, start, line, end]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('a paragraph written across two source lines is in sync on its second line too', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  // The paragraph comes after the others: its text, the filler, has repeated
+  // 600 times before it.
+  const first = lineOf['wrapped paragraph'];
+  const second = lineOf['second line of the wrapped paragraph'];
+  // The line break is a character of the text node.
+  const column = 20;
+  const inTextNode = FILLER.length * 2 + 1 + column;
+  await syncToLine(page, second, column);
+  await expect
+    .poll(
+      async () =>
+        Math.abs(
+          (await textMiddleAt(page, first, inTextNode)) - TOP_RATIO * height,
+        ),
+      { message: 'the second line of the paragraph, by its text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, first, inTextNode, inTextNode + 10);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection in the second line of the paragraph' },
+    )
+    .toEqual([second, column, second, column + 10]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('a sync reaches the text of a paragraph whose text repeats more often than matches are kept', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false);
+  const height = await windowHeight(page);
+  const line = lineOf['paragraph 100'];
+  // In the third filler of the paragraph, far from the words that tell it
+  // apart.
+  const column = 'Repeat after me.'.length + FILLER.length * 2 + 20;
+  await syncToLine(page, line, column);
+  await expect
+    .poll(
+      async () =>
+        Math.abs((await textMiddleAt(page, line, column)) - TOP_RATIO * height),
+      {
+        message: 'the third filler of paragraph 100',
       },
     )
     .toBeLessThan(1);

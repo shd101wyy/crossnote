@@ -26,6 +26,8 @@ import {
   domOffsetAtBoundary,
   DomTextIndex,
   findCorrespondingOffsets,
+  MATCH_RADIUS,
+  MAX_MATCHES,
   SourceTextIndex,
   sourceOffsetAt,
   sourceRangeToOffsets,
@@ -770,10 +772,67 @@ const PreviewContainer = createContainer(() => {
   );
 
   /**
+   * Where the text of a block of the preview starts, in the text of the
+   * preview and in the text of the source, or null when the block names no
+   * source line, or one that shows no text.
+   */
+  const getTextStartsOfBlock = useCallback(
+    (block: Element) => {
+      const preview = previewElement.current;
+      const dom = getDomTextIndex();
+      const line = getDataSourceLine(block);
+      const lineStart =
+        line === null ? -1 : sourceOffsetAt(getSourceTextIndex(), line, 0);
+      if (!preview || !dom || lineStart < 0) {
+        return null;
+      }
+      return {
+        start: domOffsetAtBoundary(dom, preview, block, 0),
+        lineStart,
+      };
+    },
+    [getDomTextIndex, getSourceTextIndex],
+  );
+
+  /**
+   * `getTextStartsOfBlock` of the block of the preview that has the source
+   * line `line` (counted from 0) in it, or null when there is none: the block
+   * that names the line, else the last one that starts before it, as the
+   * paragraph of a line in the middle of it, of a paragraph written across
+   * several lines.
+   */
+  const getBlockOfLine = useCallback(
+    (line: number) => {
+      const preview = previewElement.current;
+      if (!preview) {
+        return null;
+      }
+      let block = preview.querySelector<HTMLElement>(
+        `[data-source-line="${line + 1}"]`,
+      );
+      if (!block) {
+        let first = -1;
+        for (const element of preview.querySelectorAll<HTMLElement>(
+          '[data-source-line]',
+        )) {
+          const at = getDataSourceLine(element);
+          if (at !== null && at <= line && at >= first) {
+            first = at;
+            block = element;
+          }
+        }
+      }
+      return block ? getTextStartsOfBlock(block) : null;
+    },
+    [getTextStartsOfBlock],
+  );
+
+  /**
    * The preview character matching the source text character `offset`, and
    * its document y, or null when the text around it can't be found. Of
-   * several matches, takes the one nearest to where the block-level scroll
-   * map expects the line.
+   * several matches, takes the one as far into the block of its source line
+   * as `offset` is into the text of the block; the one nearest to where the
+   * block-level scroll map expects the line when no block has the line.
    */
   const matchSourceOffsetInPreview = useCallback(
     (offset: number) => {
@@ -788,13 +847,24 @@ const PreviewContainer = createContainer(() => {
         return null;
       }
       const line = source.lines[offset];
+      const block = getBlockOfLine(line);
+      // The text of the line is in its block, so the match is looked for
+      // from where that block starts: looked for from the start of the text
+      // alone, a text that repeats more often than matches are kept before
+      // it would keep the match from being among them.
       const candidates = findCorrespondingOffsets(
         source.text,
         offset,
         dom.text,
+        MATCH_RADIUS,
+        MAX_MATCHES,
+        block?.start ?? 0,
       );
+      const expectedOffset = block
+        ? block.start + (offset - block.lineStart)
+        : null;
       const map = buildScrollMap();
-      const expected = map && line < map.length ? map[line] : null;
+      const expectedY = map && line < map.length ? map[line] : null;
       let best: { k: number; y: number } | null = null;
       let bestDistance = Infinity;
       for (const candidate of candidates) {
@@ -804,7 +874,12 @@ const PreviewContainer = createContainer(() => {
           continue;
         }
         const y = getDocumentY(rect.top + rect.height / 2);
-        const distance = expected === null ? 0 : Math.abs(y - expected);
+        const distance =
+          expectedOffset !== null
+            ? Math.abs(k - expectedOffset)
+            : expectedY === null
+              ? 0
+              : Math.abs(y - expectedY);
         if (distance < bestDistance) {
           best = { k, y };
           bestDistance = distance;
@@ -812,18 +887,24 @@ const PreviewContainer = createContainer(() => {
       }
       // A match screens away from where the line should be is a repeated
       // phrase, not this line.
-      if (bestDistance > getWindowHeight() * 3) {
+      if (
+        !best ||
+        (expectedY !== null &&
+          Math.abs(best.y - expectedY) > getWindowHeight() * 3)
+      ) {
         return null;
       }
       return best;
     },
-    [buildScrollMap, getDomTextIndex, getSourceTextIndex],
+    [buildScrollMap, getBlockOfLine, getDomTextIndex, getSourceTextIndex],
   );
 
   /**
    * The source text character matching the preview character `k`, or null
    * when the text around it can't be found. Of several matches, takes the one
-   * nearest to the line the block-level scroll map puts at its height.
+   * as far into the text of the block around `k` as `k` is into the block;
+   * the one nearest to the line the block-level scroll map puts at its
+   * height when the character is in no block that names a line.
    */
   const matchPreviewOffsetInSource = useCallback(
     (k: number) => {
@@ -832,28 +913,49 @@ const PreviewContainer = createContainer(() => {
         return null;
       }
       const source = getSourceTextIndex();
-      const candidates = findCorrespondingOffsets(dom.text, k, source.text);
+      // The innermost block around the character, for a block in a block.
+      const block =
+        dom.nodes[dom.nodeIndices[k]].parentElement?.closest(
+          '[data-source-line]',
+        );
+      const starts = block ? getTextStartsOfBlock(block) : null;
+      // The match is looked for from where the text of the block starts.
+      const candidates = findCorrespondingOffsets(
+        dom.text,
+        k,
+        source.text,
+        MATCH_RADIUS,
+        MAX_MATCHES,
+        starts?.lineStart ?? 0,
+      );
       if (!candidates.length) {
         return null;
       }
+      const expected = starts ? starts.lineStart + (k - starts.start) : null;
       const rect = getCharRect(dom, k);
       const expectedLine = rect
         ? getLineAtHeight(rect.top + rect.height / 2)
         : 0;
       const last = source.text.length - 1;
+      const distance = (candidate: number) =>
+        expected === null
+          ? Math.abs(source.lines[candidate] - expectedLine)
+          : Math.abs(candidate - expected);
       let best = Math.min(candidates[0], last);
       for (const candidate of candidates) {
         const c = Math.min(candidate, last);
-        if (
-          Math.abs(source.lines[c] - expectedLine) <
-          Math.abs(source.lines[best] - expectedLine)
-        ) {
+        if (distance(c) < distance(best)) {
           best = c;
         }
       }
       return best;
     },
-    [getDomTextIndex, getLineAtHeight, getSourceTextIndex],
+    [
+      getDomTextIndex,
+      getLineAtHeight,
+      getSourceTextIndex,
+      getTextStartsOfBlock,
+    ],
   );
 
   /**
