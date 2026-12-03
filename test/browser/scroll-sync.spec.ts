@@ -838,3 +838,43 @@ for (const legacyRects of [false, true]) {
     expect(pageErrors).toEqual([]);
   });
 }
+
+test('a forced sync without a column reaches the line the preview last showed', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false);
+  const height = await windowHeight(page);
+  const line = lineOf['paragraph 40'];
+  // The line was revealed to the preview by its block, as it is when the
+  // editor's column is not known, and the preview was scrolled away from it
+  // since. The cursor is on that line still, out of the editor's view: the
+  // extension then asks for the sync without a column (#652).
+  await putBlockAt(page, lineOf['paragraph 150'], height / 2);
+  await expectLineAtRatio(
+    page,
+    line,
+    'block',
+    height,
+    'paragraph 40 by its block',
+  );
+  await putBlockAt(page, lineOf['paragraph 150'], height / 2);
+
+  await postToPreview(page, {
+    command: 'changeTextEditorSelection',
+    line,
+    forced: true,
+  });
+  // Within a pixel: the scroll map is kept in whole pixels.
+  await expect
+    .poll(
+      async () =>
+        Math.abs((await blockTops(page, [line]))[0].block - TOP_RATIO * height),
+      {
+        message: 'paragraph 40 again, forced and without a column',
+      },
+    )
+    .toBeLessThan(1);
+
+  expect(pageErrors).toEqual([]);
+});

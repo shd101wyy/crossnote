@@ -2315,7 +2315,9 @@ const PreviewContainer = createContainer(() => {
         const character =
           typeof data.character === 'number' ? data.character : undefined;
         if (character === undefined) {
-          if (retry || cursorLine.current !== line) {
+          // A forced request is a command of the user's: it is answered for
+          // the line the preview last showed too (#652).
+          if (retry || data.forced || cursorLine.current !== line) {
             scrollToRevealSourceLine(line, topRatio, undefined, !!data.forced);
           }
         } else {
