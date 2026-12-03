@@ -686,10 +686,14 @@ test('rescans after zoom when the closed layout keeps its width and scroll offse
   const widthAfterZoom = await preview.evaluate(
     (el) => el.getBoundingClientRect().width,
   );
+  // Before Chromium 128 a rectangle does not follow the zoom: the width
+  // differs by itself there, so the anchor is not reused and there is
+  // nothing to test.
   test.skip(
-    widthAfterZoom !== width,
-    'Before Chromium 128 a rectangle does not follow the zoom: the width differs by itself, so the anchor is not reused.',
+    (await rectScale(page)) !== 1,
+    'Before Chromium 128 a rectangle does not follow the zoom.',
   );
+  expect(widthAfterZoom).toBe(width);
   expect(await page.evaluate(() => window.scrollY)).toBe(before);
   const probes = await countHitTests(page);
   await clickToggle();
