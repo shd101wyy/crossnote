@@ -92,10 +92,11 @@ export interface TransformMarkdownOptions {
    */
   slideMarkerToken?: string;
   /**
-   * The markdown files on the way down to this one: the file of the page and
-   * every file it imports, each other (`newImportChain`). A file on it imports
-   * itself, directly or through the other files: importing it again would
-   * never end. How many files are on it is how deep this one is imported.
+   * What is imported on the way down to this content: the file of the page
+   * and every file it imports, each other (`newImportChain`); a heading, a
+   * block or a range of lines of a file by a key of its own. What is on it
+   * imports itself, directly or through the others: importing it again would
+   * never end. How many are on it is how deep this one is imported.
    */
   importChain?: Set<string>;
 }
@@ -107,9 +108,11 @@ export interface TransformMarkdownOptions {
 export const SLIDE_MARKER_NUMBER = 'markerNumber';
 
 /**
- * How deep the markdown files of a page may import one another. The chain of
- * imports cuts every cycle; this bounds what a page can hold, as each level
- * of nesting encodes what it imports once more and grows several times over.
+ * How deep the files of a page may be imported, one into another — an inline
+ * `![[…]]` embed included (`render-enhancers/embedded-wikilinks.ts`). The
+ * chain of imports cuts every cycle; this bounds what a page can hold, as
+ * each level of an `@import` encodes what it imports once more and grows
+ * several times over.
  */
 const MAX_IMPORT_DEPTH = 10;
 
@@ -132,6 +135,39 @@ export function importFileKey(absoluteFilePath: string): string {
   // where `A.md` and `a.md` are two files. A cycle behind two spellings of
   // one name is cut one file later.
   return process.platform === 'win32' ? key.toLowerCase() : key;
+}
+
+/**
+ * The part of a file that an import takes, as written: nothing for the whole
+ * file; otherwise the heading or the block behind the `#` (`fileHash`), the
+ * lines from `line_begin` to `line_end`, or both.
+ */
+function importedPart(fileHash: string, config: BlockAttributes): string {
+  const lines =
+    config['line_begin'] || config['line_end']
+      ? `{${config['line_begin'] ?? ''}:${config['line_end'] ?? ''}}`
+      : '';
+  return fileHash + lines;
+}
+
+/**
+ * Why what is imported cannot be imported into a page whose chain of imports
+ * is `importChain`: `key` — what tells it from another there, see
+ * `importFileKey` — is already on the way down, or the files are nested too
+ * deep. `filePath` is what the page shows. `null` when it can.
+ */
+export function importRefusal(
+  importChain: Set<string>,
+  key: string,
+  filePath: string,
+): string | null {
+  if (importChain.has(key)) {
+    return `Circular import: "${filePath}" is already being imported`;
+  }
+  if (importChain.size > MAX_IMPORT_DEPTH) {
+    return `Imports are nested more than ${MAX_IMPORT_DEPTH} deep: "${filePath}"`;
+  }
+  return null;
 }
 
 const fileExtensionToLanguageMap = {
@@ -1421,18 +1457,20 @@ export async function transformMarkdown(
             } else if (
               notebook.config.markdownFileExtensions.includes(extname)
             ) {
-              // These throw into the `catch` below, which writes the error
+              // The part of a file that is imported is imported by its own
+              // key: a section of a file on the way down is not that file
+              // importing itself again.
+              const part = importedPart(fileHash, config);
+              const importKey = importFileKey(absoluteFilePath) + part;
+              // This throws into the `catch` below, which writes the error
               // where the import stands.
-              const importKey = importFileKey(absoluteFilePath);
-              if (importChain.has(importKey)) {
-                throw new Error(
-                  `Circular import: "${filePath}" is already being imported`,
-                );
-              }
-              if (importChain.size > MAX_IMPORT_DEPTH) {
-                throw new Error(
-                  `Imports are nested more than ${MAX_IMPORT_DEPTH} deep: "${filePath}"`,
-                );
+              const refusal = importRefusal(
+                importChain,
+                importKey,
+                filePath + part,
+              );
+              if (refusal) {
+                throw new Error(refusal);
               }
               if (notebook.config.parserConfig.onWillParseMarkdown) {
                 fileContent =

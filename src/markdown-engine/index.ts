@@ -97,6 +97,14 @@ export interface MarkdownEngineRenderOption {
   emojiToSvg?: boolean;
   vscodePreviewPanel?: vscode.WebviewPanel | null;
   fileDirectoryPath?: string;
+  /**
+   * The chain of imports of the page the content rendered belongs to
+   * (`newImportChain`): the files on the way down to it, with what is
+   * imported of them. A file, or a heading or a block of it, that is on the
+   * chain is neither imported nor embedded again. Given by the rendering of
+   * an inline `![[…]]` embed; a page starts with its own file.
+   */
+  importChain?: Set<string>;
 }
 
 export interface MarkdownEngineOutput {
@@ -3652,6 +3660,10 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     // `parseSlides` tells them from a marker written as text (crossnote#589).
     const slideMarkerToken = newSlideMarkerToken();
 
+    // What is imported on the way down to this rendering: the file of the
+    // page, or the heading or block of a file an embed of the page holds.
+    const importChain = options.importChain ?? newImportChain(this.filePath);
+
     let {
       outputString,
       // eslint-disable-next-line prefer-const
@@ -3673,7 +3685,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       filesCache: this.filesCache,
       notebook: this.notebook,
       slideMarkerToken,
-      importChain: newImportChain(this.filePath),
+      importChain,
     });
 
     // process front-matter
@@ -3875,11 +3887,14 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       await enhanceWithExtendedTableSyntax($);
     }
 
+    // The embeds left by the transform are imports of their files, made with
+    // the chain of the page.
     await enhanceWithEmbeddedWikilinks(
       $,
       this.notebook,
       options.fileDirectoryPath || this.fileDirectoryPath,
       usePreviewLinkPolicy,
+      importChain,
     );
 
     // Disable this function because of issue:

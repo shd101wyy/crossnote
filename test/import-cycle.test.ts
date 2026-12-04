@@ -42,6 +42,9 @@ const MAX_IMPORT_DEPTH = 10;
 /** How the preview shows what went wrong with an import. */
 const errorOf = (text: string) =>
   `<pre class="language-text">Error: ${text}</pre>`;
+/** How it shows what went wrong with an embed in a line of text. */
+const embedErrorOf = (text: string) =>
+  `<div class="wikilink-embed-content wikilink-embed-error">${text}</div>`;
 
 track();
 
@@ -222,6 +225,147 @@ describe('imports that cycle or nest too deep', () => {
 
     expect(exported).toContain('Circular import: &quot;a.md&quot;');
     expect(times(exported, 'A body')).toBe(1);
+  });
+
+  test('a file that embeds itself in a line of text shows an error there', async () => {
+    write('a.md', 'Hi ![[a]] there\n\nA body\n');
+    const html = await preview('a.md');
+
+    expect(html).toContain(
+      embedErrorOf('Circular import: "a.md" is already being imported'),
+    );
+    expect(times(html, 'A body')).toBe(1);
+  });
+
+  test('two files that embed each other in their text each show the other once', async () => {
+    write('a.md', 'Hi ![[b]] there\n\nA body\n');
+    write('b.md', 'Hi ![[a]] there\n\nB body\n');
+
+    const a = await preview('a.md');
+    expect(times(a, 'A body')).toBe(1);
+    expect(times(a, 'B body')).toBe(1);
+    expect(a).toContain(
+      embedErrorOf('Circular import: "a.md" is already being imported'),
+    );
+
+    const b = await preview('b.md');
+    expect(times(b, 'B body')).toBe(1);
+    expect(times(b, 'A body')).toBe(1);
+    expect(b).toContain(
+      embedErrorOf('Circular import: "b.md" is already being imported'),
+    );
+  });
+
+  test('a file embedded in a line that embeds itself is cut inside', async () => {
+    write('a.md', 'Hi ![[b]] there\n\nA body\n');
+    write('b.md', 'Hi ![[b]] there\n\nB body\n');
+    const html = await preview('a.md');
+
+    expect(times(html, 'A body')).toBe(1);
+    expect(times(html, 'B body')).toBe(1);
+    expect(html).toContain(
+      embedErrorOf('Circular import: "b.md" is already being imported'),
+    );
+  });
+
+  test('a cycle through an import and an embed ends', async () => {
+    // a imports b, b embeds c, and c embeds b again.
+    write('a.md', '@import "b.md"\n\nA body\n');
+    write('b.md', 'Hi ![[c]] there\n\nB body\n');
+    write('c.md', 'Hi ![[b]] there\n\nC body\n');
+    const html = await preview('a.md');
+
+    expect(times(html, 'A body')).toBe(1);
+    expect(times(html, 'B body')).toBe(2);
+    expect(times(html, 'C body')).toBe(1);
+    expect(html).toContain(
+      embedErrorOf('Circular import: "c.md" is already being imported'),
+    );
+  });
+
+  test(`embeds in lines of text are refused after ${MAX_IMPORT_DEPTH} levels too`, async () => {
+    const files = Array.from(
+      { length: MAX_IMPORT_DEPTH + 2 },
+      (_, i) => `e${i}.md`,
+    );
+    files.forEach((file, i) =>
+      write(
+        file,
+        i === files.length - 1
+          ? 'END\n'
+          : `Hi ![[${files[i + 1]}]] there\n\nlevel ${i}\n`,
+      ),
+    );
+    const html = await preview('e0.md');
+
+    expect(times(html, 'level 0')).toBe(1);
+    expect(html).toContain('level 10');
+    expect(html).not.toContain('level 11');
+    expect(html).not.toContain('END');
+    expect(html).toContain(
+      embedErrorOf(
+        `Imports are nested more than ${MAX_IMPORT_DEPTH} deep: "e${
+          MAX_IMPORT_DEPTH + 1
+        }.md"`,
+      ),
+    );
+  });
+
+  test('a section of the file is imported into the file', async () => {
+    // The whole file is imported before its section is cut out of it, and
+    // the file holds this import: it is cut inside, outside the section.
+    write(
+      'a.md',
+      '@import "a.md#Two"\n\n# One\n\nBody one\n\n# Two\n\nBody two\n',
+    );
+    const html = await preview('a.md');
+
+    expect(html).not.toContain('Circular import');
+    expect(times(html, 'Body one')).toBe(1);
+    expect(times(html, 'Body two')).toBe(2);
+  });
+
+  test('a block of the file is imported into the file', async () => {
+    write('a.md', '![[a#^blk]]\n\nOne paragraph ^blk\n\nBody two\n');
+    const html = await preview('a.md');
+
+    expect(html).not.toContain('Circular import');
+    expect(times(html, 'One paragraph')).toBe(2);
+    expect(times(html, 'Body two')).toBe(1);
+  });
+
+  test('a range of lines of the file is imported into the file', async () => {
+    write(
+      'a.md',
+      '@import "a.md" {line_begin=6 line_end=7}\n\n# One\n\nBody one\n\n# Two\n\nBody two\n',
+    );
+    const html = await preview('a.md');
+
+    expect(html).not.toContain('Circular import');
+    expect(times(html, 'Body one')).toBe(1);
+    expect(times(html, 'Body two')).toBe(1);
+  });
+
+  test('a section of the file is embedded in a line of the file', async () => {
+    write(
+      'a.md',
+      'Intro ![[a#Two]] end\n\n# One\n\nBody one\n\n# Two\n\nBody two\n',
+    );
+    const html = await preview('a.md');
+
+    expect(html).not.toContain('Circular import');
+    expect(times(html, 'Body one')).toBe(1);
+    expect(times(html, 'Body two')).toBe(2);
+  });
+
+  test('a section of the file that embeds itself is cut inside', async () => {
+    write('a.md', '# Two\n\nHi ![[a#Two]] there\n\nBody two\n');
+    const html = await preview('a.md');
+
+    expect(times(html, 'Body two')).toBe(2);
+    expect(html).toContain(
+      embedErrorOf('Circular import: "a.md#Two" is already being imported'),
+    );
   });
 });
 
