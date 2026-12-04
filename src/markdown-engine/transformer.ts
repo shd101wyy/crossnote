@@ -91,6 +91,13 @@ export interface TransformMarkdownOptions {
    * export (`forMarkdownExport`).
    */
   slideMarkerToken?: string;
+  /**
+   * The markdown files on the way down to this one: the file of the page and
+   * every file it imports, each other (`newImportChain`). A file on it imports
+   * itself, directly or through the other files: importing it again would
+   * never end. How many files are on it is how deep this one is imported.
+   */
+  importChain?: Set<string>;
 }
 
 /**
@@ -98,6 +105,34 @@ export interface TransformMarkdownOptions {
  * page. Not an attribute of the slide.
  */
 export const SLIDE_MARKER_NUMBER = 'markerNumber';
+
+/**
+ * How deep the markdown files of a page may import one another. The chain of
+ * imports cuts every cycle; this bounds what a page can hold, as each level
+ * of nesting encodes what it imports once more and grows several times over.
+ */
+const MAX_IMPORT_DEPTH = 10;
+
+/** The chain of imports of the page that `filePath` is: the file itself. */
+export function newImportChain(filePath: string): Set<string> {
+  return new Set([importFileKey(filePath)]);
+}
+
+/**
+ * What tells a file from another in a chain of imports: its absolute path,
+ * spelled one way where the file system takes one name for another.
+ */
+export function importFileKey(absoluteFilePath: string): string {
+  // macOS also answers to a name written in another Unicode form.
+  const key =
+    process.platform === 'darwin'
+      ? absoluteFilePath.normalize('NFC')
+      : absoluteFilePath;
+  // Windows and macOS take `A.md` for `a.md`.
+  return process.platform === 'win32' || process.platform === 'darwin'
+    ? key.toLowerCase()
+    : key;
+}
 
 const fileExtensionToLanguageMap = {
   vhd: 'vhdl',
@@ -480,6 +515,7 @@ export async function transformMarkdown(
     timestamp,
     slideMarkerCounter = { next: 0 },
     slideMarkerToken = newSlideMarkerToken(),
+    importChain = new Set<string>(),
   }: TransformMarkdownOptions,
 ): Promise<TransformMarkdownOutput> {
   const usePandocParser = markdownParser === 'pandoc';
@@ -1385,6 +1421,19 @@ export async function transformMarkdown(
             } else if (
               notebook.config.markdownFileExtensions.includes(extname)
             ) {
+              // These throw into the `catch` below, which writes the error
+              // where the import stands.
+              const importKey = importFileKey(absoluteFilePath);
+              if (importChain.has(importKey)) {
+                throw new Error(
+                  `Circular import: "${filePath}" is already being imported`,
+                );
+              }
+              if (importChain.size > MAX_IMPORT_DEPTH) {
+                throw new Error(
+                  `Imports are nested more than ${MAX_IMPORT_DEPTH} deep: "${filePath}"`,
+                );
+              }
               if (notebook.config.parserConfig.onWillParseMarkdown) {
                 fileContent =
                   await notebook.config.parserConfig.onWillParseMarkdown(
@@ -1421,6 +1470,9 @@ export async function transformMarkdown(
                 // imported into: their markers carry the token of the page.
                 slideMarkerToken,
                 omitSlideComments,
+                // Only the files on the way down: one imported again from
+                // another place, outside the cycle, is still imported.
+                importChain: new Set(importChain).add(importKey),
               });
 
               output = '\n' + output2 + '  ';

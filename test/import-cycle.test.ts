@@ -1,0 +1,239 @@
+import * as fs from 'fs';
+import * as path from 'path';
+import { mkdirSync, track } from '../src/lib/temp';
+import { MarkdownEngine } from '../src/markdown-engine';
+import {
+  importFileKey,
+  newImportChain,
+  transformMarkdown,
+} from '../src/markdown-engine/transformer';
+import { Notebook } from '../src/notebook';
+
+/**
+ * A markdown file that imported itself, directly or through other files, was
+ * imported without end until the process ran out of memory
+ * (crossnote#656).
+ */
+
+/** The depth from which an import is refused. */
+const MAX_IMPORT_DEPTH = 10;
+/** How the preview shows what went wrong with an import. */
+const errorOf = (text: string) =>
+  `<pre class="language-text">Error: ${text}</pre>`;
+
+track();
+
+describe('imports that cycle or nest too deep', () => {
+  let tmp: string;
+  let nb: Notebook;
+
+  beforeAll(async () => {
+    tmp = mkdirSync({ prefix: 'xnote-import-cycle-' });
+    nb = await Notebook.init({
+      notebookPath: tmp,
+      config: { markdownParser: 'markdown-it' },
+    });
+  });
+
+  const write = (name: string, markdown: string) =>
+    fs.writeFileSync(path.join(tmp, name), markdown);
+
+  /** The HTML of the preview of the file `name`, as the extension shows it. */
+  async function preview(name: string): Promise<string> {
+    const filePath = path.join(tmp, name);
+    const engine = new MarkdownEngine({ notebook: nb, filePath });
+    const { html } = await engine.parseMD(fs.readFileSync(filePath, 'utf8'), {
+      useRelativeFilePath: false,
+      isForPreview: true,
+      hideFrontMatter: false,
+      fileDirectoryPath: tmp,
+    });
+    return html;
+  }
+
+  /** How often `text` is in `html`. */
+  const times = (html: string, text: string) => html.split(text).length - 1;
+
+  test('a file that imports itself shows an error where it does, and nothing twice', async () => {
+    write('a.md', '@import "a.md"\n\nA body\n');
+    const html = await preview('a.md');
+
+    expect(html).toContain(
+      errorOf('Circular import: "a.md" is already being imported'),
+    );
+    expect(times(html, 'A body')).toBe(1);
+  });
+
+  test('two files that import each other each show the other once, and an error', async () => {
+    write('a.md', '@import "b.md"\n\nA body\n');
+    write('b.md', '@import "a.md"\n\nB body\n');
+
+    const a = await preview('a.md');
+    expect(times(a, 'A body')).toBe(1);
+    expect(times(a, 'B body')).toBe(1);
+    expect(a).toContain(
+      errorOf('Circular import: "a.md" is already being imported'),
+    );
+
+    const b = await preview('b.md');
+    expect(times(b, 'B body')).toBe(1);
+    expect(times(b, 'A body')).toBe(1);
+    expect(b).toContain(
+      errorOf('Circular import: "b.md" is already being imported'),
+    );
+  });
+
+  test('a cycle of three files is cut where it closes', async () => {
+    write('a.md', '@import "b.md"\n\nA body\n');
+    write('b.md', '@import "c.md"\n\nB body\n');
+    write('c.md', '@import "a.md"\n\nC body\n');
+    const html = await preview('a.md');
+
+    expect(times(html, 'A body')).toBe(1);
+    expect(times(html, 'B body')).toBe(1);
+    expect(times(html, 'C body')).toBe(1);
+    expect(html).toContain(
+      errorOf('Circular import: "a.md" is already being imported'),
+    );
+  });
+
+  test('a file imported again from another place, outside a cycle, still is', async () => {
+    // a imports b, c and b again; b and c both import d.
+    write(
+      'a.md',
+      '@import "b.md"\n\n@import "c.md"\n\n@import "b.md"\n\nA body\n',
+    );
+    write('b.md', '@import "d.md"\n\nB body\n');
+    write('c.md', '@import "d.md"\n\nC body\n');
+    write('d.md', 'D body\n');
+    const html = await preview('a.md');
+
+    expect(html).not.toContain('Circular import');
+    expect(times(html, 'D body')).toBe(3);
+    expect(times(html, 'B body')).toBe(2);
+    expect(times(html, 'C body')).toBe(1);
+  });
+
+  test(`a chain of imports is cut after ${MAX_IMPORT_DEPTH} levels`, async () => {
+    const files = Array.from(
+      { length: MAX_IMPORT_DEPTH + 1 },
+      (_, i) => `c${i}.md`,
+    );
+    files.forEach((file, i) =>
+      write(
+        file,
+        i === files.length - 1
+          ? 'END\n'
+          : `@import "${files[i + 1]}"\n\nlevel ${i}\n`,
+      ),
+    );
+    write('a.md', '@import "c0.md"\n\nA body\n');
+    const html = await preview('a.md');
+
+    expect(html).toContain('level 9');
+    expect(html).not.toContain('level 10');
+    expect(html).toContain(
+      errorOf(
+        `Imports are nested more than ${MAX_IMPORT_DEPTH} deep: "c${MAX_IMPORT_DEPTH}.md"`,
+      ),
+    );
+  });
+
+  // Creating a symbolic link needs a privilege on Windows.
+  const withSymlink = process.platform === 'win32' ? test.skip : test;
+  withSymlink(
+    'a file reached under another name is that name on the way down',
+    async () => {
+      // `link.md` is `a.md`: the file of the page is not known under that name,
+      // so it is imported once, and the import inside it meets the name again.
+      write('a.md', '@import "link.md"\n\nA body\n');
+      fs.symlinkSync(path.join(tmp, 'a.md'), path.join(tmp, 'link.md'));
+      const html = await preview('a.md');
+
+      expect(html).toContain(
+        errorOf('Circular import: "link.md" is already being imported'),
+      );
+      expect(times(html, 'A body')).toBe(2);
+    },
+  );
+
+  test('the pandoc export, which writes an import out as what it imports', async () => {
+    write('a.md', '@import "a.md"\n\nA body\n');
+    const { outputString } = await transformMarkdown(
+      fs.readFileSync(path.join(tmp, 'a.md'), 'utf8'),
+      {
+        fileDirectoryPath: tmp,
+        projectDirectoryPath: tmp,
+        filesCache: {},
+        useRelativeFilePath: true,
+        forPreview: false,
+        markdownParser: 'pandoc',
+        protocolsWhiteListRegExp: null,
+        omitSlideComments: true,
+        notebook: nb,
+        importChain: newImportChain(path.join(tmp, 'a.md')),
+      },
+    );
+
+    expect(outputString).toContain(
+      'Circular import: &quot;a.md&quot; is already being imported',
+    );
+    expect(times(outputString, 'A body')).toBe(1);
+  });
+
+  test('the markdown export', async () => {
+    write('a.md', '@import "a.md"\n\nA body\n');
+    const engine = new MarkdownEngine({
+      notebook: nb,
+      filePath: path.join(tmp, 'a.md'),
+    });
+    const exported = fs.readFileSync(await engine.markdownExport({}), 'utf8');
+
+    expect(exported).toContain('Circular import: &quot;a.md&quot;');
+    expect(times(exported, 'A body')).toBe(1);
+  });
+});
+
+describe('what tells a file from another in a chain of imports', () => {
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+  afterAll(() => {
+    Object.defineProperty(process, 'platform', platform);
+  });
+  /** `process.platform` cannot be assigned to: it is defined anew. */
+  const on = (name: string) => {
+    Object.defineProperty(process, 'platform', {
+      value: name,
+      configurable: true,
+    });
+  };
+
+  test('on Linux two names are two files', () => {
+    on('linux');
+    expect(importFileKey('/notes/A.md')).not.toBe(importFileKey('/notes/a.md'));
+  });
+
+  test.each(['win32', 'darwin'])(
+    'on %s a name is the same in another case',
+    (name) => {
+      on(name);
+      expect(importFileKey('/notes/A.md')).toBe(importFileKey('/notes/a.md'));
+      expect(importFileKey('/notes/A.md')).not.toBe(
+        importFileKey('/notes/b.md'),
+      );
+    },
+  );
+
+  test('on macOS a name is the same in another Unicode form', () => {
+    on('darwin');
+    expect(importFileKey('/notes/café.md')).toBe(
+      importFileKey('/notes/cafe\u0301.md'),
+    );
+  });
+
+  test('the chain of a page holds its own file', () => {
+    on('linux');
+    expect([...newImportChain('/notes/a.md')]).toEqual([
+      importFileKey('/notes/a.md'),
+    ]);
+  });
+});

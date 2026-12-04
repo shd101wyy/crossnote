@@ -9,7 +9,10 @@ import { CodeChunkData } from '../code-chunk/code-chunk-data';
 import computeChecksum from '../lib/compute-checksum';
 import { tocMarkerRegExp } from '../markdown-engine/page-markers';
 import { toc } from '../markdown-engine/toc';
-import { transformMarkdown } from '../markdown-engine/transformer';
+import {
+  newImportChain,
+  transformMarkdown,
+} from '../markdown-engine/transformer';
 import { Notebook } from '../notebook';
 import { processGraphs } from './process-graphs';
 
@@ -191,9 +194,12 @@ export async function markdownConvert(
     codeChunksData,
     graphsCache,
     notebook,
+    sourceFilePath,
   }: {
     projectDirectoryPath: string;
     fileDirectoryPath: string;
+    /** The note that is exported: the first file of its chain of imports. */
+    sourceFilePath: string;
     protocolsWhiteListRegExp: RegExp;
     filesCache: { [key: string]: string };
     codeChunksData: { [key: string]: CodeChunkData };
@@ -254,6 +260,7 @@ export async function markdownConvert(
     protocolsWhiteListRegExp,
     imageDirectoryPath,
     notebook,
+    importChain: newImportChain(sourceFilePath),
   });
 
   text = data.outputString;

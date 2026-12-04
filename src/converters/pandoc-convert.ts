@@ -7,7 +7,10 @@ import { CodeChunkData } from '../code-chunk/code-chunk-data';
 import computeChecksum from '../lib/compute-checksum';
 import { tocMarkerRegExp } from '../markdown-engine/page-markers';
 import { toc } from '../markdown-engine/toc';
-import { transformMarkdown } from '../markdown-engine/transformer';
+import {
+  newImportChain,
+  transformMarkdown,
+} from '../markdown-engine/transformer';
 import { Notebook } from '../notebook';
 import * as utility from '../utility';
 import { processGraphs } from './process-graphs';
@@ -424,6 +427,7 @@ export async function pandocConvert(
     markdownParser: 'pandoc',
     omitSlideComments: true,
     notebook,
+    importChain: newImportChain(sourceFilePath),
   });
   text = data.outputString;
 

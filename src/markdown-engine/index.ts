@@ -69,7 +69,11 @@ import {
   settledHTML,
 } from './sanitize';
 import { HeadingData, generateSidebarToCHTML } from './toc';
-import { SLIDE_MARKER_NUMBER, transformMarkdown } from './transformer';
+import {
+  newImportChain,
+  SLIDE_MARKER_NUMBER,
+  transformMarkdown,
+} from './transformer';
 
 interface MarkdownEngineConstructorArgs {
   /**
@@ -2923,6 +2927,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         codeChunksData: this.codeChunksData,
         graphsCache: this.graphsCache,
         notebook: this.notebook,
+        sourceFilePath: this.filePath,
       },
       markdownConfig,
     );
@@ -3668,6 +3673,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       filesCache: this.filesCache,
       notebook: this.notebook,
       slideMarkerToken,
+      importChain: newImportChain(this.filePath),
     });
 
     // process front-matter
