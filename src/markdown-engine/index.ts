@@ -24,6 +24,7 @@ import { parseBlockInfo } from '../lib/block-info/parse-block-info';
 import { cssForStyle } from '../lib/css-for-style';
 import { mapAbsoluteCssUrls } from '../lib/css-urls';
 import { jsonForScript } from '../lib/json-for-script';
+import { normalizeSecurityPolicy } from '../lib/security-policy';
 import {
   FileSystemApi,
   Notebook,
@@ -84,7 +85,7 @@ interface MarkdownEngineConstructorArgs {
 export interface MarkdownEngineRenderOption {
   useRelativeFilePath: boolean;
   isForPreview: boolean;
-  /** Inline embeds render in preview mode even during an outer export. */
+  /** Standalone pages and embeds in exports render in preview mode with the host link policy disabled. */
   usePreviewLinkPolicy?: boolean;
   hideFrontMatter: boolean;
   triggeredBySave?: boolean;
@@ -1133,6 +1134,7 @@ window["initRevealPresentation"] = async function() {
     vscodePreviewPanel = null,
     contentSecurityPolicy = '',
     isVSCodeWebExtension,
+    usePreviewLinkPolicy = true,
     parsedOutput,
   }: {
     inputString?: string;
@@ -1145,6 +1147,8 @@ window["initRevealPresentation"] = async function() {
     vscodePreviewPanel: vscode.WebviewPanel | null | undefined;
     contentSecurityPolicy?: string;
     isVSCodeWebExtension?: boolean;
+    /** Enable the notebook's host-approved link schemes for rendering and click handling. */
+    usePreviewLinkPolicy?: boolean;
     /**
      * Reuse an existing `parseMD` result (rendered with the same preview
      * options this template would use) instead of parsing `inputString`
@@ -1183,11 +1187,15 @@ window["initRevealPresentation"] = async function() {
       parsedOutput ??
       (await this.parseMD(inputString, {
         isForPreview: true,
+        usePreviewLinkPolicy,
         useRelativeFilePath: false,
         hideFrontMatter: false,
         vscodePreviewPanel,
       }));
     const isPresentationMode = yamlConfig['isPresentationMode'] as boolean;
+    const securityPolicy = usePreviewLinkPolicy
+      ? this.notebook.securityPolicy
+      : normalizeSecurityPolicy();
 
     const htmlTemplate = `<!DOCTYPE html>
       <html>
@@ -1196,7 +1204,7 @@ window["initRevealPresentation"] = async function() {
         <meta id="crossnote-data" data-config="${escape(
           JSON.stringify({ ...this.notebook.config, ...config }),
         )}" data-security-policy="${escape(
-          JSON.stringify(this.notebook.securityPolicy),
+          JSON.stringify(securityPolicy),
         )}" data-time="${Date.now()}">
         <meta charset="UTF-8">
         ${

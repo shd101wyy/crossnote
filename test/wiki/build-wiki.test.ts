@@ -1,10 +1,12 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { pathToFileURL } from 'url';
-import { mkdirSync, track } from '../../src/lib/temp';
-import { buildWiki } from '../../src/wiki';
+import { load } from 'cheerio';
 import { parseBuildWikiArgs } from '../../src/cli';
+import { mkdirSync, track } from '../../src/lib/temp';
+import { Notebook } from '../../src/notebook';
 import { addFileProtocol } from '../../src/utility';
+import { buildWiki, type WikiFileEntry } from '../../src/wiki';
 
 jest.mock('less', () => ({
   render: (
@@ -17,6 +19,8 @@ jest.mock('less', () => ({
 }));
 
 track();
+
+const WIKI_PAYLOAD = /window\.__CROSSNOTE_WIKI__ = (.*?);<\/script>/s;
 
 /**
  * Minimal fake crossnote build directory with the files the preview
@@ -125,9 +129,7 @@ describe('crossnote build-wiki', () => {
     // embedded HTML can break out of the script element.
     expect(result.html).toContain('window.__CROSSNOTE_WIKI__');
     expect(result.html).toContain('Wiki Home');
-    const payloadMatch = result.html.match(
-      /window\.__CROSSNOTE_WIKI__ = (.*?);<\/script>/s,
-    );
+    const payloadMatch = result.html.match(WIKI_PAYLOAD);
     expect(payloadMatch).toBeTruthy();
     // The embedded payload must contain no raw `<` at all — neither from
     // note documents nor from titles — or it could close the script element.
@@ -229,6 +231,49 @@ describe('crossnote build-wiki', () => {
     expect(JSON.stringify(payload.backlinks)).not.toContain(
       workspace.replace(/\\/g, '/'),
     );
+  });
+
+  test('uses the default link policy in a wiki built from a host-configured notebook', async () => {
+    const root = mkdirSync('crossnote-wiki-link-policy');
+    fs.writeFileSync(path.join(root, 'note.md'), '[Item](example-app://item)');
+
+    async function readWikiLink() {
+      const { html, failures } = await buildWiki({
+        directories: [root],
+        crossnoteBuildDirectory: buildDirectory,
+        globalConfigDirectory,
+      });
+      expect(failures).toEqual([]);
+      const { files }: { files: WikiFileEntry[] } = JSON.parse(
+        html.match(WIKI_PAYLOAD)![1],
+      );
+      const page = load(files[0].html);
+      return {
+        policy: JSON.parse(
+          page('#crossnote-data').attr('data-security-policy')!,
+        ),
+        initialHref: load(page('body').attr('data-html')!)('a').attr('href'),
+        updateHref: load(files[0].update.html)('a').attr('href'),
+      };
+    }
+
+    const baseline = await readWikiLink();
+    expect(baseline.policy.additionalLinkSchemes).toEqual([]);
+    expect(baseline.initialHref).toMatch(/^\//);
+    expect(baseline.updateHref).toBe(baseline.initialHref);
+
+    const init = Notebook.init;
+    const spy = jest.spyOn(Notebook, 'init').mockImplementationOnce((options) =>
+      init({
+        ...options,
+        securityPolicy: { additionalLinkSchemes: ['example-app'] },
+      }),
+    );
+    try {
+      expect(await readWikiLink()).toEqual(baseline);
+    } finally {
+      spy.mockRestore();
+    }
   });
 
   test('throws when a directory has no markdown notes', async () => {

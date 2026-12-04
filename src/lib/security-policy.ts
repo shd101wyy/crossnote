@@ -16,8 +16,9 @@
 export interface SecurityPolicy {
   /**
    * Preserve links with these schemes on HTML anchors in the preview body,
-   * outline, and backlinks. The list defaults to empty. Image, iframe, form,
-   * and SVG URLs and standalone exports keep their existing behavior.
+   * outline, and backlinks. The list defaults to empty. Standalone pages
+   * from `crossnote serve` and exports, including the wiki, use the default
+   * link policy. Image, iframe, form, and SVG URLs follow their own rules.
    *
    * Supply scheme names without a colon. Names are case-insensitive and
    * duplicates are ignored. Invalid names and the reserved schemes

@@ -237,6 +237,7 @@ export async function startServeServer(
       const engine = notebook.getNoteMarkdownEngine(absolutePath);
       const output: MarkdownEngineOutput = await engine.parseMD(text, {
         isForPreview: true,
+        usePreviewLinkPolicy: false,
         useRelativeFilePath: false,
         hideFrontMatter: false,
         triggeredBySave: renderOptions.triggeredBySave,
@@ -278,6 +279,7 @@ export async function startServeServer(
     const engine = notebook.getNoteMarkdownEngine(absolutePath);
     return engine.generateHTMLTemplateForPreview({
       inputString: text,
+      usePreviewLinkPolicy: false,
       vscodePreviewPanel: dummyPanel,
       config: {
         sourceUri: absolutePath,
