@@ -1,7 +1,9 @@
+import { readFileSync } from 'node:fs';
 import * as path from 'path';
 import { expect, Page, test } from '@playwright/test';
 import { escape } from 'html-escaper';
 import { build } from 'esbuild';
+import less from 'less';
 import { startServer, TestServer } from './server';
 
 /**
@@ -17,6 +19,7 @@ import { startServer, TestServer } from './server';
 
 interface RevealApi {
   isReady(): boolean;
+  isOverview(): boolean;
   getConfig(): { transition: string; scrollActivationWidth: number | null };
   getIndices(): { h: number; v: number };
   getCurrentSlide(): HTMLElement;
@@ -65,6 +68,8 @@ const OPENED_ON = 1;
 
 let server: TestServer;
 let previewHarnessJs: string;
+/** The preview's own styles, which lay the sidebar TOC over the page. */
+let previewCss: string;
 
 test.beforeAll(async () => {
   server = await startServer();
@@ -76,6 +81,14 @@ test.beforeAll(async () => {
     write: false,
   });
   previewHarnessJs = outputFiles[0].text;
+  previewCss = (
+    await less.render(
+      readFileSync(
+        path.resolve(__dirname, '../../styles/preview.less'),
+        'utf8',
+      ),
+    )
+  ).css;
 });
 
 test.afterAll(async () => {
@@ -94,6 +107,7 @@ async function openPresentation(
     cursorLine,
     presentationConfig = {},
     holdRender = false,
+    sidebarToc = false,
   }: {
     transition?: string;
     cursorLine: number;
@@ -101,6 +115,11 @@ async function openPresentation(
     presentationConfig?: Record<string, unknown>;
     /** Hold every render Mermaid is asked for until the test releases it. */
     holdRender?: boolean;
+    /**
+     * Mount the sidebar TOC and its top-bar button, as the webview does, with
+     * the preview's styles.
+     */
+    sidebarToc?: boolean;
   },
 ): Promise<void> {
   const slides = SLIDES.map(
@@ -129,8 +148,14 @@ async function openPresentation(
     <meta id="crossnote-data" data-config="${escape(JSON.stringify(config))}">
     <link rel="stylesheet" href="${server.url}/reveal/css/reveal.css">
     <link rel="stylesheet" href="${server.url}/reveal/css/theme/white.css">
+    ${
+      sidebarToc
+        ? `<style>${previewCss}
+            .hidden-preview, .md-sidebar-toc.hidden { display: none; }</style>`
+        : ''
+    }
   </head>
-  <body class="preview-container" data-presentation-mode>
+  <body class="preview-container" data-presentation-mode${sidebarToc ? ' data-sidebar-toc' : ''}>
     <div class="reveal"><div class="slides">${slides}</div></div>
     <script src="${server.url}/reveal/js/reveal.js"></script>
     <script src="${server.url}/mermaid/mermaid.min.js"></script>
@@ -514,5 +539,48 @@ test('a slow diagram on the slide the preview opens on does not keep the deck fr
   expect(shown.viewBoxWidths[OPENED_ON]).toBe(await unscaledViewBoxWidth(page));
   expect(shown.labelLines[OPENED_ON]).toBeGreaterThan(1);
   expect(shown.offCenter[OPENED_ON]).toBeLessThan(1);
+  expect(pageErrors).toEqual([]);
+});
+
+test('the sidebar TOC saved as open is not shown over the presentation, and stays saved', async ({
+  page,
+}) => {
+  // The saved state is read when the page loads, as it is for a document: a
+  // presentation shown after a document would otherwise inherit it.
+  const storageKey = 'crossnote.showSidebarToc';
+  await page.addInitScript((key) => localStorage.setItem(key, '1'), storageKey);
+  const pageErrors: string[] = [];
+  await openPresentation(page, pageErrors, {
+    transition: 'none',
+    cursorLine: SLIDES[OPENED_ON].line,
+    sidebarToc: true,
+  });
+  await waitForDiagram(page, OPENED_ON);
+
+  // A presentation has no outline, and the sidebar would cover the right
+  // part of every slide.
+  await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
+  await expect(page.locator('.md-sidebar-toc')).toBeHidden();
+
+  // The top-bar button is the overview toggle there: a click does not open
+  // the sidebar.
+  const isOverview = () =>
+    page.evaluate(() =>
+      (window as unknown as PresentationWindow).Reveal.isOverview(),
+    );
+  expect(await isOverview()).toBe(false);
+  // A click on the element, not at its position: the button is laid out
+  // under Reveal's.
+  await page
+    .getByRole('button', { name: 'Toggle sidebar TOC' })
+    .evaluate((button) => (button as HTMLElement).click());
+  expect(await isOverview()).toBe(true);
+  await expect(page.locator('body')).not.toHaveClass(/show-sidebar-toc/);
+  await expect(page.locator('.md-sidebar-toc')).toBeHidden();
+
+  // The saved state is kept for the documents shown next.
+  expect(
+    await page.evaluate((key) => localStorage.getItem(key), storageKey),
+  ).toBe('1');
   expect(pageErrors).toEqual([]);
 });
