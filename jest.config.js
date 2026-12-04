@@ -2,6 +2,10 @@
 module.exports = {
   collectCoverage: true,
   collectCoverageFrom: ['src/**/*.{ts,tsx,js}'],
+  // V8 does not rewrite the sources, as istanbul does: the tests of the
+  // exports run the text of a function of the page in a context of their own,
+  // which the counters of istanbul would break.
+  coverageProvider: 'v8',
   moduleFileExtensions: ['ts', 'tsx', 'js'],
   transform: {
     '\\.m?[tj]sx?$': ['babel-jest', { configFile: './babel-jest.config.js' }],

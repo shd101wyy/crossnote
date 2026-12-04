@@ -38,7 +38,7 @@
   "scripts": {
     "build": "gulp clean-out && pnpm copy:files && pnpm compile:less && pnpm build:typings && pnpm build:esbuild",
     "build:esbuild": "node build.js",
-    "build:typings": "tsc --project . --declaration",
+    "build:typings": "tsc --project tsconfig.types.json",
     "build:watch": "gulp clean-out && pnpm copy:files && pnpm compile:less && concurrently \"tsc --project . --watch\" \"node build.js --watch\" \"gulp watch-less\"",
     "check": "pnpm check:eslint && pnpm check:prettier && pnpm check:tsc",
     "check:eslint": "eslint .",
