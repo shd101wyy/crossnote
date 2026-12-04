@@ -232,5 +232,10 @@
   "packageManager": "pnpm@10.23.0",
   "engines": {
     "node": ">=18.17.0"
+  },
+  "pnpm": {
+    "overrides": {
+      "markdown-it-html5-embed>markdown-it": "^15.0.3"
+    }
   }
 }
