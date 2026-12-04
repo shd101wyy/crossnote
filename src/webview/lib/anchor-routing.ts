@@ -29,7 +29,6 @@ export function classifyAnchorClick(
       hrefAttr,
       additionalLinkSchemes,
     ) &&
-    !a.classList.contains('tag') &&
     !hrefAttr.startsWith('tag://')
   ) {
     // The host validates the original URI, including its encoded delimiters.
@@ -43,9 +42,7 @@ export function classifyAnchorClick(
     return null;
   }
 
-  // Tag anchors take precedence: they have either class="tag" or a
-  // tag:// scheme href (or both — the markdown-it/transformer renderer
-  // emits both, but a host extension may inject just the class).
+  // The class also identifies tags whose tag:// href was stripped.
   if (a.classList.contains('tag') || href.startsWith('tag://')) {
     const tag = a.dataset.tag || href.replace(/^tag:\/\//, '');
     return { kind: 'tag', tag };

@@ -30,6 +30,7 @@ const HTML = `
   <h1 id="title" data-source-line="1">Title</h1>
   <p data-source-line="2">
     <a id="approved" href="${APPROVED}">paper</a>
+    <a id="tag-styled" class="tag" href="${APPROVED}">tagged paper</a>
     <a id="other" href="other-app://open?item=1">note</a>
     <a id="web" href="${WEB}">web</a>
     <img id="image" src="example-app://image" alt="image">
@@ -141,6 +142,17 @@ test('keeps a host-approved link of the outline', async ({ page }) => {
   await link.click();
   expect(await clickedLinks(page)).toEqual([
     { uri: SOURCE_URI, href: encodeURIComponent(OUTLINE), scheme: 'file' },
+  ]);
+});
+
+test('hands the host the exact URI from an approved link with class="tag"', async ({
+  page,
+}) => {
+  await openPreview(page, { additionalLinkSchemes: ['example-app'] });
+
+  await preview(page, '#tag-styled').click();
+  expect(await clickedLinks(page)).toEqual([
+    { uri: SOURCE_URI, href: encodeURIComponent(APPROVED), scheme: 'file' },
   ]);
 });
 
