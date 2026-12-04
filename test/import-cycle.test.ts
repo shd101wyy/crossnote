@@ -311,33 +311,28 @@ describe('imports that cycle or nest too deep', () => {
     );
   });
 
-  test(`a page imports at most ${MAX_PAGE_IMPORTS} files, an embed in a line included`, async () => {
-    const files = Array.from(
-      { length: MAX_PAGE_IMPORTS + 1 },
-      (_, i) => `f${i}.md`,
-    );
+  test(`a page imports at most ${MAX_PAGE_IMPORTS} files in all, an embed in a line included`, async () => {
+    // The page has one import left: it goes into the first embed of `x`, whose
+    // own import and whose second embed are past the limit.
+    const near = MAX_PAGE_IMPORTS - 1;
+    const files = Array.from({ length: near }, (_, i) => `f${i}.md`);
     files.forEach((file, i) => write(file, `file ${i}\n`));
-    write('x.md', 'X body\n');
+    write('x.md', '@import "y.md"\n\nX body\n');
+    write('y.md', 'Y body\n');
     write(
       'a.md',
       files.map((file) => `@import "${file}"`).join('\n\n') +
-        '\n\nHi ![[x]] there\n',
+        '\n\nHi ![[x]] there\n\nHi ![[x]] again\n',
     );
     const html = await preview('a.md');
+    const past = `More than ${MAX_PAGE_IMPORTS} files are imported into this page: `;
 
-    expect(times(html, `>file ${MAX_PAGE_IMPORTS - 1}<`)).toBe(1);
-    expect(html).not.toContain(`>file ${MAX_PAGE_IMPORTS}<`);
-    expect(html).not.toContain('X body');
-    expect(html).toContain(
-      errorOf(
-        `More than ${MAX_PAGE_IMPORTS} files are imported into this page: "f${MAX_PAGE_IMPORTS}.md"`,
-      ),
-    );
-    expect(html).toContain(
-      embedErrorOf(
-        `More than ${MAX_PAGE_IMPORTS} files are imported into this page: "x.md"`,
-      ),
-    );
+    expect(times(html, `>file ${near - 1}<`)).toBe(1);
+    expect(times(html, 'X body')).toBe(1);
+    expect(html).not.toContain('Y body');
+    // What the file embedded imports counts for the page.
+    expect(html).toContain(errorOf(`${past}"y.md"`));
+    expect(html).toContain(embedErrorOf(`${past}"x.md"`));
   }, 60000);
 
   test('a file that imports twelve sections of itself is not work without end', async () => {
