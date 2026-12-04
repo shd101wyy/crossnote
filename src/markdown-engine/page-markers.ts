@@ -11,7 +11,7 @@
  * line breaks is scanned in linear time too (crossnote#588).
  */
 
-import * as crypto from 'crypto';
+import * as nodeCrypto from 'crypto';
 
 /**
  * The token of one rendering of a note: 16 random bytes as hex, taken from
@@ -21,9 +21,21 @@ import * as crypto from 'crypto';
  * the first slide's, so a marker written as text, wherever its text reaches
  * the page, could start a slide with the class, id, background and source
  * line of another.
+ *
+ * The bytes come from the global `crypto` where there is one, and else from
+ * Node's `crypto` module. The web extension runs this code in a browser
+ * worker, where Node's module is a polyfill without `randomBytes`; a sandboxed
+ * context can have no global `crypto`, as Jest's `node` environment doesn't.
  */
 export function newSlideMarkerToken(): string {
-  return crypto.randomBytes(16).toString('hex');
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === 'function') {
+    globalThis.crypto.getRandomValues(bytes);
+    return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join(
+      '',
+    );
+  }
+  return nodeCrypto.randomBytes(16).toString('hex');
 }
 
 /**
