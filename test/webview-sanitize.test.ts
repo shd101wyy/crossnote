@@ -151,6 +151,59 @@ describe('DOMPurify sanitizeHtml (client-side)', () => {
       expect(result).toContain('text/tikz');
     });
 
+    // The hook that keeps a WaveDrom script rewrites its body to the strict
+    // JSON of a diagram. A new DOMPurify has to leave what it wrote alone
+    // and keep removing what it removed.
+    it('keeps a WaveDrom script with the strict JSON of its diagram as its body', () => {
+      const result = sanitize(
+        "<div><script type=\"WaveDrom\">{signal: [{name: 'clk', wave: 'p..',},],}</script></div>",
+      );
+      expect(result).toBe(
+        '<div><script type="WaveDrom">{"signal":[{"name":"clk","wave":"p.."}]}</script></div>',
+      );
+    });
+
+    it('drops a WaveDrom script whose body is not a diagram', () => {
+      const bodies = ['alert(1)', '[1, 2]', '{signal: [', '{}; alert(1)'];
+      expect(
+        bodies.map((body) =>
+          sanitize(`<div><script type="WaveDrom">${body}</script></div>`),
+        ),
+      ).toEqual(bodies.map(() => '<div></div>'));
+    });
+
+    it('does not let the body of a WaveDrom script be read as markup', () => {
+      // Every `<` of the diagram is escaped in the JSON, so that a string of
+      // it cannot close the script element when the page is read again.
+      expect(
+        sanitize(
+          '<div><script type="WaveDrom">{"name":"<img src=x onerror=alert(1)>"}</script></div>',
+        ),
+      ).toBe(
+        '<div><script type="WaveDrom">{"name":"\\u003cimg src=x onerror=alert(1)>"}</script></div>',
+      );
+      // A `</script>` written in the note has ended the script before the
+      // sanitizer sees it: what follows is markup, and is sanitized as that.
+      expect(
+        sanitize(
+          '<div><script type="WaveDrom">{"name":"</script><img src=x onerror=alert(1)>"}</script></div>',
+        ),
+      ).toBe('<div><img src="x">"}</div>');
+    });
+
+    it('takes a script for a WaveDrom one whatever the case and the spaces of its type', () => {
+      // DOMPurify trims what it writes back.
+      expect(
+        sanitize(
+          '<div><script type="WAVEDROM">{signal:[]}</script>' +
+            '<script type=" wavedrom ">{signal:[]}</script></div>',
+        ),
+      ).toBe(
+        '<div><script type="WAVEDROM">{"signal":[]}</script>' +
+          '<script type="wavedrom">{"signal":[]}</script></div>',
+      );
+    });
+
     it('sandboxes iframes', () => {
       const result = sanitize('<iframe src="https://example.com"></iframe>');
       expect(result).toContain('sandbox=""');
