@@ -71,6 +71,8 @@ describe('host link policy', () => {
     'blob',
     'filesystem',
     'file',
+    'vscode',
+    'vscode-insiders',
     'zotero:',
     '.*',
     ' zotero',

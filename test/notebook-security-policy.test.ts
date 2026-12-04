@@ -38,6 +38,15 @@ describe('notebook host policy transport', () => {
     );
   });
 
+  test.each(['vscode', 'VSCode', 'vscode-insiders', 'VSCode-Insiders'])(
+    'rejects the reserved scheme %s at notebook creation',
+    async (scheme) => {
+      await expect(createNotebook(['zotero', scheme])).rejects.toThrow(
+        TypeError,
+      );
+    },
+  );
+
   test('preserves only the HTML anchor during server-side preview rendering', async () => {
     const href = 'web3://example/item';
     const markup = `<a href="${href}">HTML</a><svg><a href="${href}">SVG</a></svg>`;

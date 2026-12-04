@@ -22,8 +22,9 @@ export interface SecurityPolicy {
    *
    * Supply scheme names without a colon. Names are case-insensitive and
    * duplicates are ignored. Invalid names and the reserved schemes
-   * `javascript`, `vbscript`, `data`, `command`, `blob`, `filesystem`, and
-   * `file` cause notebook creation to throw `TypeError`.
+   * `javascript`, `vbscript`, `data`, `command`, `blob`, `filesystem`,
+   * `file`, `vscode`, and `vscode-insiders` cause notebook creation to throw
+   * `TypeError`.
    *
    * The host must validate the final URI before opening it with a registered
    * handler.
@@ -39,6 +40,8 @@ const RESERVED_SCHEMES = new Set([
   'blob',
   'filesystem',
   'file',
+  'vscode',
+  'vscode-insiders',
 ]);
 
 /** Validate and snapshot a policy so caller mutations cannot change it. */
