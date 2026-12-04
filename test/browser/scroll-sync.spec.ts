@@ -2,6 +2,11 @@ import * as path from 'path';
 import { expect, Page, test } from '@playwright/test';
 import { escape } from 'html-escaper';
 import { build } from 'esbuild';
+import {
+  lateScrollEvents,
+  nextPaint,
+  scrollAnimationDriver,
+} from './scroll-animation';
 import { startServer, TestServer } from './server';
 
 /**
@@ -1516,6 +1521,79 @@ test('a sync reaches the text of a paragraph whose text repeats more often than 
       },
     )
     .toBeLessThan(1);
+
+  expect(pageErrors).toEqual([]);
+});
+
+/** How many positions the preview has revealed to the editor so far. */
+function reveals(page: Page): Promise<number> {
+  return page.evaluate(() => {
+    const messages = (window as unknown as PageWindow).__hostMessages;
+    return messages.filter(
+      (message) =>
+        message.command === 'revealLine' ||
+        message.command === 'revealSourcePosition',
+    ).length;
+  });
+}
+
+test('a scroll event of the animation that comes after its frame guard does not stop the animation', async ({
+  page,
+}) => {
+  // The preview leaves the scroll events of its own animation alone for one
+  // animation frame. The webview of VS Code can deliver such an event a
+  // frame later (#657): taken for a scroll of the user, it stopped the
+  // animation and had the editor follow the place it stopped at.
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false);
+  const height = await windowHeight(page);
+  const line = lineOf['paragraph 100'];
+  await putBlockAt(page, lineOf['paragraph 20'], height / 2);
+  const animation = await scrollAnimationDriver(page);
+  const lateScroll = await lateScrollEvents(page);
+  const before = await reveals(page);
+  await syncToLine(page, line);
+
+  // Every tick's scroll event comes after the frame that ends its guard.
+  for (let ticks = 0; (await animation.pending()) > 0; ticks++) {
+    expect(ticks).toBeLessThan(20);
+    await animation.tick();
+    await nextPaint(page);
+    expect(await lateScroll.deliver()).toBe(true);
+  }
+  await lateScroll.stop();
+
+  // Within a pixel: the scroll map is kept in whole pixels.
+  await expect
+    .poll(
+      async () =>
+        Math.abs((await blockTops(page, [line]))[0].block - TOP_RATIO * height),
+      { message: 'paragraph 100 after its scroll events came late' },
+    )
+    .toBeLessThan(1);
+  // The editor was not told of the place the animation passed through.
+  expect(await reveals(page)).toBe(before);
+  expect(pageErrors).toEqual([]);
+});
+
+test('a scroll of the user to where the animation ended is still told to the editor', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false);
+  const height = await windowHeight(page);
+  const animation = await scrollAnimationDriver(page);
+  await syncToLine(page, lineOf['paragraph 100']);
+  await animation.settle();
+  const end = await page.evaluate(() => document.documentElement.scrollTop);
+
+  // The user scrolls away, then back to where the animation ended.
+  await putBlockAt(page, lineOf['paragraph 20'], height / 2);
+  const before = await reveals(page);
+  await page.evaluate((top) => window.scrollTo(0, top), end);
+  await expect
+    .poll(() => reveals(page), { message: 'the editor is told of the scroll' })
+    .toBeGreaterThan(before);
 
   expect(pageErrors).toEqual([]);
 });
