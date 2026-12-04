@@ -84,6 +84,8 @@ interface MarkdownEngineConstructorArgs {
 export interface MarkdownEngineRenderOption {
   useRelativeFilePath: boolean;
   isForPreview: boolean;
+  /** Inline embeds render in preview mode even during an outer export. */
+  usePreviewLinkPolicy?: boolean;
   hideFrontMatter: boolean;
   triggeredBySave?: boolean;
   runAllCodeChunks?: boolean;
@@ -1193,6 +1195,8 @@ window["initRevealPresentation"] = async function() {
         <meta http-equiv="Content-type" content="text/html;charset=UTF-8">
         <meta id="crossnote-data" data-config="${escape(
           JSON.stringify({ ...this.notebook.config, ...config }),
+        )}" data-security-policy="${escape(
+          JSON.stringify(this.notebook.securityPolicy),
         )}" data-time="${Date.now()}">
         <meta charset="UTF-8">
         ${
@@ -3841,10 +3845,15 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       this.generateRunOptions(),
     );
     await enhanceWithCodeBlockStyling($);
+    const usePreviewLinkPolicy =
+      options.isForPreview && options.usePreviewLinkPolicy !== false;
     await enhanceWithResolvedImagePaths(
       $,
       options,
       this.resolveFilePath.bind(this),
+      usePreviewLinkPolicy
+        ? this.notebook.securityPolicy.additionalLinkSchemes
+        : [],
     );
 
     if (this.notebook.config.enableExtendedTableSyntax) {
@@ -3856,6 +3865,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       $,
       this.notebook,
       options.fileDirectoryPath || this.fileDirectoryPath,
+      usePreviewLinkPolicy,
     );
 
     // Disable this function because of issue:

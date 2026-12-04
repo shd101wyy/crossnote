@@ -70,6 +70,15 @@ describe('classifyAnchorClick', () => {
     });
   });
 
+  it('forwards the exact approved URI to the host', () => {
+    const href = 'Obsidian://open?file=A%26B%23C%2520.md';
+    const a = makeAnchor(`<a href="${href}">Note</a>`);
+    expect(classifyAnchorClick(a, href, ['obsidian'])).toEqual({
+      kind: 'external',
+      href,
+    });
+  });
+
   it('returns null for malformed percent-encoding (matches old try/catch behavior)', () => {
     const a = makeAnchor('<a href="%E0%A4%A">bad</a>');
     const action = classifyAnchorClick(a, a.getAttribute('href') ?? '');

@@ -1,3 +1,5 @@
+import { isAdditionalLinkHref } from '../../lib/security-policy';
+
 /**
  * Classify what kind of click action an anchor in rendered preview should
  * trigger. Pure helper so the routing logic can be tested without mounting
@@ -18,7 +20,22 @@ export type AnchorClickAction =
 export function classifyAnchorClick(
   a: HTMLAnchorElement,
   hrefAttr: string,
+  additionalLinkSchemes: readonly string[] = [],
 ): AnchorClickAction | null {
+  if (
+    isAdditionalLinkHref(
+      a.localName,
+      a.namespaceURI,
+      hrefAttr,
+      additionalLinkSchemes,
+    ) &&
+    !a.classList.contains('tag') &&
+    !hrefAttr.startsWith('tag://')
+  ) {
+    // The host validates the original URI, including its encoded delimiters.
+    return { kind: 'external', href: hrefAttr };
+  }
+
   let href: string;
   try {
     href = decodeURIComponent(hrefAttr);
@@ -40,5 +57,5 @@ export function classifyAnchorClick(
   }
 
   // Everything else is an external/file link the host should open.
-  return { kind: 'external', href };
+  return { kind: 'external', href: href.replace(/\\/g, '/') };
 }

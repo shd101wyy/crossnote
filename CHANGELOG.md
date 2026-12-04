@@ -6,6 +6,7 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ### Features
 
+- **Host-approved preview links** — Host applications can supply `securityPolicy.additionalLinkSchemes` when creating a notebook to preserve custom links in preview content, outlines, and backlinks ([#658](https://github.com/shd101wyy/crossnote/pull/658) by @mirinae3145).
 - **Pele diagrams: the `pele` fenced code block** — a `pele` code block holds Mermaid syntax and is drawn by [pele](https://pele.run) instead of mermaid.js, in the preview, `crossnote serve`, the wiki, presentations, the HTML export, the PDF export through Chrome and the pandoc and markdown exports (as an image); the export through Prince has not been tried. A colon fence (`:::pele`) and an import (`@import "x.pele";`) work too, and `{code_block=true}` shows the source, as for a mermaid block. Pele draws synchronously, so a diagram is there with the rest of the page; it takes its colors from the page, light or dark, and any `--pele-*` variable set in global CSS restyles it. The bundle is vendored like mermaid's (`dependencies/pele/pele.global.js`, pinned by SHA-256). A diagram that cannot be drawn shows its error as text, naming the line; in the pandoc and markdown exports that error is written behind a fence longer than any run of backticks in it, so it can no longer close its own code block ([#581](https://github.com/shd101wyy/crossnote/pull/581) by @shd101wyy).
 
 ### Improvements

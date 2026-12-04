@@ -4,6 +4,11 @@
  */
 
 import DOMPurify from 'dompurify';
+import {
+  isAdditionalLinkHref,
+  normalizeSecurityPolicy,
+  SecurityPolicy,
+} from '../../lib/security-policy';
 import { normalizeWavedromSource } from '../../renderers/wavedrom-source';
 
 // Script types used as data containers by diagram renderers (not executable)
@@ -17,53 +22,58 @@ const SAFE_SCRIPT_TYPES = new Set(['wavedrom', 'text/tikz']);
  * - Strips executable script tags and on* event handlers
  * - Strips javascript:/vbscript: URLs
  */
-const purify = DOMPurify(window);
+function createPurifier() {
+  const purify = DOMPurify(window);
 
-// Allow iframes but force sandbox; strip executable scripts while keeping data scripts
-purify.addHook('uponSanitizeElement', (node, data) => {
-  if (data.tagName === 'script') {
-    const el = node as Element;
-    const scriptType = (el.getAttribute?.('type') || '').toLowerCase().trim();
-    if (!SAFE_SCRIPT_TYPES.has(scriptType)) {
-      el.parentNode?.removeChild(el);
-      return;
-    }
-
-    // WaveDrom data scripts are eval'd by the bundled WaveDrom renderer in
-    // presentation mode. Normalize the body to inert strict JSON so eval can
-    // never execute attacker controlled JavaScript
-    // (shd101wyy/vscode-markdown-preview-enhanced#2315).
-    if (scriptType === 'wavedrom') {
-      const safe = normalizeWavedromSource(el.textContent || '');
-      if (safe === null) {
+  // Allow iframes but force sandbox; strip executable scripts while keeping data scripts
+  purify.addHook('uponSanitizeElement', (node, data) => {
+    if (data.tagName === 'script') {
+      const el = node as Element;
+      const scriptType = (el.getAttribute?.('type') || '').toLowerCase().trim();
+      if (!SAFE_SCRIPT_TYPES.has(scriptType)) {
         el.parentNode?.removeChild(el);
-      } else {
-        el.textContent = safe;
+        return;
+      }
+
+      // WaveDrom data scripts are eval'd by the bundled WaveDrom renderer in
+      // presentation mode. Normalize the body to inert strict JSON so eval can
+      // never execute attacker controlled JavaScript
+      // (shd101wyy/vscode-markdown-preview-enhanced#2315).
+      if (scriptType === 'wavedrom') {
+        const safe = normalizeWavedromSource(el.textContent || '');
+        if (safe === null) {
+          el.parentNode?.removeChild(el);
+        } else {
+          el.textContent = safe;
+        }
       }
     }
-  }
-});
+  });
 
-purify.addHook('afterSanitizeAttributes', (node) => {
-  if (node.tagName === 'IFRAME') {
-    node.setAttribute('sandbox', '');
-    node.removeAttribute('srcdoc');
-  }
-  if (node.tagName === 'use') {
-    // <use> may only reference same-document fragments (WaveDrom's only
-    // pattern). External references would pull un-sanitized DOM into the
-    // page from outside, for no legitimate diagram use.
-    const href = node.getAttribute('href');
-    const xlinkHref = node.getAttribute('xlink:href');
-    if (
-      (href !== null && !href.startsWith('#')) ||
-      (xlinkHref !== null && !xlinkHref.startsWith('#'))
-    ) {
-      node.removeAttribute('href');
-      node.removeAttributeNS('http://www.w3.org/1999/xlink', 'href');
+  purify.addHook('afterSanitizeAttributes', (node) => {
+    if (node.tagName === 'IFRAME') {
+      node.setAttribute('sandbox', '');
+      node.removeAttribute('srcdoc');
     }
-  }
-});
+    if (node.tagName === 'use') {
+      // <use> may only reference same-document fragments (WaveDrom's only
+      // pattern). External references would pull un-sanitized DOM into the
+      // page from outside, for no legitimate diagram use.
+      const href = node.getAttribute('href');
+      const xlinkHref = node.getAttribute('xlink:href');
+      if (
+        (href !== null && !href.startsWith('#')) ||
+        (xlinkHref !== null && !xlinkHref.startsWith('#'))
+      ) {
+        node.removeAttribute('href');
+        node.removeAttributeNS('http://www.w3.org/1999/xlink', 'href');
+      }
+    }
+  });
+  return purify;
+}
+
+const purify = createPurifier();
 
 // DOMPurify's built-in URL allowlist, plus `tag:` for Obsidian-style #tag
 // anchors emitted by the markdown-it tag plugin.  Without this the href
@@ -122,6 +132,29 @@ const CONFIG = {
  */
 export function sanitizeHtml(html: string): string {
   return purify.sanitize(html, CONFIG);
+}
+
+/** Create an isolated sanitizer for HTML in this notebook's preview. */
+export function createHtmlSanitizer(policy: SecurityPolicy = {}) {
+  const { additionalLinkSchemes } = normalizeSecurityPolicy(policy);
+  if (!additionalLinkSchemes.length) {
+    return sanitizeHtml;
+  }
+  const previewPurify = createPurifier();
+  previewPurify.addHook('uponSanitizeAttribute', (node, data) => {
+    if (
+      data.attrName === 'href' &&
+      isAdditionalLinkHref(
+        node.localName,
+        node.namespaceURI,
+        data.attrValue,
+        additionalLinkSchemes,
+      )
+    ) {
+      data.forceKeepAttr = true;
+    }
+  });
+  return (html: string): string => previewPurify.sanitize(html, CONFIG);
 }
 
 /**

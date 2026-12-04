@@ -12,13 +12,14 @@ import {
 } from 'react';
 import { useContextMenu } from 'react-contexify';
 import { createContainer } from 'unstated-next';
+import type { SecurityPolicy } from '../../lib/security-policy';
 import { Backlink, WebviewConfig } from '../../notebook';
 import { classifyAnchorClick } from '../lib/anchor-routing';
 import { setLocale } from '../lib/i18n';
 import { mermaidErrorHtml, renderMermaidDiagram } from '../lib/mermaid';
 import { renderPeleDiagrams } from '../lib/pele';
 import { applyColorSchemeToPictures } from '../lib/picture-color-scheme';
-import { sanitizeHtml } from '../lib/sanitize';
+import { createHtmlSanitizer, sanitizeHtml } from '../lib/sanitize';
 import {
   buildDomTextIndex,
   buildSourceTextIndex,
@@ -569,6 +570,17 @@ const PreviewContainer = createContainer(() => {
       document.getElementById('crossnote-data')?.getAttribute('data-config') ??
         '{}',
     ) as WebviewConfig;
+  }, []);
+  const { sanitizePreviewHtml, additionalLinkSchemes } = useMemo(() => {
+    const policy: SecurityPolicy = JSON.parse(
+      document
+        .getElementById('crossnote-data')
+        ?.getAttribute('data-security-policy') ?? '{}',
+    );
+    return {
+      sanitizePreviewHtml: createHtmlSanitizer(policy),
+      additionalLinkSchemes: policy.additionalLinkSchemes,
+    };
   }, []);
   // Localize the webview UI before the first render reads any string.
   // The container initializer runs once per webview load, so this is a
@@ -1674,7 +1686,7 @@ const PreviewContainer = createContainer(() => {
         if (!hrefAttr && !a.classList.contains('tag')) {
           continue;
         }
-        const action = classifyAnchorClick(a, hrefAttr);
+        const action = classifyAnchorClick(a, hrefAttr, additionalLinkSchemes);
         if (!action) {
           // https://github.com/shd101wyy/vscode-markdown-preview-enhanced/issues/1934
           continue;
@@ -1732,7 +1744,7 @@ const PreviewContainer = createContainer(() => {
               postMessage('clickTagA', [
                 {
                   uri: sourceUri.current,
-                  href: encodeURIComponent(action.href.replace(/\\/g, '/')),
+                  href: encodeURIComponent(action.href),
                   scheme: sourceScheme.current,
                 },
               ]);
@@ -1742,7 +1754,7 @@ const PreviewContainer = createContainer(() => {
         }
       }
     },
-    [postMessage],
+    [additionalLinkSchemes, postMessage],
   );
 
   const bindTaskListEvent = useCallback(() => {
@@ -2077,7 +2089,7 @@ const PreviewContainer = createContainer(() => {
         return postMessage('refreshPreview', [sourceUri.current]);
       } else {
         previewScrollDelay.current = Date.now() + 500;
-        hiddenPreviewElement.current.innerHTML = sanitizeHtml(html);
+        hiddenPreviewElement.current.innerHTML = sanitizePreviewHtml(html);
         const scrollTop = getWindowScrollTop();
         // init several events
         initEvents().then(() => {
@@ -2121,6 +2133,7 @@ const PreviewContainer = createContainer(() => {
       }
     },
     [
+      sanitizePreviewHtml,
       bindAnchorElementsClickEvent,
       bindTaskListEvent,
       bindHighlightEvent,
@@ -2602,7 +2615,8 @@ const PreviewContainer = createContainer(() => {
     if (showSidebarToc) {
       if (sidebarTocElement.current) {
         if (sidebarTocHtml.length > 0) {
-          sidebarTocElement.current.innerHTML = sanitizeHtml(sidebarTocHtml);
+          sidebarTocElement.current.innerHTML =
+            sanitizePreviewHtml(sidebarTocHtml);
           bindAnchorElementsClickEvent(
             Array.from(sidebarTocElement.current.getElementsByTagName('a')),
           );
@@ -2611,7 +2625,12 @@ const PreviewContainer = createContainer(() => {
         }
       }
     }
-  }, [showSidebarToc, sidebarTocHtml, bindAnchorElementsClickEvent]);
+  }, [
+    showSidebarToc,
+    sidebarTocHtml,
+    bindAnchorElementsClickEvent,
+    sanitizePreviewHtml,
+  ]);
 
   useEffect(() => {
     // TODO: Support pagination in the future
@@ -3027,7 +3046,7 @@ const PreviewContainer = createContainer(() => {
       return;
     }
     if (document.body.hasAttribute('data-html')) {
-      previewElement.current.innerHTML = sanitizeHtml(
+      previewElement.current.innerHTML = sanitizePreviewHtml(
         document.body.getAttribute('data-html') ?? '',
       );
       document.body.removeAttribute('data-html');
@@ -3067,7 +3086,13 @@ const PreviewContainer = createContainer(() => {
       }
       document.head.appendChild(base);
     }
-  }, [config, initPresentationEvent, isPresentationMode, postMessage]);
+  }, [
+    config,
+    initPresentationEvent,
+    isPresentationMode,
+    postMessage,
+    sanitizePreviewHtml,
+  ]);
 
   useEffect(() => {
     if (previewElement.current) {
@@ -3153,6 +3178,7 @@ const PreviewContainer = createContainer(() => {
   }, [notice]);
 
   return {
+    sanitizePreviewHtml,
     backlinks,
     backlinksElement,
     bindAnchorElementsClickEvent,

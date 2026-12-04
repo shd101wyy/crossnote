@@ -31,6 +31,11 @@ import useMarkdownItSourceMap from '../custom-markdown-it-features/sourcemap';
 import useMarkdownItTag from '../custom-markdown-it-features/tag';
 import useMarkdownItWidget from '../custom-markdown-it-features/widget';
 import useMarkdownItWikilink from '../custom-markdown-it-features/wikilink';
+import {
+  isAdditionalLinkUrl,
+  normalizeSecurityPolicy,
+  SecurityPolicy,
+} from '../lib/security-policy';
 import { MarkdownEngine } from '../markdown-engine';
 import { replaceVariablesInString } from '../utility';
 import { loadConfigsInDirectory, wrapNodeFSAsApi } from './config-helper';
@@ -94,6 +99,8 @@ function isSamePath(a: string, b: string): boolean {
 }
 
 interface NotebookConstructorArgs {
+  /** Host-only link policy, independent of .crossnote configuration. */
+  securityPolicy?: SecurityPolicy;
   /**
    * Absolute path to the notebook directory
    * The path can include the scheme like `file`
@@ -283,13 +290,22 @@ export class Notebook {
     typographer: boolean;
   } | null = null;
 
+  private hostSecurityPolicy: SecurityPolicy = normalizeSecurityPolicy();
+
+  /** Immutable host policy. Recreate the notebook to change it. */
+  public get securityPolicy(): SecurityPolicy {
+    return this.hostSecurityPolicy;
+  }
+
   private constructor() {}
 
   private async init({
     notebookPath,
     config = {},
+    securityPolicy,
     fs,
   }: NotebookConstructorArgs) {
+    this.hostSecurityPolicy = normalizeSecurityPolicy(securityPolicy);
     const uri = parseNotebookPath(notebookPath);
 
     // Check if workspaceFolder is absolute path
@@ -900,7 +916,16 @@ export class Notebook {
           tokens[i + 1].type === 'text'
         ) {
           if (token.attrs?.length && token.attrs[0][0] === 'href') {
-            let link = decodeURI(String(token.attrs[0][1]));
+            const href = String(token.attrs[0][1]);
+            if (
+              isAdditionalLinkUrl(
+                href,
+                this.securityPolicy.additionalLinkSchemes,
+              )
+            ) {
+              continue;
+            }
+            let link = decodeURI(href);
             const text = tokens[i + 1].content.trim();
             // Accept any of the configured markdownFileExtensions, not
             // just literal `.md` — a notebook using `.markdown` /
