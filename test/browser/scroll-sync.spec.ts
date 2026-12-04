@@ -108,16 +108,115 @@ function createDocument() {
     `<pre><code>${escape(code)}</code></pre>`,
   );
   lineOf['last line of the code block'] = lineOf['code block'] + 2;
-  // A block whose text renders longer than it is written, as the text of a
-  // block with a formula does: by 70 characters, before its other text.
+  // What follows shifts the text of a block against the source's text, as a
+  // preview really does. An address in angle brackets is a tag to the
+  // source's text — dropped — and a link in the preview: the block renders
+  // longer. A formula is in the source's text with the names of its commands,
+  // which MathJax does not render: the block renders shorter. An entity such
+  // as `&alpha;` is dropped from the source's text and is a letter in the
+  // preview.
+  const address = `https://example.com/${'a'.repeat(64)}`;
+  const link = `<a href="${address}">${address}</a>`;
+  const matrix = `$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}`;
+  // A block that renders 158 characters longer than it is written, before its
+  // other text. The copy in the block before it is then nearer to where its
+  // text is expected than its own text is.
   add(
     'longer block',
-    `$x$ ${FILLER}`,
-    `<p><span class="math">${'q'.repeat(71)}</span>${escape(FILLER)}</p>`,
+    `<${address}> <${address}> ${FILLER}`,
+    `<p>${link} ${link}${escape(FILLER)}</p>`,
   );
+  // A block that renders 24 characters shorter than it is written, before its
+  // last two repetitions of the filler. The last repetition is the first
+  // match from where its text is expected, and the one before that place is
+  // the nearer.
+  add(
+    'shorter block',
+    `${FILLER}${matrix}${FILLER}${FILLER}`,
+    `<p>${escape(FILLER)}<span class="math">abcd</span>${escape(FILLER)}${escape(FILLER)}</p>`,
+  );
+  // A block that renders 96 characters shorter than it is written, before its
+  // last word. Where that word is expected is past the end of the block,
+  // nearer to a match in the block after it than to the word: a paragraph of
+  // the filler alone, on two lines.
+  add(
+    'shorter block on its last word',
+    `${matrix}${matrix}${matrix}${matrix}${FILLER}`,
+    `<p><span class="math">${'abcd'.repeat(4)}</span>${escape(FILLER)}</p>`,
+  );
+  add(
+    'two lines of the filler',
+    `${FILLER}\n${FILLER}`,
+    `<p>${escape(FILLER)}<br>${escape(FILLER)}</p>`,
+  );
+  // A task list, as the engine lays it out: the list and each item name their
+  // line, and the checkbox of an item does too, for clicking. The second task
+  // renders longer than it is written, so the third is not where it is
+  // counted from the line of the list.
+  const task = (at: number, text: string) =>
+    `<li data-source-line="${at + 1}"><input type="checkbox" class="task-list-item-checkbox" data-source-line="${at + 1}">${text}</li>`;
+  const taskList = source.length;
+  source.push(
+    `- [ ] ${FILLER}`,
+    `- [ ] <${address}> ${FILLER}`,
+    `- [ ] ${FILLER}`,
+    '',
+  );
+  html.push(
+    `<ul data-source-line="${taskList + 1}">${task(
+      taskList,
+      escape(FILLER),
+    )}${task(taskList + 1, `${link}${escape(FILLER)}`)}${task(
+      taskList + 2,
+      escape(FILLER),
+    )}</ul>`,
+  );
+  lineOf['task list'] = taskList;
+  lineOf['second task'] = taskList + 1;
+  lineOf['third task'] = taskList + 2;
+  // A block of raw HTML that names no source line, after a paragraph of the
+  // same text that renders longer than it is written: a match in that
+  // paragraph is not where the text of the line is, though its block is the
+  // one the line is counted from, and the nearest to where the scroll map
+  // expects the line. Blank lines follow the block, so that no text of another
+  // block is nearer, in lines, to the place the scroll map gives its text.
+  add(
+    'paragraph before raw html',
+    `${'&alpha;'.repeat(31)}${FILLER}`,
+    `<p>${'α'.repeat(31)}${escape(FILLER)}</p>`,
+  );
+  const raw = source.length;
+  source.push('<div id="raw">', FILLER, '</div>', '', '', '');
+  html.push(`<div id="raw">${escape(FILLER)}</div>`);
+  lineOf['text in raw html'] = raw + 1;
+  // A list item with a paragraph, a code block and text after the code. The
+  // paragraph renders longer than it is written, so the text of the code is
+  // not where it is counted from the start of the item: it is where it is
+  // counted from its own fence, whose line the code block names and which
+  // shows no text. The text after the code is on a line that names no
+  // element: the element before that line is the code block, which ends
+  // before it.
+  const item = source.length;
+  source.push(
+    `- <${address}> ${FILLER}`,
+    '',
+    '  ```',
+    `  ${FILLER}`,
+    '  ```',
+    '',
+    `  ${FILLER}`,
+    '',
+  );
+  html.push(
+    `<ul data-source-line="${item + 1}"><li data-source-line="${item + 1}"><p data-source-line="${item + 1}">${link}${escape(FILLER)}</p><pre id="in-code" data-source-line="${item + 3}"><code>${escape(FILLER)}</code></pre><p id="after-code">${escape(FILLER)}</p></li></ul>`,
+  );
+  lineOf['item with code'] = item;
+  lineOf['the code'] = item + 3;
+  lineOf['text after the code'] = item + 6;
+
   // A paragraph of the filler alone, longer than the matches that are kept
-  // of one text: 160 repetitions.
-  const long = FILLER.repeat(160);
+  // of one text: 320 repetitions.
+  const long = FILLER.repeat(320);
   add('long paragraph', long, `<p>${escape(long)}</p>`);
   // Content the source has no line for, and blank lines after the last block
   // and before the last line.
@@ -131,7 +230,7 @@ function createDocument() {
     totalLineCount: source.length,
     html: html.join('\n') + trailing,
     /** How many blocks with a source line the document has. */
-    blockCount: html.length,
+    blockCount: (html.join('\n').match(/data-source-line="/g) ?? []).length,
     lineOf,
   };
 }
@@ -371,12 +470,16 @@ function clickInPreview(page: Page, selector: string) {
   );
 }
 
+/** The block at source `line` (counted from 0), in the preview that is shown. */
+const blockOf = (line: number) =>
+  `.markdown-preview:not(.hidden-preview) [data-source-line="${line + 1}"]`;
+
 /**
- * Select the characters from `start` to `end` of the text of the block at
- * source `line`, as selecting in the preview does.
+ * Select the characters from `start` to `end` of the text of `block`, a
+ * selector, counted over its text nodes, as selecting in the preview does.
  */
-function selectText(page: Page, line: number, start: number, end: number) {
-  return textAt(page, line, start, end, true);
+function selectText(page: Page, block: string, start: number, end: number) {
+  return textAt(page, block, start, end, true);
 }
 
 function postToPreview(page: Page, message: object) {
@@ -703,7 +806,7 @@ for (const legacyRects of [false, true]) {
       // pixels of the window too.
       const line = lineOf['paragraph 40'];
       await putBlockAt(page, line, height / 2);
-      await selectText(page, line, 0, 5);
+      await selectText(page, blockOf(line), 0, 5);
       await expect
         .poll(
           async () =>
@@ -899,26 +1002,24 @@ test('a forced sync without a column reaches the line the preview last showed', 
 });
 
 /**
- * The characters from `start` to `end` of the text of the block at source
- * `line`, counted over its text nodes: selected in the page when `select` is
- * set, as selecting in the preview does. Returns the window y of the middle
- * of the first one, in the pixels the window scrolls in.
+ * The characters from `start` to `end` of the text of `block`, a selector,
+ * counted over its text nodes: selected in the page when `select` is set.
+ * Returns the window y of the middle of the first one, in the pixels the
+ * window scrolls in.
  */
 function textAt(
   page: Page,
-  line: number,
+  block: string,
   start: number,
   end: number,
   select: boolean = false,
 ) {
   return page.evaluate(
-    ({ line, start, end, select }) => {
+    ({ block, start, end, select }) => {
       const scale = (window as unknown as PageWindow).rectScale();
-      const block = document.querySelector(
-        `.markdown-preview:not(.hidden-preview) [data-source-line="${line + 1}"]`,
-      ) as HTMLElement;
+      const element = document.querySelector(block) as HTMLElement;
       const point = (offset: number): [Node, number] => {
-        const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+        const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
           const length = (node as Text).data.length;
           if (offset < length) {
@@ -939,13 +1040,13 @@ function textAt(
       const rect = range.getClientRects()[0];
       return (rect.top + rect.height / 2) * scale;
     },
-    { line, start, end, select },
+    { block, start, end, select },
   );
 }
 
-/** Window y of the middle of the character `column` of the text of the block at source `line`. */
-function textMiddleAt(page: Page, line: number, column: number) {
-  return textAt(page, line, column, column + 1);
+/** Window y of the middle of the character `column` of the text of `block`, a selector. */
+function textMiddleAt(page: Page, block: string, column: number) {
+  return textAt(page, block, column, column + 1);
 }
 
 test('the preview scroll reveals the paragraph in view when its text repeats more often than matches are kept', async ({
@@ -987,7 +1088,7 @@ test('the preview scroll reveals the paragraph in view when its text repeats mor
   const start = 'Repeat after me.'.length + FILLER.length * 2 + 20;
   const end = start + 10;
   await putBlockAt(page, line, height / 2);
-  await selectText(page, line, start, end);
+  await selectText(page, blockOf(line), start, end);
   await expect
     .poll(
       async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
@@ -1020,13 +1121,14 @@ test('a paragraph written across two source lines is in sync on its second line 
     .poll(
       async () =>
         Math.abs(
-          (await textMiddleAt(page, first, inTextNode)) - TOP_RATIO * height,
+          (await textMiddleAt(page, blockOf(first), inTextNode)) -
+            TOP_RATIO * height,
         ),
       { message: 'the second line of the paragraph, by its text' },
     )
     .toBeLessThan(1);
 
-  await selectText(page, first, inTextNode, inTextNode + 10);
+  await selectText(page, blockOf(first), inTextNode, inTextNode + 10);
   await expect
     .poll(
       async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
@@ -1056,13 +1158,14 @@ test('a code block is in sync on its lines', async ({ page }) => {
     .poll(
       async () =>
         Math.abs(
-          (await textMiddleAt(page, first, inTextNode)) - TOP_RATIO * height,
+          (await textMiddleAt(page, blockOf(first), inTextNode)) -
+            TOP_RATIO * height,
         ),
       { message: 'the second line of the code block, by its text' },
     )
     .toBeLessThan(1);
 
-  await selectText(page, first, inTextNode, inTextNode + 10);
+  await selectText(page, blockOf(first), inTextNode, inTextNode + 10);
   await expect
     .poll(
       async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
@@ -1089,12 +1192,14 @@ test('the first characters of a paragraph are in sync when the text before them 
   await expect
     .poll(
       async () =>
-        Math.abs((await textMiddleAt(page, line, 2)) - TOP_RATIO * height),
+        Math.abs(
+          (await textMiddleAt(page, blockOf(line), 2)) - TOP_RATIO * height,
+        ),
       { message: 'the first characters of the paragraph, by their text' },
     )
     .toBeLessThan(1);
 
-  await selectText(page, line, 0, 10);
+  await selectText(page, blockOf(line), 0, 10);
   await expect
     .poll(
       async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
@@ -1113,31 +1218,114 @@ test('a block whose text renders longer than it is written is in sync', async ({
     clickToRevealSource: true,
   });
   const height = await windowHeight(page);
-  // The block renders 70 characters more than it is written, before its
-  // text, as a block with a formula does: where its text is expected in the
-  // block is 70 characters off.
+  // The block renders 158 characters more than it is written, before its
+  // text: the addresses in angle brackets are not in the source's text. Where
+  // its text is expected in the block is 158 characters off.
   const line = lineOf['longer block'];
-  // In a word of the filler, after the formula: where the block's text is
-  // 70 characters off.
+  // In a word of the filler, after the addresses: where the block's text is
+  // 158 characters off.
   const word = FILLER.indexOf('onsectetur');
-  const column = '$x$ '.length + word;
-  const inText = 71 + word;
+  const address = `https://example.com/${'a'.repeat(64)}`;
+  const column = `<${address}> <${address}> `.length + word;
+  const inText = address.length * 2 + 1 + word;
   await syncToLine(page, line, column);
   await expect
     .poll(
       async () =>
-        Math.abs((await textMiddleAt(page, line, inText)) - TOP_RATIO * height),
+        Math.abs(
+          (await textMiddleAt(page, blockOf(line), inText)) -
+            TOP_RATIO * height,
+        ),
+      { message: 'the text after the addresses, by its text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, blockOf(line), inText, inText + 10);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection after the addresses' },
+    )
+    .toEqual([line, column, line, column + 10]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('a block whose text renders shorter than it is written is in sync', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  // The block renders 24 characters less than it is written, before its last
+  // two repetitions of the filler: where its text is expected in the block is
+  // 24 characters past it.
+  const line = lineOf['shorter block'];
+  // In a word of the filler, in the first repetition after the formula: where
+  // the block's text is 24 characters off.
+  const word = FILLER.indexOf('onsectetur');
+  const matrix = `$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}`;
+  const column = FILLER.length + matrix.length + word;
+  const inText = FILLER.length + 'abcd'.length + word;
+  await syncToLine(page, line, column);
+  await expect
+    .poll(
+      async () =>
+        Math.abs(
+          (await textMiddleAt(page, blockOf(line), inText)) -
+            TOP_RATIO * height,
+        ),
       { message: 'the text after the formula, by its text' },
     )
     .toBeLessThan(1);
 
-  await selectText(page, line, inText, inText + 10);
+  await selectText(page, blockOf(line), inText, inText + 10);
   await expect
     .poll(
       async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
       { message: 'the selection after the formula' },
     )
     .toEqual([line, column, line, column + 10]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('a block that renders much shorter than it is written is in sync on its last word', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  // The block renders 96 characters less than it is written, before its last
+  // word: where that word is expected is past the end of the block.
+  const line = lineOf['shorter block on its last word'];
+  const word = FILLER.lastIndexOf('aliqua');
+  const matrix = `$\\begin{pmatrix} a & b \\\\ c & d \\end{pmatrix}`;
+  const column = matrix.length * 4 + word;
+  const inText = 'abcd'.repeat(4).length + word;
+  await syncToLine(page, line, column);
+  await expect
+    .poll(
+      async () =>
+        Math.abs(
+          (await textMiddleAt(page, blockOf(line), inText)) -
+            TOP_RATIO * height,
+        ),
+      { message: 'the last word, by its text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, blockOf(line), inText, inText + 'aliqua'.length);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection of the last word' },
+    )
+    .toEqual([line, column, line, column + 'aliqua'.length]);
 
   expect(pageErrors).toEqual([]);
 });
@@ -1151,23 +1339,154 @@ test('a sync reaches the text far into a paragraph that repeats', async ({
   });
   const height = await windowHeight(page);
   const line = lineOf['long paragraph'];
-  // In its 150th repetition: not among the matches that are kept when the
-  // text is looked for from the start of the paragraph.
-  const column = FILLER.length * 150 + 20;
+  // In its 300th repetition: not among the 200 matches that are kept when
+  // the text is looked for from the start of the paragraph.
+  const column = FILLER.length * 300 + 20;
   await syncToLine(page, line, column);
   await expect
     .poll(
       async () =>
-        Math.abs((await textMiddleAt(page, line, column)) - TOP_RATIO * height),
+        Math.abs(
+          (await textMiddleAt(page, blockOf(line), column)) -
+            TOP_RATIO * height,
+        ),
       { message: 'far into the paragraph, by its text' },
     )
     .toBeLessThan(1);
 
-  await selectText(page, line, column, column + 10);
+  await selectText(page, blockOf(line), column, column + 10);
   await expect
     .poll(
       async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
       { message: 'the selection far into the paragraph' },
+    )
+    .toEqual([line, column, line, column + 10]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('a task list is in sync in a note whose text repeats', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  // The items read the same, and the second of them renders longer than it is
+  // written, as its address in angle brackets is not in the source's text.
+  // The third item and its checkbox name the third item's line, as the list
+  // names the first: the text of an item is counted from its own line. The
+  // column is the start of a word, counted from the start of the line, past
+  // the `- [ ] `.
+  const third = lineOf['third task'];
+  const word = FILLER.indexOf('onsectetur');
+  const column = '- [ ] '.length + word;
+  await syncToLine(page, third, column);
+  await expect
+    .poll(
+      async () =>
+        Math.abs(
+          (await textMiddleAt(page, blockOf(third), word)) - TOP_RATIO * height,
+        ),
+      { message: 'the third task, by its text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, blockOf(third), word, word + 10);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection in the third task' },
+    )
+    .toEqual([third, column, third, column + 10]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('a block of raw HTML that names no line is in sync', async ({ page }) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  // The block comes after a paragraph of the same text: a match in that
+  // paragraph is not where the text of the line is, though its block is the
+  // one the line is counted from, and the nearest to where the scroll map
+  // expects the line. The column is the start of a word.
+  const line = lineOf['text in raw html'];
+  const raw = '.markdown-preview:not(.hidden-preview) #raw';
+  await syncToLine(page, line, 62);
+  await expect
+    .poll(
+      async () =>
+        Math.abs((await textMiddleAt(page, raw, 62)) - TOP_RATIO * height),
+      { message: 'the text in the raw HTML, by its text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, raw, 62, 72);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection in the raw HTML' },
+    )
+    .toEqual([line, 62, line, 72]);
+
+  expect(pageErrors).toEqual([]);
+});
+
+test('a code block in a list item and the text after it are in sync', async ({
+  page,
+}) => {
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    clickToRevealSource: true,
+  });
+  const height = await windowHeight(page);
+  // The item's paragraph has an address in angle brackets in it: the text of
+  // the code is 79 characters past where it is counted from the start of the
+  // item. The code block names the line of its fence, which shows no text.
+  // The column is counted from the start of the indented line, to a word.
+  const code = lineOf['the code'];
+  const inCode = '.markdown-preview:not(.hidden-preview) #in-code';
+  await syncToLine(page, code, 62);
+  await expect
+    .poll(
+      async () =>
+        Math.abs((await textMiddleAt(page, inCode, 62)) - TOP_RATIO * height),
+      { message: 'the code in the list item, by its text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, inCode, 62, 72);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection in the code' },
+    )
+    .toEqual([code, '  '.length + 62, code, '  '.length + 72]);
+
+  // The text after the code is on a line that names no element: the element
+  // before the line is the code block, which ends before it and holds a copy
+  // of the text; the list around both has the text of the line.
+  const line = lineOf['text after the code'];
+  const after = '.markdown-preview:not(.hidden-preview) #after-code';
+  const column = '  '.length + 62;
+  await syncToLine(page, line, 62);
+  await expect
+    .poll(
+      async () =>
+        Math.abs((await textMiddleAt(page, after, 62)) - TOP_RATIO * height),
+      { message: 'the text after the code, by its text' },
+    )
+    .toBeLessThan(1);
+
+  await selectText(page, after, 62, 72);
+  await expect
+    .poll(
+      async () => (await revealedArgs(page, 'selectSourceRange'))?.slice(1, 5),
+      { message: 'the selection after the code' },
     )
     .toEqual([line, column, line, column + 10]);
 
@@ -1188,7 +1507,10 @@ test('a sync reaches the text of a paragraph whose text repeats more often than 
   await expect
     .poll(
       async () =>
-        Math.abs((await textMiddleAt(page, line, column)) - TOP_RATIO * height),
+        Math.abs(
+          (await textMiddleAt(page, blockOf(line), column)) -
+            TOP_RATIO * height,
+        ),
       {
         message: 'the third filler of paragraph 100',
       },
