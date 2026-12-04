@@ -105,6 +105,12 @@ export interface MarkdownEngineRenderOption {
    * an inline `![[…]]` embed; a page starts with its own file.
    */
   importChain?: Set<string>;
+  /**
+   * How many files the page has imported so far, those of this rendering
+   * included. Given with `importChain` by the rendering of an embed; a page
+   * starts at zero, and imports at most `MAX_PAGE_IMPORTS` files.
+   */
+  importCounter?: { count: number };
 }
 
 export interface MarkdownEngineOutput {
@@ -3661,8 +3667,10 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     const slideMarkerToken = newSlideMarkerToken();
 
     // What is imported on the way down to this rendering: the file of the
-    // page, or the heading or block of a file an embed of the page holds.
+    // page, or the heading or block of a file an embed of the page holds —
+    // and how many files the page has imported so far.
     const importChain = options.importChain ?? newImportChain(this.filePath);
+    const importCounter = options.importCounter ?? { count: 0 };
 
     let {
       outputString,
@@ -3686,6 +3694,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       notebook: this.notebook,
       slideMarkerToken,
       importChain,
+      importCounter,
     });
 
     // process front-matter
@@ -3888,13 +3897,14 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     }
 
     // The embeds left by the transform are imports of their files, made with
-    // the chain of the page.
+    // the chain and the count of the page.
     await enhanceWithEmbeddedWikilinks(
       $,
       this.notebook,
       options.fileDirectoryPath || this.fileDirectoryPath,
       usePreviewLinkPolicy,
       importChain,
+      importCounter,
     );
 
     // Disable this function because of issue:

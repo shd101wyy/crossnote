@@ -4,6 +4,8 @@ import { mkdirSync, track } from '../src/lib/temp';
 import { MarkdownEngine } from '../src/markdown-engine';
 import {
   importFileKey,
+  MAX_IMPORT_DEPTH,
+  MAX_PAGE_IMPORTS,
   newImportChain,
 } from '../src/markdown-engine/transformer';
 import { Notebook } from '../src/notebook';
@@ -37,8 +39,6 @@ jest.mock('child_process', () => ({
  * (crossnote#656).
  */
 
-/** The depth from which an import is refused. */
-const MAX_IMPORT_DEPTH = 10;
 /** How the preview shows what went wrong with an import. */
 const errorOf = (text: string) =>
   `<pre class="language-text">Error: ${text}</pre>`;
@@ -169,8 +169,8 @@ describe('imports that cycle or nest too deep', () => {
     write('a.md', '@import "c0.md"\n\nA body\n');
     const html = await preview('a.md');
 
-    expect(html).toContain('level 9');
-    expect(html).not.toContain('level 10');
+    expect(html).toContain(`level ${MAX_IMPORT_DEPTH - 1}`);
+    expect(html).not.toContain(`level ${MAX_IMPORT_DEPTH}`);
     expect(html).toContain(
       errorOf(
         `Imports are nested more than ${MAX_IMPORT_DEPTH} deep: "c${MAX_IMPORT_DEPTH}.md"`,
@@ -299,8 +299,8 @@ describe('imports that cycle or nest too deep', () => {
     const html = await preview('e0.md');
 
     expect(times(html, 'level 0')).toBe(1);
-    expect(html).toContain('level 10');
-    expect(html).not.toContain('level 11');
+    expect(html).toContain(`level ${MAX_IMPORT_DEPTH}`);
+    expect(html).not.toContain(`level ${MAX_IMPORT_DEPTH + 1}`);
     expect(html).not.toContain('END');
     expect(html).toContain(
       embedErrorOf(
@@ -310,6 +310,56 @@ describe('imports that cycle or nest too deep', () => {
       ),
     );
   });
+
+  test(`a page imports at most ${MAX_PAGE_IMPORTS} files, an embed in a line included`, async () => {
+    const files = Array.from(
+      { length: MAX_PAGE_IMPORTS + 1 },
+      (_, i) => `f${i}.md`,
+    );
+    files.forEach((file, i) => write(file, `file ${i}\n`));
+    write('x.md', 'X body\n');
+    write(
+      'a.md',
+      files.map((file) => `@import "${file}"`).join('\n\n') +
+        '\n\nHi ![[x]] there\n',
+    );
+    const html = await preview('a.md');
+
+    expect(times(html, `>file ${MAX_PAGE_IMPORTS - 1}<`)).toBe(1);
+    expect(html).not.toContain(`>file ${MAX_PAGE_IMPORTS}<`);
+    expect(html).not.toContain('X body');
+    expect(html).toContain(
+      errorOf(
+        `More than ${MAX_PAGE_IMPORTS} files are imported into this page: "f${MAX_PAGE_IMPORTS}.md"`,
+      ),
+    );
+    expect(html).toContain(
+      embedErrorOf(
+        `More than ${MAX_PAGE_IMPORTS} files are imported into this page: "x.md"`,
+      ),
+    );
+  }, 60000);
+
+  test('a file that imports twelve sections of itself is not work without end', async () => {
+    // A section import transforms the whole file before its section is cut
+    // out of it, and the file holds all twelve imports: without the limit
+    // that took 3 s for seven sections and half a minute for eight.
+    const sections = Array.from({ length: 12 }, (_, i) => i + 1);
+    write(
+      'a.md',
+      sections.map((k) => `@import "a.md#s${k}"\n`).join('\n') +
+        '\n' +
+        sections.map((k) => `## s${k}\n\nbody of section ${k}\n`).join('\n'),
+    );
+    const html = await preview('a.md');
+
+    expect(html).toContain('body of section 1');
+    expect(html).toContain(
+      errorOf(
+        `More than ${MAX_PAGE_IMPORTS} files are imported into this page: "a.md#s12"`,
+      ),
+    );
+  }, 60000);
 
   test('a section of the file is imported into the file', async () => {
     // The whole file is imported before its section is cut out of it, and

@@ -99,6 +99,13 @@ export interface TransformMarkdownOptions {
    * never end. How many are on it is how deep this one is imported.
    */
   importChain?: Set<string>;
+  /**
+   * How many files the page has imported so far, those of this file included.
+   * A rendering makes one (`{ count: 0 }`) and hands it to every transform of
+   * its page and to the `parseMD` of every file it embeds: a page imports at
+   * most `MAX_PAGE_IMPORTS` files in all.
+   */
+  importCounter?: { count: number };
 }
 
 /**
@@ -114,7 +121,16 @@ export const SLIDE_MARKER_NUMBER = 'markerNumber';
  * each level of an `@import` encodes what it imports once more and grows
  * several times over.
  */
-const MAX_IMPORT_DEPTH = 10;
+export const MAX_IMPORT_DEPTH = 10;
+
+/**
+ * How many files a page may import in all, an embed in a line included. The
+ * depth rule bounds how deep, not how many: files that import one another, or
+ * a file that imports its own sections, are work by their number — eight
+ * sections of a file imported into it turn the whole file over a hundred
+ * thousand times within ten levels.
+ */
+export const MAX_PAGE_IMPORTS = 1000;
 
 /** The chain of imports of the page that `filePath` is: the file itself. */
 export function newImportChain(filePath: string): Set<string> {
@@ -152,12 +168,14 @@ function importedPart(fileHash: string, config: BlockAttributes): string {
 
 /**
  * Why what is imported cannot be imported into a page whose chain of imports
- * is `importChain`: `key` — what tells it from another there, see
- * `importFileKey` — is already on the way down, or the files are nested too
- * deep. `filePath` is what the page shows. `null` when it can.
+ * is `importChain` and that has imported `imports` files so far: `key` — what
+ * tells it from another there, see `importFileKey` — is already on the way
+ * down, the files are nested too deep, or the page has imported enough.
+ * `filePath` is what the page shows. `null` when it can: count it then.
  */
 export function importRefusal(
   importChain: Set<string>,
+  imports: number,
   key: string,
   filePath: string,
 ): string | null {
@@ -166,6 +184,9 @@ export function importRefusal(
   }
   if (importChain.size > MAX_IMPORT_DEPTH) {
     return `Imports are nested more than ${MAX_IMPORT_DEPTH} deep: "${filePath}"`;
+  }
+  if (imports >= MAX_PAGE_IMPORTS) {
+    return `More than ${MAX_PAGE_IMPORTS} files are imported into this page: "${filePath}"`;
   }
   return null;
 }
@@ -552,6 +573,7 @@ export async function transformMarkdown(
     slideMarkerCounter = { next: 0 },
     slideMarkerToken = newSlideMarkerToken(),
     importChain = new Set<string>(),
+    importCounter = { count: 0 },
   }: TransformMarkdownOptions,
 ): Promise<TransformMarkdownOutput> {
   const usePandocParser = markdownParser === 'pandoc';
@@ -1466,12 +1488,14 @@ export async function transformMarkdown(
               // where the import stands.
               const refusal = importRefusal(
                 importChain,
+                importCounter.count,
                 importKey,
                 filePath + part,
               );
               if (refusal) {
                 throw new Error(refusal);
               }
+              importCounter.count++;
               if (notebook.config.parserConfig.onWillParseMarkdown) {
                 fileContent =
                   await notebook.config.parserConfig.onWillParseMarkdown(
@@ -1511,6 +1535,7 @@ export async function transformMarkdown(
                 // Only the files on the way down: one imported again from
                 // another place, outside the cycle, is still imported.
                 importChain: new Set(importChain).add(importKey),
+                importCounter,
               });
 
               output = '\n' + output2 + '  ';

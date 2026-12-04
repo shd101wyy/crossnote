@@ -65,6 +65,8 @@ export default async function enhance(
    * is refused like one.
    */
   importChain: Set<string>,
+  /** How many files the page has imported so far (`importRefusal`). */
+  importCounter: { count: number },
 ): Promise<void> {
   const embeds = $('wikilink-embed.wikilink-embed');
   const asyncFunctions: Promise<void>[] = [];
@@ -94,6 +96,7 @@ export default async function enhance(
         embedText,
         blockRef,
         importChain,
+        importCounter,
         usePreviewLinkPolicy,
       ),
     );
@@ -111,6 +114,7 @@ async function resolveEmbed(
   embedText: string,
   blockRef: string,
   importChain: Set<string>,
+  importCounter: { count: number },
   usePreviewLinkPolicy: boolean,
 ): Promise<void> {
   if (embedPath.match(/^https?:\/\//)) {
@@ -244,11 +248,13 @@ async function resolveEmbed(
       }
 
       // A file, or a heading or a block of it, is not embedded where it is
-      // already on the way down: the file embeds itself, through other files.
+      // already on the way down — the file embeds itself, through other files
+      // — nor past what a page may import in all.
       const part = blockRef ? `#^${blockRef}` : hash;
       const key = importFileKey(resolvedPath) + part;
       const refusal = importRefusal(
         importChain,
+        importCounter.count,
         key,
         embedPath + (blockRef ? `^${blockRef}` : ''),
       );
@@ -260,9 +266,10 @@ async function resolveEmbed(
         );
         return;
       }
+      importCounter.count++;
 
       // The file embedded is rendered as a page of its own, whose embeds are
-      // resolved with the chain of this page and the file on it.
+      // resolved with the chain and the count of this page.
       const engine = notebook.getNoteMarkdownEngine(resolvedPath);
       const { html } = await engine.parseMD(markdownContent, {
         useRelativeFilePath: false,
@@ -271,6 +278,7 @@ async function resolveEmbed(
         hideFrontMatter: true,
         fileDirectoryPath: path.dirname(resolvedPath),
         importChain: new Set(importChain).add(key),
+        importCounter,
       });
 
       // The inner `div` is what the embed was read into the page as before:
