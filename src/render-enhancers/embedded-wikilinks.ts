@@ -2,12 +2,10 @@ import type { CheerioAPI } from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
 import { escape } from 'html-escaper';
 import * as path from 'path';
-import * as cheerio from 'cheerio';
 import { Notebook } from '../notebook';
 import { findFragmentTargetLine } from '../notebook/note-fragments';
 import HeadingIdGenerator from '../markdown-engine/heading-id-generator';
-
-const MAX_EMBED_DEPTH = 3;
+import { importFileKey, importRefusal } from '../markdown-engine/transformer';
 
 /**
  * File extensions where reading the file as a UTF-8 string and
@@ -61,27 +59,16 @@ export default async function enhance(
   notebook: Notebook,
   fileDirectoryPath: string,
   usePreviewLinkPolicy: boolean,
-  embedDepth: number = 0,
+  /**
+   * The chain of imports of the page the embeds stand in (`importRefusal`):
+   * an embed is an import of the file, or of a heading or a block of it, and
+   * is refused like one.
+   */
+  importChain: Set<string>,
+  /** How many files the page has imported so far (`importRefusal`). */
+  importCounter: { count: number },
 ): Promise<void> {
   const embeds = $('wikilink-embed.wikilink-embed');
-
-  // Hit the recursion cap: replace each remaining placeholder with a
-  // visible warning so the user sees that an embed was skipped, rather
-  // than a silent blank where they expected `![[Note]]` content.
-  if (embedDepth >= MAX_EMBED_DEPTH) {
-    embeds.each((_i, el: AnyNode) => {
-      const attribs = (el as Element).attribs;
-      const embedPath = decodeURIComponent(
-        (attribs && attribs['data-wikilink-embed-path']) || '',
-      );
-      $(el).replaceWith(
-        `<div class="wikilink-embed-content wikilink-embed-error">Maximum embed depth (${MAX_EMBED_DEPTH}) reached: ${escape(
-          embedPath,
-        )}</div>`,
-      );
-    });
-    return;
-  }
   const asyncFunctions: Promise<void>[] = [];
 
   embeds.each((_i, el: AnyNode) => {
@@ -108,7 +95,8 @@ export default async function enhance(
         embedPath,
         embedText,
         blockRef,
-        embedDepth,
+        importChain,
+        importCounter,
         usePreviewLinkPolicy,
       ),
     );
@@ -125,7 +113,8 @@ async function resolveEmbed(
   embedPath: string,
   embedText: string,
   blockRef: string,
-  depth: number,
+  importChain: Set<string>,
+  importCounter: { count: number },
   usePreviewLinkPolicy: boolean,
 ): Promise<void> {
   if (embedPath.match(/^https?:\/\//)) {
@@ -258,30 +247,45 @@ async function resolveEmbed(
         }
       }
 
-      const embedFileDir = path.dirname(resolvedPath);
+      // A file, or a heading or a block of it, is not embedded where it is
+      // already on the way down — the file embeds itself, through other files
+      // — nor past what a page may import in all.
+      const part = blockRef ? `#^${blockRef}` : hash;
+      const key = importFileKey(resolvedPath) + part;
+      const refusal = importRefusal(
+        importChain,
+        importCounter.count,
+        key,
+        embedPath + (blockRef ? `^${blockRef}` : ''),
+      );
+      if (refusal) {
+        $placeholder.replaceWith(
+          `<div class="wikilink-embed-content wikilink-embed-error">${escape(
+            refusal,
+          )}</div>`,
+        );
+        return;
+      }
+      importCounter.count++;
+
+      // The file embedded is rendered as a page of its own, whose embeds are
+      // resolved with the chain and the count of this page.
       const engine = notebook.getNoteMarkdownEngine(resolvedPath);
       const { html } = await engine.parseMD(markdownContent, {
         useRelativeFilePath: false,
         isForPreview: true,
         usePreviewLinkPolicy,
         hideFrontMatter: true,
-        fileDirectoryPath: embedFileDir,
+        fileDirectoryPath: path.dirname(resolvedPath),
+        importChain: new Set(importChain).add(key),
+        importCounter,
       });
 
-      const embed$ = cheerio.load(`<div>${html}</div>`);
-      await enhance(
-        embed$,
-        notebook,
-        embedFileDir,
-        usePreviewLinkPolicy,
-        depth + 1,
+      // The inner `div` is what the embed was read into the page as before:
+      // kept, so that the page is laid out as it was.
+      $placeholder.replaceWith(
+        `<div class="wikilink-embed-content"><div>${html}</div></div>`,
       );
-
-      let resultHtml = embed$.html();
-
-      resultHtml = `<div class="wikilink-embed-content">${resultHtml}</div>`;
-
-      $placeholder.replaceWith(resultHtml);
     } catch (error) {
       $placeholder.replaceWith(
         `<div class="wikilink-embed-content wikilink-embed-error">Error rendering embed: ${escape(

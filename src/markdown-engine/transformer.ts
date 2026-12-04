@@ -91,6 +91,21 @@ export interface TransformMarkdownOptions {
    * export (`forMarkdownExport`).
    */
   slideMarkerToken?: string;
+  /**
+   * What is imported on the way down to this content: the file of the page
+   * and every file it imports, each other (`newImportChain`); a heading, a
+   * block or a range of lines of a file by a key of its own. What is on it
+   * imports itself, directly or through the others: importing it again would
+   * never end. How many are on it is how deep this one is imported.
+   */
+  importChain?: Set<string>;
+  /**
+   * How many files the page has imported so far, those of this file included.
+   * A rendering makes one (`{ count: 0 }`) and hands it to every transform of
+   * its page and to the `parseMD` of every file it embeds: a page imports at
+   * most `MAX_PAGE_IMPORTS` files in all.
+   */
+  importCounter?: { count: number };
 }
 
 /**
@@ -98,6 +113,83 @@ export interface TransformMarkdownOptions {
  * page. Not an attribute of the slide.
  */
 export const SLIDE_MARKER_NUMBER = 'markerNumber';
+
+/**
+ * How deep the files of a page may be imported, one into another — an inline
+ * `![[…]]` embed included (`render-enhancers/embedded-wikilinks.ts`). The
+ * chain of imports cuts every cycle; this bounds what a page can hold, as
+ * each level of an `@import` encodes what it imports once more and grows
+ * several times over.
+ */
+export const MAX_IMPORT_DEPTH = 10;
+
+/**
+ * How many files a page may import in all, an embed in a line included. The
+ * depth rule bounds how deep, not how many: files that import one another, or
+ * a file that imports its own sections, are work by their number — eight
+ * sections of a file imported into it turn the whole file over a hundred
+ * thousand times within ten levels.
+ */
+export const MAX_PAGE_IMPORTS = 1000;
+
+/** The chain of imports of the page that `filePath` is: the file itself. */
+export function newImportChain(filePath: string): Set<string> {
+  return new Set([importFileKey(filePath)]);
+}
+
+/**
+ * What tells a file from another in a chain of imports: its absolute path,
+ * lower-cased on Windows, which takes `A.md` for `a.md`, and in one Unicode
+ * form on macOS, which takes one form for another.
+ */
+export function importFileKey(absoluteFilePath: string): string {
+  const key =
+    process.platform === 'darwin'
+      ? absoluteFilePath.normalize('NFC')
+      : absoluteFilePath;
+  // Only Windows ignores case everywhere; macOS has volumes that do not,
+  // where `A.md` and `a.md` are two files. A cycle behind two spellings of
+  // one name is cut one file later.
+  return process.platform === 'win32' ? key.toLowerCase() : key;
+}
+
+/**
+ * The part of a file that an import takes, as written: nothing for the whole
+ * file; otherwise the heading or the block behind the `#` (`fileHash`), the
+ * lines from `line_begin` to `line_end`, or both.
+ */
+function importedPart(fileHash: string, config: BlockAttributes): string {
+  const lines =
+    config['line_begin'] || config['line_end']
+      ? `{${config['line_begin'] ?? ''}:${config['line_end'] ?? ''}}`
+      : '';
+  return fileHash + lines;
+}
+
+/**
+ * Why what is imported cannot be imported into a page whose chain of imports
+ * is `importChain` and that has imported `imports` files so far: `key` — what
+ * tells it from another there, see `importFileKey` — is already on the way
+ * down, the files are nested too deep, or the page has imported enough.
+ * `filePath` is what the page shows. `null` when it can: count it then.
+ */
+export function importRefusal(
+  importChain: Set<string>,
+  imports: number,
+  key: string,
+  filePath: string,
+): string | null {
+  if (importChain.has(key)) {
+    return `Circular import: "${filePath}" is already being imported`;
+  }
+  if (importChain.size > MAX_IMPORT_DEPTH) {
+    return `Imports are nested more than ${MAX_IMPORT_DEPTH} deep: "${filePath}"`;
+  }
+  if (imports >= MAX_PAGE_IMPORTS) {
+    return `More than ${MAX_PAGE_IMPORTS} files are imported into this page: "${filePath}"`;
+  }
+  return null;
+}
 
 const fileExtensionToLanguageMap = {
   vhd: 'vhdl',
@@ -480,6 +572,8 @@ export async function transformMarkdown(
     timestamp,
     slideMarkerCounter = { next: 0 },
     slideMarkerToken = newSlideMarkerToken(),
+    importChain = new Set<string>(),
+    importCounter = { count: 0 },
   }: TransformMarkdownOptions,
 ): Promise<TransformMarkdownOutput> {
   const usePandocParser = markdownParser === 'pandoc';
@@ -1385,6 +1479,23 @@ export async function transformMarkdown(
             } else if (
               notebook.config.markdownFileExtensions.includes(extname)
             ) {
+              // The part of a file that is imported is imported by its own
+              // key: a section of a file on the way down is not that file
+              // importing itself again.
+              const part = importedPart(fileHash, config);
+              const importKey = importFileKey(absoluteFilePath) + part;
+              // This throws into the `catch` below, which writes the error
+              // where the import stands.
+              const refusal = importRefusal(
+                importChain,
+                importCounter.count,
+                importKey,
+                filePath + part,
+              );
+              if (refusal) {
+                throw new Error(refusal);
+              }
+              importCounter.count++;
               if (notebook.config.parserConfig.onWillParseMarkdown) {
                 fileContent =
                   await notebook.config.parserConfig.onWillParseMarkdown(
@@ -1421,6 +1532,10 @@ export async function transformMarkdown(
                 // imported into: their markers carry the token of the page.
                 slideMarkerToken,
                 omitSlideComments,
+                // Only the files on the way down: one imported again from
+                // another place, outside the cycle, is still imported.
+                importChain: new Set(importChain).add(importKey),
+                importCounter,
               });
 
               output = '\n' + output2 + '  ';
