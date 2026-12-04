@@ -18,10 +18,11 @@ describe('classifyAnchorClick', () => {
     expect(action).toEqual({ kind: 'tag', tag: 'my-tag' });
   });
 
-  it('routes a tag:// scheme anchor without class="tag" to a tag click', () => {
+  it('routes tag:// to a tag click even when the host approves the scheme', () => {
     // Defensive case: host extension might inject `tag://` without the class.
-    const a = makeAnchor('<a href="tag://hello">hello</a>');
-    const action = classifyAnchorClick(a, a.getAttribute('href') ?? '');
+    const href = 'tag://hello';
+    const a = makeAnchor(`<a href="${href}">hello</a>`);
+    const action = classifyAnchorClick(a, href, ['tag']);
     expect(action).toEqual({ kind: 'tag', tag: 'hello' });
   });
 
@@ -67,6 +68,26 @@ describe('classifyAnchorClick', () => {
     expect(action).toEqual({
       kind: 'external',
       href: 'https://example.com/x',
+    });
+  });
+
+  it('forwards the exact approved URI to the host', () => {
+    const href = 'Obsidian://open?file=A%26B%23C%2520.md';
+    const a = makeAnchor(`<a href="${href}">Note</a>`);
+    expect(classifyAnchorClick(a, href, ['obsidian'])).toEqual({
+      kind: 'external',
+      href,
+    });
+  });
+
+  it('forwards the approved href even when the anchor has class="tag"', () => {
+    const href = 'example-app://notes/A%2FB';
+    const a = makeAnchor(
+      `<a class="tag" data-tag="notes" href="${href}">Note</a>`,
+    );
+    expect(classifyAnchorClick(a, href, ['example-app'])).toEqual({
+      kind: 'external',
+      href,
     });
   });
 

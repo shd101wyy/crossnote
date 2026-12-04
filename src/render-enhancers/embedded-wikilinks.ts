@@ -60,6 +60,7 @@ export default async function enhance(
   $: CheerioAPI,
   notebook: Notebook,
   fileDirectoryPath: string,
+  usePreviewLinkPolicy: boolean,
   embedDepth: number = 0,
 ): Promise<void> {
   const embeds = $('wikilink-embed.wikilink-embed');
@@ -108,6 +109,7 @@ export default async function enhance(
         embedText,
         blockRef,
         embedDepth,
+        usePreviewLinkPolicy,
       ),
     );
   });
@@ -124,6 +126,7 @@ async function resolveEmbed(
   embedText: string,
   blockRef: string,
   depth: number,
+  usePreviewLinkPolicy: boolean,
 ): Promise<void> {
   if (embedPath.match(/^https?:\/\//)) {
     $placeholder.replaceWith(
@@ -260,12 +263,19 @@ async function resolveEmbed(
       const { html } = await engine.parseMD(markdownContent, {
         useRelativeFilePath: false,
         isForPreview: true,
+        usePreviewLinkPolicy,
         hideFrontMatter: true,
         fileDirectoryPath: embedFileDir,
       });
 
       const embed$ = cheerio.load(`<div>${html}</div>`);
-      await enhance(embed$, notebook, embedFileDir, depth + 1);
+      await enhance(
+        embed$,
+        notebook,
+        embedFileDir,
+        usePreviewLinkPolicy,
+        depth + 1,
+      );
 
       let resultHtml = embed$.html();
 

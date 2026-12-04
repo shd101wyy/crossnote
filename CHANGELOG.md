@@ -4,6 +4,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+### Features
+
+- **Host-approved links in previews** — links to desktop apps such as Zotero and Obsidian could be treated as file paths or lose their `href`. Hosts can now preserve them in the preview body, outline, and backlinks with `securityPolicy.additionalLinkSchemes` in `Notebook.init`, which throws `TypeError` for invalid or reserved scheme names ([#658](https://github.com/shd101wyy/crossnote/pull/658) by @mirinae3145).
+
 ### Improvements
 
 - **DOMPurify updated from 3.4.18 to 3.5.1** — the manual update behind closing the Dependabot PR [#661](https://github.com/shd101wyy/crossnote/pull/661). 3.5.0 and 3.5.1 fix further bypasses of `SAFE_FOR_TEMPLATES` and gaps in the fail-closed handling of `IN_PLACE`; the preview's sanitizer uses neither, and what it lets through is unchanged ([#664](https://github.com/shd101wyy/crossnote/pull/664) by @shd101wyy).

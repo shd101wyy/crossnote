@@ -299,6 +299,7 @@ export async function buildWiki(
           const engine = notebook.getNoteMarkdownEngine(file.absolutePath);
           const output: MarkdownEngineOutput = await engine.parseMD(text, {
             isForPreview: true,
+            usePreviewLinkPolicy: false,
             useRelativeFilePath: false,
             hideFrontMatter: false,
             vscodePreviewPanel: dummyPanel,
@@ -308,6 +309,7 @@ export async function buildWiki(
           const html = await engine.generateHTMLTemplateForPreview({
             inputString: text,
             parsedOutput: output,
+            usePreviewLinkPolicy: false,
             vscodePreviewPanel: dummyPanel,
             config: {
               sourceUri: noteKey,

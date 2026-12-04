@@ -1,3 +1,5 @@
+import { isAdditionalLinkHref } from '../../lib/security-policy';
+
 /**
  * Classify what kind of click action an anchor in rendered preview should
  * trigger. Pure helper so the routing logic can be tested without mounting
@@ -18,7 +20,21 @@ export type AnchorClickAction =
 export function classifyAnchorClick(
   a: HTMLAnchorElement,
   hrefAttr: string,
+  additionalLinkSchemes: readonly string[] = [],
 ): AnchorClickAction | null {
+  if (
+    isAdditionalLinkHref(
+      a.localName,
+      a.namespaceURI,
+      hrefAttr,
+      additionalLinkSchemes,
+    ) &&
+    !hrefAttr.startsWith('tag://')
+  ) {
+    // The host validates the original URI, including its encoded delimiters.
+    return { kind: 'external', href: hrefAttr };
+  }
+
   let href: string;
   try {
     href = decodeURIComponent(hrefAttr);
@@ -26,9 +42,7 @@ export function classifyAnchorClick(
     return null;
   }
 
-  // Tag anchors take precedence: they have either class="tag" or a
-  // tag:// scheme href (or both — the markdown-it/transformer renderer
-  // emits both, but a host extension may inject just the class).
+  // The class also identifies tags whose tag:// href was stripped.
   if (a.classList.contains('tag') || href.startsWith('tag://')) {
     const tag = a.dataset.tag || href.replace(/^tag:\/\//, '');
     return { kind: 'tag', tag };
@@ -40,5 +54,5 @@ export function classifyAnchorClick(
   }
 
   // Everything else is an external/file link the host should open.
-  return { kind: 'external', href };
+  return { kind: 'external', href: href.replace(/\\/g, '/') };
 }

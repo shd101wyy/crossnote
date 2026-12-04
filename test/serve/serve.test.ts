@@ -1,7 +1,9 @@
 import * as fs from 'fs';
 import * as http from 'http';
 import * as path from 'path';
+import { load } from 'cheerio';
 import { mkdirSync, track } from '../../src/lib/temp';
+import { Notebook } from '../../src/notebook';
 import { startServeServer, ServeServer } from '../../src/serve';
 
 // less does not run under jest; the compiled CSS is controlled per-test by
@@ -243,6 +245,39 @@ describe('crossnote serve', () => {
     expect(html).toContain('/files/notes/other.md');
     // no <base> — same-document anchors must keep working
     expect(html).not.toContain('<base');
+  });
+
+  test('uses the default link policy for the preview page and its live updates', async () => {
+    const file = path.join(workspace, 'standalone-link.md');
+    fs.writeFileSync(file, '[Item](example-app://item)');
+    const policy = jest
+      .spyOn(Notebook.prototype, 'securityPolicy', 'get')
+      .mockReturnValue({ additionalLinkSchemes: ['example-app'] });
+    try {
+      const response = await fetch(
+        `${server.url}/preview?file=${encodeURIComponent(file)}`,
+      );
+      const page = load(await response.text());
+      const initialHref = load(page('body').attr('data-html')!)('a').attr(
+        'href',
+      );
+      expect(initialHref).toMatch(/^\/files\//);
+      expect(
+        JSON.parse(page('#crossnote-data').attr('data-security-policy')!),
+      ).toEqual({ additionalLinkSchemes: [] });
+
+      const forThisFile = (message: SSEMessage) =>
+        message.type === 'updateHtml' && message.file === file;
+      const events = waitForSSE(server, forThisFile);
+      await postCommand(server, { command: 'refreshPreview', file });
+      const update = (await events).find(forThisFile);
+      expect(load(String(update?.payload?.['html']))('a').attr('href')).toBe(
+        initialHref,
+      );
+    } finally {
+      policy.mockRestore();
+      fs.unlinkSync(file);
+    }
   });
 
   test('rejects previews outside the served root', async () => {
