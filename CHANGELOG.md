@@ -11,6 +11,8 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 ### Improvements
 
 - **DOMPurify updated from 3.4.18 to 3.5.1** — the manual update behind closing the Dependabot PR [#661](https://github.com/shd101wyy/crossnote/pull/661). 3.5.0 and 3.5.1 fix further bypasses of `SAFE_FOR_TEMPLATES` and gaps in the fail-closed handling of `IN_PLACE`; the preview's sanitizer uses neither, and what it lets through is unchanged ([#664](https://github.com/shd101wyy/crossnote/pull/664) by @shd101wyy).
+- **The npm package no longer carries the declarations of the tests and the build cache** — `build:typings` compiled the tests along with the library, which published 131 empty declarations under `out/types/test` and `out/types/tsconfig.tsbuildinfo` with every release. The declarations are built from the library's sources now, and are unchanged ([#667](https://github.com/shd101wyy/crossnote/pull/667) by @shd101wyy; [#656](https://github.com/shd101wyy/crossnote/issues/656) reported by @shd101wyy).
+- **`pnpm test:coverage` passes again** — under coverage, 18 tests of the Chrome and Pele exports failed: istanbul inserts its counters into the sources, among them the text of the functions those tests run in a context of their own, where nothing defines them. Coverage is collected by V8 now, which leaves the sources as they are; its numbers run higher than istanbul's, and the two do not compare ([#667](https://github.com/shd101wyy/crossnote/pull/667) by @shd101wyy; [#656](https://github.com/shd101wyy/crossnote/issues/656) reported by @shd101wyy).
 
 ### Bug fixes
 
