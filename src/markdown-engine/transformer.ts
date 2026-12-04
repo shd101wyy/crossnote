@@ -120,18 +120,18 @@ export function newImportChain(filePath: string): Set<string> {
 
 /**
  * What tells a file from another in a chain of imports: its absolute path,
- * spelled one way where the file system takes one name for another.
+ * lower-cased on Windows, which takes `A.md` for `a.md`, and in one Unicode
+ * form on macOS, which takes one form for another.
  */
 export function importFileKey(absoluteFilePath: string): string {
-  // macOS also answers to a name written in another Unicode form.
   const key =
     process.platform === 'darwin'
       ? absoluteFilePath.normalize('NFC')
       : absoluteFilePath;
-  // Windows and macOS take `A.md` for `a.md`.
-  return process.platform === 'win32' || process.platform === 'darwin'
-    ? key.toLowerCase()
-    : key;
+  // Only Windows ignores case everywhere; macOS has volumes that do not,
+  // where `A.md` and `a.md` are two files. A cycle behind two spellings of
+  // one name is cut one file later.
+  return process.platform === 'win32' ? key.toLowerCase() : key;
 }
 
 const fileExtensionToLanguageMap = {

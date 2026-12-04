@@ -238,21 +238,21 @@ describe('what tells a file from another in a chain of imports', () => {
     });
   };
 
-  test('on Linux two names are two files', () => {
-    on('linux');
-    expect(importFileKey('/notes/A.md')).not.toBe(importFileKey('/notes/a.md'));
-  });
-
-  test.each(['win32', 'darwin'])(
-    'on %s a name is the same in another case',
+  test.each(['linux', 'darwin'])(
+    'on %s two names that differ in case are two files',
     (name) => {
       on(name);
-      expect(importFileKey('/notes/A.md')).toBe(importFileKey('/notes/a.md'));
       expect(importFileKey('/notes/A.md')).not.toBe(
-        importFileKey('/notes/b.md'),
+        importFileKey('/notes/a.md'),
       );
     },
   );
+
+  test('on Windows a name is the same in another case', () => {
+    on('win32');
+    expect(importFileKey('/notes/A.md')).toBe(importFileKey('/notes/a.md'));
+    expect(importFileKey('/notes/A.md')).not.toBe(importFileKey('/notes/b.md'));
+  });
 
   test('on macOS a name is the same in another Unicode form', () => {
     on('darwin');
