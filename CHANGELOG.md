@@ -4,6 +4,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+### Improvements
+
+- **DOMPurify updated from 3.4.18 to 3.5.1** — the manual update behind closing the Dependabot PR [#661](https://github.com/shd101wyy/crossnote/pull/661). 3.5.0 and 3.5.1 fix further bypasses of `SAFE_FOR_TEMPLATES` and gaps in the fail-closed handling of `IN_PLACE`; the preview's sanitizer uses neither, and what it lets through is unchanged ([#664](https://github.com/shd101wyy/crossnote/pull/664) by @shd101wyy).
+
 ### Bug fixes
 
 - **The sidebar table of contents is no longer shown over a presentation** — the sidebar remembers that it is open, and a presentation shown next took that state: laid out for the whole window, its slides were covered on the right by an outline that could only say "(empty)". A presentation never shows the sidebar now; its top-bar button stays the overview toggle, and the saved state is kept for the documents shown next ([#663](https://github.com/shd101wyy/crossnote/pull/663) by @shd101wyy; [#662](https://github.com/shd101wyy/crossnote/issues/662) reported by @shd101wyy).
