@@ -4,6 +4,11 @@ import { expect, type Page, test } from '@playwright/test';
 import { build } from 'esbuild';
 import { escape } from 'html-escaper';
 import less from 'less';
+import {
+  lateScrollEvents,
+  nextPaint,
+  scrollAnimationDriver,
+} from './scroll-animation';
 
 let bundle: string;
 let css: string;
@@ -258,74 +263,6 @@ test('keeps the reading position when a source scroll is pending', async ({
     .toBeLessThanOrEqual(5);
 });
 
-// Advance the source animation ticks while letting Chromium deliver real paints and scroll events.
-async function scrollAnimationDriver(page: Page) {
-  await nextPaint(page);
-  await page.evaluate(() => {
-    const pending = new Map<number, () => void>();
-    const host: Window = window;
-    const set = host.setTimeout.bind(host);
-    const clear = host.clearTimeout.bind(host);
-    let id = 1000000;
-    host.setTimeout = (
-      callback: TimerHandler,
-      delay?: number,
-      ...args: unknown[]
-    ) => {
-      if (delay !== 10 || typeof callback !== 'function')
-        return set(callback, delay, ...args);
-      pending.set(++id, () => callback(...args));
-      return id;
-    };
-    host.clearTimeout = (timer?: number) => {
-      if (timer === undefined || !pending.delete(timer)) clear(timer);
-    };
-    Object.assign(window, {
-      runSourceScrollTicks: (limit: number) => {
-        for (let i = 0; i < limit; i++) {
-          const next = pending.entries().next();
-          if (next.done) return;
-          const [key, tick] = next.value;
-          pending.delete(key);
-          tick();
-        }
-      },
-      pendingSourceScrollTicks: () => pending.size,
-    });
-  });
-  const ticks = (count: number) =>
-    page.evaluate((count) => {
-      (
-        window as unknown as { runSourceScrollTicks: (limit: number) => void }
-      ).runSourceScrollTicks(count);
-    }, count);
-  return {
-    tick: () => ticks(1),
-    settle: async () => {
-      await ticks(30);
-      await expect
-        .poll(() =>
-          page.evaluate(() =>
-            (
-              window as unknown as { pendingSourceScrollTicks: () => number }
-            ).pendingSourceScrollTicks(),
-          ),
-        )
-        .toBe(0);
-      await nextPaint(page);
-    },
-  };
-}
-
-function nextPaint(page: Page) {
-  return page.evaluate(
-    () =>
-      new Promise<void>((resolve) =>
-        requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
-      ),
-  );
-}
-
 async function dispatchSourcePosition(
   page: Page,
   fields: { line: number; topRatio: number; forced?: boolean },
@@ -517,31 +454,19 @@ for (const delayed of [false, true]) {
     });
     await dispatchSourcePosition(page, { line: 20, topRatio: 0, forced: true });
     // Hold native scroll delivery until the replay has moved and its frame guard has expired.
-    const releaseScroll = delayed
-      ? await page.evaluateHandle(() => {
-          let received = false;
-          const hold = (event: Event) => {
-            received = true;
-            event.stopImmediatePropagation();
-          };
-          window.addEventListener('scroll', hold, true);
-          return () => {
-            window.removeEventListener('scroll', hold, true);
-            if (received) window.dispatchEvent(new Event('scroll'));
-            return received;
-          };
-        })
-      : null;
+    const lateScroll = delayed ? await lateScrollEvents(page) : null;
     const probes = await countHitTests(page);
     await clickToggle();
     await nextPaint(page);
     const clamped = await page.evaluate(() => window.scrollY);
     expect(clamped).toBeLessThan(before);
-    if (releaseScroll) {
+    if (lateScroll) {
       await animation.tick();
       await nextPaint(page);
       expect(await page.evaluate(() => window.scrollY)).toBeLessThan(clamped);
-      expect(await releaseScroll.evaluate((release) => release())).toBe(true);
+      // One event for the reflow's scroll and the replay's first tick.
+      expect(await lateScroll.deliver()).toBe(true);
+      await lateScroll.stop();
     }
     expect.soft(await probes()).toBe(0);
     await nextPaint(page);
