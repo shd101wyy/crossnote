@@ -89,6 +89,10 @@ What the workflow does, in order:
 
 This project processes untrusted markdown content that may contain malicious HTML. **All HTML output must be sanitized before DOM insertion.**
 
+Only the embedding host may supply `securityPolicy.additionalLinkSchemes` to `Notebook.init`.
+Keep note content and workspace settings out of this list.
+The host must validate the final URI before opening it.
+
 ### Server-side (Node.js context)
 
 - HTML rendered by `md.render()` in `parseMD` is sanitized via `sanitizeRenderedHTML()` in `src/markdown-engine/sanitize.ts`
