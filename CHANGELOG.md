@@ -4,6 +4,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+### Bug fixes
+
+- **The sidebar table of contents is no longer shown over a presentation** — the sidebar remembers that it is open, and a presentation shown next took that state: laid out for the whole window, its slides were covered on the right by an outline that could only say "(empty)". A presentation never shows the sidebar now; its top-bar button stays the overview toggle, and the saved state is kept for the documents shown next ([#663](https://github.com/shd101wyy/crossnote/pull/663) by @shd101wyy; [#662](https://github.com/shd101wyy/crossnote/issues/662) reported by @shd101wyy).
+
 ## [0.9.45] - 2026-12-04
 
 ### Features
