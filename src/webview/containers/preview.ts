@@ -492,14 +492,15 @@ const PreviewContainer = createContainer(() => {
     topRatio: number;
     character?: number;
   } | null>(null);
-  // Ignore programmatic scroll events until the next frame. Renewing the guard
-  // cancels the earlier release if another scroll starts before that frame.
-  const pendingSidebarScrollTop = useRef<number | null>(null);
   // Where the scroll animation last put the window. The webview can deliver
   // the scroll event of that write a frame after the guard is gone: an event
   // that finds the window there is the animation's own, while a scroll of the
-  // user finds it elsewhere and still wins.
+  // user finds it elsewhere and still wins. A gesture that ends exactly there
+  // is taken for the animation's, until the next event.
   const animationScrollTop = useRef<number | null>(null);
+  // Ignore programmatic scroll events until the next frame. Renewing the guard
+  // cancels the earlier release if another scroll starts before that frame.
+  const pendingSidebarScrollTop = useRef<number | null>(null);
   const scrollGuardFrame = useRef<number | null>(null);
   const guardProgrammaticScroll = useCallback(() => {
     if (scrollGuardFrame.current !== null)
@@ -1296,7 +1297,9 @@ const PreviewContainer = createContainer(() => {
 
     // Skip scroll events that were triggered by our own animation ticks.
     // Programmatic scrolling is guarded before each setWindowScrollTop call and
-    // reset via requestAnimationFrame (which fires after scroll events).
+    // reset via requestAnimationFrame (which fires after scroll events). The
+    // webview can deliver such an event a frame later: one that finds the
+    // window where the animation put it is known for the animation's too.
     const scrollTop = getWindowScrollTop();
     const sidebarTop = pendingSidebarScrollTop.current;
     pendingSidebarScrollTop.current = null;
