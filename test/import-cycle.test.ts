@@ -5,9 +5,31 @@ import { MarkdownEngine } from '../src/markdown-engine';
 import {
   importFileKey,
   newImportChain,
-  transformMarkdown,
 } from '../src/markdown-engine/transformer';
 import { Notebook } from '../src/notebook';
+
+/** The markdown the last `pandoc` was handed. */
+let mockGivenToPandoc: string | undefined;
+
+jest.mock('child_process', () => ({
+  execFile: jest.fn(
+    (
+      _file: string,
+      _args: string[],
+      _options: unknown,
+      callback: (error: null) => void,
+    ) => {
+      setImmediate(() => callback(null));
+      return {
+        stdin: {
+          end(input: string) {
+            mockGivenToPandoc = input;
+          },
+        },
+      };
+    },
+  ),
+}));
 
 /**
  * A markdown file that imported itself, directly or through other files, was
@@ -97,6 +119,20 @@ describe('imports that cycle or nest too deep', () => {
     );
   });
 
+  test('a cycle below the file of the page, which is not part of it, is cut too', async () => {
+    write('a.md', '@import "b.md"\n\nA body\n');
+    write('b.md', '@import "c.md"\n\nB body\n');
+    write('c.md', '@import "b.md"\n\nC body\n');
+    const html = await preview('a.md');
+
+    expect(times(html, 'A body')).toBe(1);
+    expect(times(html, 'B body')).toBe(1);
+    expect(times(html, 'C body')).toBe(1);
+    expect(html).toContain(
+      errorOf('Circular import: "b.md" is already being imported'),
+    );
+  });
+
   test('a file imported again from another place, outside a cycle, still is', async () => {
     // a imports b, c and b again; b and c both import d.
     write(
@@ -158,27 +194,22 @@ describe('imports that cycle or nest too deep', () => {
   );
 
   test('the pandoc export, which writes an import out as what it imports', async () => {
-    write('a.md', '@import "a.md"\n\nA body\n');
-    const { outputString } = await transformMarkdown(
-      fs.readFileSync(path.join(tmp, 'a.md'), 'utf8'),
-      {
-        fileDirectoryPath: tmp,
-        projectDirectoryPath: tmp,
-        filesCache: {},
-        useRelativeFilePath: true,
-        forPreview: false,
-        markdownParser: 'pandoc',
-        protocolsWhiteListRegExp: null,
-        omitSlideComments: true,
-        notebook: nb,
-        importChain: newImportChain(path.join(tmp, 'a.md')),
-      },
+    write(
+      'a.md',
+      '---\noutput: word_document\n---\n\n@import "a.md"\n\nA body\n',
     );
+    const engine = new MarkdownEngine({
+      notebook: nb,
+      filePath: path.join(tmp, 'a.md'),
+    });
+    mockGivenToPandoc = undefined;
+    await engine.pandocExport();
+    const given = mockGivenToPandoc ?? '';
 
-    expect(outputString).toContain(
+    expect(given).toContain(
       'Circular import: &quot;a.md&quot; is already being imported',
     );
-    expect(times(outputString, 'A body')).toBe(1);
+    expect(times(given, 'A body')).toBe(1);
   });
 
   test('the markdown export', async () => {
