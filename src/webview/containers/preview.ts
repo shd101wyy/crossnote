@@ -538,7 +538,9 @@ const PreviewContainer = createContainer(() => {
   const backlinksElement = useRef<HTMLDivElement>(null);
   const backlinksSha = useRef<string>(SHA256(JSON.stringify([])).toString());
   const [showImageHelper, setShowImageHelper] = useState<boolean>(false);
-  const [showSidebarToc, setShowSidebarToc] = useState<boolean>(
+  // Whether the user wants the sidebar TOC. A presentation never shows it,
+  // whatever is saved: see `showSidebarToc` below.
+  const [showSidebarTocPreference, setShowSidebarToc] = useState<boolean>(
     () => readLocalStorage(showSidebarTocStorageKey) === '1',
   );
 
@@ -571,6 +573,10 @@ const PreviewContainer = createContainer(() => {
   const isPresentationMode = useMemo(() => {
     return document.body.hasAttribute('data-presentation-mode');
   }, []);
+  // A presentation has no outline, and its top-bar button is the overview
+  // toggle there: shown, the sidebar would only cover the right part of every
+  // slide. The saved preference is kept for the documents shown next.
+  const showSidebarToc = showSidebarTocPreference && !isPresentationMode;
   const isVSCodeWebExtension = useMemo(() => {
     return document.body.classList.contains('vscode-web-extension');
   }, []);
@@ -3340,8 +3346,11 @@ const PreviewContainer = createContainer(() => {
   }, [highlightElementBeingEdited]);
 
   useEffect(() => {
-    writeLocalStorage(showSidebarTocStorageKey, showSidebarToc ? '1' : '0');
-  }, [showSidebarToc]);
+    writeLocalStorage(
+      showSidebarTocStorageKey,
+      showSidebarTocPreference ? '1' : '0',
+    );
+  }, [showSidebarTocPreference]);
 
   // The hover highlight now lingers on the last hovered block (so the "..."
   // action button stays anchored while the pointer crosses gaps between
