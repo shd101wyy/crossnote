@@ -1,3 +1,4 @@
+import * as nodeCrypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { load } from 'cheerio';
@@ -57,6 +58,40 @@ function captures(html: string, regexp: () => RegExp): (string | undefined)[] {
   return [...html.matchAll(regexp())].map((match) => match[1]);
 }
 
+/**
+ * A token made by the module loaded again, with the given modules and global:
+ * Node's `crypto` module replaced by `nodeCryptoModule`, and `webCrypto` as
+ * the global `crypto`. The other tests keep what they have loaded.
+ */
+function tokenMadeWith(
+  webCrypto: Crypto | undefined,
+  nodeCryptoModule: unknown,
+): string {
+  const globalCrypto = Object.getOwnPropertyDescriptor(globalThis, 'crypto');
+  Object.defineProperty(globalThis, 'crypto', {
+    value: webCrypto,
+    configurable: true,
+    writable: true,
+  });
+  try {
+    let token = '';
+    jest.isolateModules(() => {
+      jest.doMock('crypto', () => nodeCryptoModule);
+      const pageMarkers = jest.requireActual<
+        typeof import('../src/markdown-engine/page-markers')
+      >('../src/markdown-engine/page-markers');
+      token = pageMarkers.newSlideMarkerToken();
+    });
+    return token;
+  } finally {
+    if (globalCrypto) {
+      Object.defineProperty(globalThis, 'crypto', globalCrypto);
+    } else {
+      delete (globalThis as { crypto?: unknown }).crypto;
+    }
+  }
+}
+
 async function renderPreview(markdown: string): Promise<{
   html: string;
   isPresentation: boolean;
@@ -89,6 +124,29 @@ describe('slide and [toc] markers in rendered HTML', () => {
     expect(first).toMatch(/^[0-9a-f]{32}$/);
     expect(second).toMatch(/^[0-9a-f]{32}$/);
     expect(second).not.toBe(first);
+  });
+
+  // The web extension runs the engine in a browser worker, where Node's
+  // `crypto` module is a polyfill without `randomBytes`: the bytes are the
+  // global `crypto`'s — 16 of them, each two hex characters.
+  test("a token is made without Node's crypto module, from the global crypto", () => {
+    const webCrypto = {
+      getRandomValues: (array: Uint8Array) => {
+        for (let i = 0; i < array.length; i++) array[i] = i;
+        return array;
+      },
+    } as unknown as Crypto;
+    expect(tokenMadeWith(webCrypto, {})).toBe(
+      '000102030405060708090a0b0c0d0e0f',
+    );
+  });
+
+  // A context can have no global `crypto`: Jest's `node` environment, where
+  // these tests run, is one. There the bytes are Node's module's.
+  test("a token is made without the global crypto, from Node's module", () => {
+    const token = tokenMadeWith(undefined, nodeCrypto);
+    expect(token).toMatch(/^[0-9a-f]{32}$/);
+    expect(token).not.toBe(tokenMadeWith(undefined, nodeCrypto));
   });
 
   // The token comes first: no colon follows the number, where `:100:` and
