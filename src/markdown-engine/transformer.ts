@@ -4,6 +4,7 @@ import * as Papa from 'papaparse';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
+import { isPathInsideDirectory } from '../lib/paths';
 import * as temp from '../lib/temp';
 import {
   BlockAttributes,
@@ -1325,6 +1326,16 @@ export async function transformMarkdown(
           absoluteFilePath = path.resolve(projectDirectoryPath, resolved);
         }
 
+        // A notebook the user does not vouch for imports nothing from outside
+        // it: a `..` or a `file://` in a note would otherwise read any file of
+        // the user's. What is fetched from the web is not on the user's disk.
+        const outsideNotebook =
+          !notebook.trusted &&
+          !/^https?:\/\//i.test(absoluteFilePath) &&
+          !isPathInsideDirectory(
+            notebook.notebookPath.fsPath,
+            absoluteFilePath,
+          );
         const extname = path.extname(absoluteFilePath).toLocaleLowerCase();
         let output = '';
         if (filePath === '[TOC]') {
@@ -1354,12 +1365,13 @@ export async function transformMarkdown(
         }
         // https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Image_types#common_image_file_types
         else if (
-          extname.match(/^\.(apng|avif|gif|jpeg|jpg|png|svg|bmp|webp|emf)/) ||
-          // NOTE: For example, for github image like: ![Screenshot from 2023-10-15 15-34-27](https://github.com/shd101wyy/crossnote/assets/1908863/ede91390-3cca-4b83-8e30-33027bf0a363)
-          // A local file without an extension is an image only when written
-          // as `![](...)`; `@import "Caddyfile"` is shown as a code block below.
-          (extname === '' &&
-            (absoluteFilePath === filePath || !!imageImportMatch))
+          !outsideNotebook &&
+          (extname.match(/^\.(apng|avif|gif|jpeg|jpg|png|svg|bmp|webp|emf)/) ||
+            // NOTE: For example, for github image like: ![Screenshot from 2023-10-15 15-34-27](https://github.com/shd101wyy/crossnote/assets/1908863/ede91390-3cca-4b83-8e30-33027bf0a363)
+            // A local file without an extension is an image only when written
+            // as `![](...)`; `@import "Caddyfile"` is shown as a code block below.
+            (extname === '' &&
+              (absoluteFilePath === filePath || !!imageImportMatch)))
         ) {
           if (importMatch || wikilinkImportMatch) {
             // image
@@ -1420,6 +1432,13 @@ export async function transformMarkdown(
           continue;
         } else {
           try {
+            // Throws into the `catch` below, which writes the error where the
+            // import stands — before anything is read.
+            if (outsideNotebook) {
+              throw new Error(
+                `Not imported: "${filePath}" is outside this notebook, which is not trusted`,
+              );
+            }
             let fileContent = await loadFile(
               absoluteFilePath,
               {
