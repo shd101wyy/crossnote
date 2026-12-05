@@ -9,9 +9,9 @@
 import * as cheerio from 'cheerio';
 import type { CheerioAPI } from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
-import { normalizeWavedromSource } from '../renderers/wavedrom-source';
-import { SAFE_SCRIPT_TYPES } from '../lib/data-scripts';
 import { hasDangerousAddress, URL_ATTRIBUTES } from '../lib/dangerous-urls';
+import { SAFE_SCRIPT_TYPES } from '../lib/data-scripts';
+import { normalizeWavedromSource } from '../renderers/wavedrom-source';
 
 const DANGEROUS_TAGS = ['object', 'embed', 'applet'];
 
