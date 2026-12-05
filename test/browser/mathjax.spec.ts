@@ -702,7 +702,12 @@ test("scroll sync is right after MathJax's web font moves the page", async ({
   // MathJax's web font is held back until the scroll map is built without it.
   let releaseFonts: () => void = () => undefined;
   const fonts = new Promise<void>((resolve) => (releaseFonts = resolve));
+  // Asked for by the page, and held: the font is asked for when the formulas
+  // are laid out, which is not when they are put in the page.
+  let fontHeld: () => void = () => undefined;
+  const firstFontHeld = new Promise<void>((resolve) => (fontHeld = resolve));
   await page.route(/\.woff2?(\?|$)/, async (route) => {
+    fontHeld();
     await fonts;
     await route.continue();
   });
@@ -746,6 +751,7 @@ test("scroll sync is right after MathJax's web font moves the page", async ({
   // Typeset and on screen, in the layout of the font the browser falls back to.
   await expect(preview.locator('mjx-container')).toHaveCount(formulaLines);
   await expect(page.getByTestId('refreshing-icon')).toHaveCount(0);
+  await firstFontHeld;
   expect(await page.evaluate(() => document.fonts.status)).toBe('loading');
 
   // The first rendering drops its scroll map once more two seconds in. That
