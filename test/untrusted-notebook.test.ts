@@ -113,6 +113,16 @@ describe('a notebook the user does not vouch for', () => {
       expect(notebook.config.printBackground).toBe(true);
     });
 
+    it('does not read the directory when the host grants trust later', async () => {
+      // VS Code grants trust to a workspace without restarting its
+      // extensions. The host hands the directory over in `updateConfig`.
+      const { notebook } = await openNotebook(makeRepository(), false);
+      notebook.trusted = true;
+
+      expect(notebook.trusted).toBe(true);
+      expect(notebook.config.enableExtendedTableSyntax).toBe(false);
+    });
+
     it('writes no template into the directory', async () => {
       const tmpDir = mkdirSync({ prefix: 'xnote-untrusted-' });
       const configDir = path.join(tmpDir, '.crossnote');
@@ -171,7 +181,7 @@ async function makeRepositoryWithAFileOutside(
           hideFrontMatter: false,
         })
     ).html;
-  return { tmpDir, repository, outside, render };
+  return { tmpDir, repository, outside, notebook, render };
 }
 
 describe('a notebook the user does not vouch for', () => {
@@ -269,6 +279,27 @@ describe('a notebook the user does not vouch for', () => {
           server.close((error) => (error ? reject(error) : resolve())),
         );
       }
+    });
+
+    it('imports from outside again when the host grants trust later', async () => {
+      // VS Code grants trust to a workspace without restarting its
+      // extensions, so the notebook stays open and is told.
+      const { notebook, render } = await makeRepositoryWithAFileOutside(false);
+      notebook.trusted = true;
+
+      const html = await render('@import "../outside.txt";\n');
+
+      expect(html).toContain(OUTSIDE);
+    });
+
+    it('imports nothing from outside when the host takes trust back', async () => {
+      const { notebook, render } = await makeRepositoryWithAFileOutside();
+      notebook.trusted = false;
+
+      const html = await render('@import "../outside.txt";\n');
+
+      expect(html).not.toContain(OUTSIDE);
+      expect(html).toContain('outside this notebook, which is not trusted');
     });
 
     it('still imports a file of the notebook', async () => {

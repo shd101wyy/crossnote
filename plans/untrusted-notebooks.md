@@ -53,7 +53,8 @@ feature. In Restricted Mode it would be the repository's to decide.
 
 - `NotebookConstructorArgs.trusted?: boolean`, default `true` — host-only, like
   `securityPolicy` and `previewScriptsEnabled`, never part of `NotebookConfig`.
-  The notebook keeps it as `notebook.trusted`.
+  The notebook keeps it as `notebook.trusted`, which a host that learns of
+  trust while the notebook is open sets again.
 - Not trusted: `initConfig` does not call `loadConfigsInDirectory` for the
   notebook's `.crossnote` directory, so nothing of it is read and no template
   is written there. The configuration the host passes is all there is; the
@@ -81,8 +82,9 @@ feature. In Restricted Mode it would be the repository's to decide.
 - [ ] M5 — vscode-mpe, replacing #2497 after a rebase: `trusted` passed from
       `workspace.isTrusted`; the diagram-server and image-upload settings on
       `restrictedConfigurations`; `enableScriptExecution` off when the
-      workspace is not trusted, whatever the user's default; notebooks built
-      again when trust is granted; checked with an installed extension.
+      workspace is not trusted, whatever the user's default; the workspace's
+      `.crossnote` not loaded by the extension either; notebooks told when
+      trust is granted; checked with an installed extension.
 
 ## Review
 
@@ -101,3 +103,10 @@ _(filled in at M3)_
 - Five mutants of the fix are killed by the tests meant for them; one survived
   first — nothing pinned that a trusted notebook still embeds from outside in
   a line of text — and has its control test now.
+- The flag was read-only at first ("recreate the notebook to change it").
+  VS Code grants trust to a workspace without restarting its extensions, so
+  the extension would have had to throw away every notebook and its note
+  index to pick that up; the flag has a setter instead. What the notebook's
+  `.crossnote` directory says is still read when the notebook is initialized,
+  and not again — the extension loads that directory itself and hands it over
+  in `updateConfig`, as it does for every other configuration change.

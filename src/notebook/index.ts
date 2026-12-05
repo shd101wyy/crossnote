@@ -308,18 +308,29 @@ export class Notebook {
   private hostTrusted: boolean = true;
 
   /**
-   * Whether the user vouches for the files of the notebook directory, as the
-   * host said when it initialized the notebook: `false` for a workspace its
-   * user has not trusted. None of the notebook's own `.crossnote` directory
-   * is loaded then, and a note of it imports nothing from outside the
-   * notebook — a repository nobody vouched for would decide both otherwise.
+   * Whether the user vouches for the files of the notebook directory: `false`
+   * for a workspace its user has not trusted, as the host said when it
+   * initialized the notebook. None of the notebook's own `.crossnote`
+   * directory is loaded then, and a note of it imports nothing from outside
+   * the notebook — a repository nobody vouched for would decide both
+   * otherwise.
+   *
+   * A host that learns of trust while the notebook is open (VS Code grants
+   * trust to a workspace without restarting its extensions) sets it to `true`
+   * again. The notebook's own `.crossnote` directory is read when the
+   * notebook is initialized, and not again then: the host hands what it says
+   * over in `updateConfig`.
    *
    * SECURITY: host-only, like `securityPolicy`, and deliberately NOT part of
    * `NotebookConfig`, which the repository's `.crossnote/config.js` is merged
-   * into. Recreate the notebook to change it.
+   * into.
    */
   public get trusted(): boolean {
     return this.hostTrusted;
+  }
+
+  public set trusted(trusted: boolean) {
+    this.hostTrusted = trusted;
   }
 
   private constructor() {}
