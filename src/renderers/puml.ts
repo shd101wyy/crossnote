@@ -115,11 +115,18 @@ export async function render({
   fileDirectoryPath,
   serverURL,
   plantumlJarPath,
+  trusted = true,
 }: {
   content: string;
   fileDirectoryPath: string;
   serverURL: string;
   plantumlJarPath: string;
+  /**
+   * Whether the user vouches for the files of the notebook. The jar reads
+   * the files a diagram includes, wherever they are: a notebook that is not
+   * trusted does not run it.
+   */
+  trusted?: boolean;
 }): Promise<string> {
   content = content.trim();
   // ' @crossnote_file_directory_path:/fileDirectoryPath
@@ -144,6 +151,12 @@ ${content}
     if (serverURL) {
       TASKS[fileDirectoryPath] = new PlantUMLServerTask(serverURL);
     } else {
+      if (!trusted) {
+        throw new Error(
+          `Not rendered with plantuml.jar: PlantUML reads the files a diagram includes, and this notebook is not trusted.
+A PlantUML server can be used instead: the setting "markdown-preview-enhanced.plantumlServer" names one.`,
+        );
+      }
       if (!existsSync(plantumlJarPath)) {
         throw new Error(`plantuml.jar file not found: "${plantumlJarPath}"
 

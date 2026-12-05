@@ -9,6 +9,7 @@ import {
 import * as path from 'path';
 import { mkdirSync, track } from '../src/lib/temp';
 import { Notebook } from '../src/notebook/index';
+import { WebviewConfig } from '../src/notebook/types';
 
 // `less` does not load under jest as it does in the engine; give back what
 // it is given, so a test can tell the `style.less` that was read.
@@ -333,6 +334,234 @@ describe('a notebook the user does not vouch for', () => {
       } finally {
         fetch.mockRestore();
       }
+    });
+  });
+});
+
+/** What a data file next to the notebook holds. */
+const FROM_THE_DATA_FILE = 'A_VALUE_FROM_OUTSIDE';
+
+const vegaLiteWithText = (url: string) =>
+  [
+    '```vega-lite',
+    JSON.stringify({
+      data: { url, format: { type: 'csv' } },
+      mark: 'text',
+      encoding: { text: { field: 't', type: 'nominal' } },
+    }),
+    '```',
+    '',
+  ].join('\n');
+
+describe('a notebook the user does not vouch for', () => {
+  track();
+
+  describe('reads no file of the user’s in what it draws', () => {
+    it('compiles a .less file of the notebook while the notebook is trusted', async () => {
+      const { repository, render } = await makeRepositoryWithAFileOutside();
+      writeFileSync(
+        path.join(repository, 'inside.less'),
+        '.a { color: tomato; }',
+      );
+
+      const html = await render('@import "inside.less";\n');
+
+      expect(html).toContain('color: tomato');
+    });
+
+    it('compiles no .less file', async () => {
+      // Less follows the `@import`s of the file itself, wherever they lead.
+      const { repository, render } =
+        await makeRepositoryWithAFileOutside(false);
+      writeFileSync(
+        path.join(repository, 'inside.less'),
+        '.a { color: tomato; }',
+      );
+
+      const html = await render('@import "inside.less";\n');
+
+      expect(html).not.toContain('color: tomato');
+      expect(html).toContain('Less follows the imports of a .less file');
+    });
+
+    it.each([
+      ['an inline image embed', 'See ![[../outside.png]] here.\n'],
+      ['an image', 'See ![](../outside.png) here.\n'],
+      ['the src of an img element', '<img src="../outside.png">\n'],
+      ['the srcset of an img element', '<img srcset="../outside.png 1x">\n'],
+      [
+        'the srcset of a source element',
+        '<picture><source srcset="../outside.png 1x"><img src="inside.png"></picture>\n',
+      ],
+      [
+        'the background of a slide',
+        '<!-- slide data-background-image="../outside.png" -->\n',
+      ],
+    ])(
+      'shows no image from outside the notebook by %s',
+      async (_name, markdown) => {
+        const { tmpDir, repository, render } =
+          await makeRepositoryWithAFileOutside(false);
+        writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+        writeFileSync(path.join(repository, 'inside.png'), 'not really a png');
+
+        const html = await render(markdown);
+
+        expect(html).not.toMatch(
+          /(src|srcset|data-background-image)="[^"]*outside\.png/,
+        );
+      },
+    );
+
+    it('shows an image of the notebook, however it is named', async () => {
+      const { repository, render } =
+        await makeRepositoryWithAFileOutside(false);
+      writeFileSync(path.join(repository, 'inside.png'), 'not really a png');
+
+      const html = await render(
+        'See ![[inside.png]] and ![](./inside.png) here.\n<img src="inside.png">\n',
+      );
+
+      expect(html.match(/src="[^"]*inside\.png/g)).toHaveLength(3);
+    });
+
+    it('shows an image from outside the notebook while the notebook is trusted', async () => {
+      const { tmpDir, render } = await makeRepositoryWithAFileOutside();
+      writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+      const html = await render('See ![](../outside.png) here.\n');
+
+      expect(html).toMatch(/src="file:[^"]*outside\.png/);
+    });
+
+    it('leaves a link to a file outside the notebook alone', async () => {
+      // Following a link is the user’s own doing.
+      const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+      writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+      const html = await render('[a file](../outside.png)\n');
+
+      expect(html).toMatch(/href="file:[^"]*outside\.png/);
+    });
+
+    it('reads no data file from outside the notebook for a diagram', async () => {
+      const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+      writeFileSync(
+        path.join(tmpDir, 'outside.csv'),
+        `t\n${FROM_THE_DATA_FILE}\n`,
+      );
+
+      const html = await render(vegaLiteWithText('../outside.csv'));
+
+      expect(html).not.toContain(FROM_THE_DATA_FILE);
+    });
+
+    it('reads a data file from outside the notebook while the notebook is trusted', async () => {
+      const { tmpDir, render } = await makeRepositoryWithAFileOutside();
+      writeFileSync(
+        path.join(tmpDir, 'outside.csv'),
+        `t\n${FROM_THE_DATA_FILE}\n`,
+      );
+
+      const html = await render(vegaLiteWithText('../outside.csv'));
+
+      expect(html).toContain(FROM_THE_DATA_FILE);
+    });
+
+    it('reads a data file of the notebook', async () => {
+      const { repository, render } =
+        await makeRepositoryWithAFileOutside(false);
+      writeFileSync(path.join(repository, 'inside.csv'), 't\nINSIDE_VALUE\n');
+
+      const html = await render(vegaLiteWithText('inside.csv'));
+
+      expect(html).toContain('INSIDE_VALUE');
+    });
+
+    it('does not run d2', async () => {
+      // D2 reads the image files a diagram names, relative to the note.
+      const { render } = await makeRepositoryWithAFileOutside(false, {
+        d2Path: '/nowhere/d2',
+      });
+
+      const html = await render('```d2\na -> b\n```\n');
+
+      expect(html).toContain('Not rendered: D2 reads the image files');
+    });
+
+    it('does not run the plantuml.jar', async () => {
+      const { render } = await makeRepositoryWithAFileOutside(false, {
+        plantumlJarPath: '/nowhere/plantuml.jar',
+        plantumlServer: '',
+      });
+
+      const html = await render('```plantuml\nAlice -> Bob\n```\n');
+
+      expect(html).toContain('Not rendered with plantuml.jar');
+    });
+
+    it('looks for the plantuml.jar while the notebook is trusted', async () => {
+      const { render } = await makeRepositoryWithAFileOutside(undefined, {
+        plantumlJarPath: '/nowhere/plantuml.jar',
+        plantumlServer: '',
+      });
+
+      const html = await render('```plantuml\nAlice -> Bob\n```\n');
+
+      expect(html).toContain('plantuml.jar file not found');
+    });
+  });
+
+  describe('runs no script of the notebook’s files', () => {
+    const scriptImport = '@import "a.js";\n';
+
+    /**
+     * The preview page. A script a note imports is written into the page
+     * there, not into the note: only while script execution is on does the
+     * note keep what it imported (see `preview-scripts-gate.test.ts`).
+     */
+    async function previewPage(notebook: Notebook, repository: string) {
+      notebook.config.enableScriptExecution = true;
+      notebook.previewScriptsEnabled = true;
+      const engine = notebook.getNoteMarkdownEngine(
+        path.join(repository, 'note.md'),
+      );
+      return engine.generateHTMLTemplateForPreview({
+        inputString: scriptImport,
+        config: notebook.config as WebviewConfig,
+        vscodePreviewPanel: null,
+      });
+    }
+
+    it('loads none, whatever the host said', async () => {
+      // The scripts would be the repository’s own.
+      const { repository, notebook } =
+        await makeRepositoryWithAFileOutside(false);
+      writeFileSync(path.join(repository, 'a.js'), 'window.a = 1;');
+
+      const html = await previewPage(notebook, repository);
+
+      expect(html).not.toMatch(/<script[^>]*a\.js/);
+    });
+
+    it('loads them while the notebook is trusted', async () => {
+      const { repository, notebook } = await makeRepositoryWithAFileOutside();
+      writeFileSync(path.join(repository, 'a.js'), 'window.a = 1;');
+
+      const html = await previewPage(notebook, repository);
+
+      expect(html).toMatch(/<script[^>]*a\.js/);
+    });
+
+    it('loads them once the host grants trust', async () => {
+      const { repository, notebook } =
+        await makeRepositoryWithAFileOutside(false);
+      writeFileSync(path.join(repository, 'a.js'), 'window.a = 1;');
+      notebook.trusted = true;
+
+      const html = await previewPage(notebook, repository);
+
+      expect(html).toMatch(/<script[^>]*a\.js/);
     });
   });
 });

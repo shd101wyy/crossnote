@@ -6,7 +6,12 @@ import * as vl from '../../dependencies/vega-lite/vega-lite.min.js';
 import * as utility from '../utility';
 import * as vega from './vega';
 
-export async function toSVG(spec: string = '', baseURL: string = '') {
+export async function toSVG(
+  spec: string = '',
+  baseURL: string = '',
+  /** See `vega.toSVG`. */
+  mayReadFile?: (absolutePath: string) => boolean,
+) {
   spec = spec.trim();
   let d;
   if (spec[0] !== '{') {
@@ -19,7 +24,8 @@ export async function toSVG(spec: string = '', baseURL: string = '') {
   return utility.allowUnsafeEval(() => {
     return utility.allowUnsafeNewFunction(() => {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      return vega.toSVG(JSON.stringify((vl as any).compile(d).spec), baseURL);
+      const spec = JSON.stringify((vl as any).compile(d).spec);
+      return vega.toSVG(spec, baseURL, mayReadFile);
     });
   });
 }

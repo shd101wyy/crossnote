@@ -2,7 +2,10 @@ import type { CheerioAPI } from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
 import { escape } from 'html-escaper';
 import * as path from 'path';
-import { isPathInsideDirectory } from '../lib/paths';
+import {
+  isOutsideUntrustedNotebook,
+  untrustedNotebookRefusal,
+} from '../lib/paths';
 import { Notebook } from '../notebook';
 import { findFragmentTargetLine } from '../notebook/note-fragments';
 import HeadingIdGenerator from '../markdown-engine/heading-id-generator';
@@ -143,14 +146,11 @@ async function resolveEmbed(
   }
 
   // A notebook the user does not vouch for imports nothing from outside it.
-  if (
-    !notebook.trusted &&
-    !isPathInsideDirectory(notebook.notebookPath.fsPath, resolvedPath)
-  ) {
+  if (isOutsideUntrustedNotebook(notebook, resolvedPath)) {
     $placeholder.replaceWith(
-      `<div class="wikilink-embed-content wikilink-embed-error">Not embedded: "${escape(
-        embedPath,
-      )}" is outside this notebook, which is not trusted</div>`,
+      `<div class="wikilink-embed-content wikilink-embed-error">${escape(
+        untrustedNotebookRefusal('Not embedded', embedPath),
+      )}</div>`,
     );
     return;
   }

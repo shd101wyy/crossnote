@@ -24,7 +24,10 @@ import { parseBlockInfo } from '../lib/block-info/parse-block-info';
 import { cssForStyle } from '../lib/css-for-style';
 import { mapAbsoluteCssUrls } from '../lib/css-urls';
 import { jsonForScript } from '../lib/json-for-script';
-import { isPathInsideDirectory } from '../lib/paths';
+import {
+  isOutsideUntrustedNotebook,
+  isPathInsideDirectory,
+} from '../lib/paths';
 import { normalizeSecurityPolicy } from '../lib/security-policy';
 import {
   FileSystemApi,
@@ -3038,13 +3041,50 @@ sidebarTOCBtn.addEventListener('click', function(event) {
   }
 
   /**
-   * Resolve a link from the rendered HTML (`src`, `href`, …) to a URL.
-   *
-   * The link is a URL, not a filesystem path: markdown-it has already
-   * percent-encoded it (`图.png` → `%E5%9B%BE.png`), and it may carry a
-   * `?cache-buster` or `#fragment`. The path part is decoded before it is
-   * resolved and the suffix is re-attached afterwards, so the host builds its
-   * URL from a real file path (issues vscode-mpe#2441, vscode-mpe#2328).
+   * The absolute path of the local file a link names, or `null` when the
+   * link names none: a URL, another scheme, a fragment, `data:`. The link is
+   * a URL, not a filesystem path: markdown-it has already percent-encoded
+   * it (`图.png` → `%E5%9B%BE.png`), and the path part is decoded before it
+   * is resolved.
+   */
+  private localPathOf(
+    filePath: string = '',
+    fileDirectoryPath: string = '',
+  ): string | null {
+    if (
+      filePath.match(this.protocolsWhiteListRegExp) ||
+      filePath.startsWith('data:image/') ||
+      filePath.startsWith('tag://') ||
+      filePath[0] === '#'
+    ) {
+      return null;
+    }
+    const { path: linkPath } = utility.splitUrlReference(filePath);
+    return linkPath[0] === '/'
+      ? path.resolve(this.projectDirectoryPath.fsPath, '.' + linkPath)
+      : path.resolve(fileDirectoryPath || this.fileDirectoryPath, linkPath);
+  }
+
+  /**
+   * Whether the page may load the local file a link names: a notebook that
+   * is not trusted shows none from outside it.
+   */
+  private mayLoadFile(
+    filePath: string = '',
+    fileDirectoryPath: string = '',
+  ): boolean {
+    const absolutePath = this.localPathOf(filePath, fileDirectoryPath);
+    return (
+      absolutePath === null ||
+      !isOutsideUntrustedNotebook(this.notebook, absolutePath)
+    );
+  }
+
+  /**
+   * Resolve a link from the rendered HTML (`src`, `href`, …) to a URL. A
+   * link may carry a `?cache-buster` or `#fragment`: the suffix is
+   * re-attached afterwards, so the host builds its URL from a real file
+   * path (issues vscode-mpe#2441, vscode-mpe#2328).
    *
    * @param filePath
    * @param relative: whether to use the path relative to filePath or not.
@@ -3054,22 +3094,11 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     relative: boolean,
     fileDirectoryPath: string = '',
   ) {
-    if (
-      filePath.match(this.protocolsWhiteListRegExp) ||
-      filePath.startsWith('data:image/') ||
-      filePath.startsWith('tag://') ||
-      filePath[0] === '#'
-    ) {
+    const absolutePath = this.localPathOf(filePath, fileDirectoryPath);
+    if (absolutePath === null || (relative && filePath[0] !== '/')) {
       return filePath;
     }
-    if (relative && filePath[0] !== '/') {
-      return filePath;
-    }
-    const { path: linkPath, suffix } = utility.splitUrlReference(filePath);
-    const absolutePath =
-      linkPath[0] === '/'
-        ? path.resolve(this.projectDirectoryPath.fsPath, '.' + linkPath)
-        : path.resolve(fileDirectoryPath || this.fileDirectoryPath, linkPath);
+    const { suffix } = utility.splitUrlReference(filePath);
     if (relative) {
       return (
         utility.escapeUrlPath(
@@ -3418,8 +3447,12 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         if (!SLIDE_BACKGROUNDS.includes(name.toLowerCase())) {
           continue;
         }
-        // A background that is not written as an address names none.
-        if (typeof slideConfig[name] === 'string') {
+        // A background that is not written as an address names none, and a
+        // notebook that is not trusted shows none from outside it.
+        if (
+          typeof slideConfig[name] === 'string' &&
+          this.mayLoadFile(slideConfig[name])
+        ) {
           slideConfig[name] = this.resolveFilePath(
             slideConfig[name],
             useRelativeFilePath,
@@ -3847,6 +3880,9 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       d2Layout: this.notebook.config.d2Layout,
       d2Theme: this.notebook.config.d2Theme,
       d2Sketch: this.notebook.config.d2Sketch,
+      notebookTrusted: this.notebook.trusted,
+      mayReadFile: (absolutePath: string) =>
+        !isOutsideUntrustedNotebook(this.notebook, absolutePath),
     });
     await enhanceWithFencedCodeChunks(
       $,
@@ -3864,6 +3900,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       usePreviewLinkPolicy
         ? this.notebook.securityPolicy.additionalLinkSchemes
         : [],
+      (src: string) => this.mayLoadFile(src, options.fileDirectoryPath),
     );
 
     if (this.notebook.config.enableExtendedTableSyntax) {

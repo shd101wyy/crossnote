@@ -76,6 +76,8 @@ export default async function enhance({
   d2Layout,
   d2Theme,
   d2Sketch,
+  notebookTrusted = true,
+  mayReadFile,
 }: {
   $: CheerioAPI;
   graphsCache: { [key: string]: string };
@@ -90,6 +92,14 @@ export default async function enhance({
   d2Layout: string;
   d2Theme: number;
   d2Sketch: boolean;
+  /**
+   * Whether the user vouches for the files of the notebook. D2 and the
+   * PlantUML jar read whatever a diagram names, and nothing checks where:
+   * they do not run otherwise.
+   */
+  notebookTrusted?: boolean;
+  /** Whether a Vega spec may read the local file it names, by absolute path. */
+  mayReadFile?: (absolutePath: string) => boolean;
 }): Promise<void> {
   const asyncFunctions: Promise<void>[] = [];
   const allBlocks = $('[data-role="codeBlock"]');
@@ -139,6 +149,8 @@ export default async function enhance({
         d2Layout,
         d2Theme,
         d2Sketch,
+        notebookTrusted,
+        mayReadFile,
       }),
     );
   });
@@ -161,6 +173,8 @@ async function renderDiagram({
   d2Layout,
   d2Theme,
   d2Sketch,
+  notebookTrusted,
+  mayReadFile,
 }: {
   $container: Cheerio<AnyNode>;
   normalizedInfo: BlockInfo;
@@ -178,6 +192,8 @@ async function renderDiagram({
   d2Layout: string;
   d2Theme: number;
   d2Sketch: boolean;
+  notebookTrusted: boolean;
+  mayReadFile?: (absolutePath: string) => boolean;
 }): Promise<void> {
   let $output: string | Cheerio<AnyNode> | null = null;
   // When true, the original fenced code block is left visible instead of being
@@ -275,6 +291,7 @@ async function renderDiagram({
               fileDirectoryPath,
               serverURL: plantumlServer,
               plantumlJarPath,
+              trusted: notebookTrusted,
             });
             graphsCache[checksum] = svg; // store to new cache
           }
@@ -331,7 +348,11 @@ async function renderDiagram({
             if (!svg) {
               const vegaFunctionToCall =
                 normalizedInfo.language === 'vega' ? vegaToSvg : vegaLiteToSvg;
-              svg = await vegaFunctionToCall(code, fileDirectoryPath);
+              svg = await vegaFunctionToCall(
+                code,
+                fileDirectoryPath,
+                mayReadFile,
+              );
               graphsCache[checksum] = svg; // store to new cache
             }
             $output = `<p data-processed ${stringifyBlockAttributes(
@@ -353,6 +374,14 @@ async function renderDiagram({
           break;
         }
         case 'd2': {
+          // D2 reads the image files a diagram names, relative to the note,
+          // and nothing checks where: it does not run for a notebook that is
+          // not trusted.
+          if (!notebookTrusted) {
+            throw new Error(
+              'Not rendered: D2 reads the image files a diagram names, and this notebook is not trusted',
+            );
+          }
           // Per-block overrides are parsed by crossnote's block-info parser
           // from the fence info string (e.g. ```d2 layout=elk theme=200 sketch)
           // and stored as typed values in normalizedInfo.attributes.

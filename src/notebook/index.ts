@@ -190,9 +190,17 @@ export class Notebook {
    * are merged from the repository's `.crossnote/config.js`, which is
    * untrusted content. Only the host application may set this flag
    * (e.g. from a user-scoped, application-scope setting); repository
-   * files must never be able to turn it on.
+   * files must never be able to turn it on. And nothing turns it on
+   * while the notebook is not trusted: the scripts would be the
+   * repository's own.
    */
-  public previewScriptsEnabled: boolean = false;
+  private hostPreviewScriptsEnabled: boolean = false;
+  public get previewScriptsEnabled(): boolean {
+    return this.hostPreviewScriptsEnabled && this.hostTrusted;
+  }
+  public set previewScriptsEnabled(enabled: boolean) {
+    this.hostPreviewScriptsEnabled = enabled;
+  }
   /**
    * Extra absolute directories that `<script src>` tags in head.html may
    * resolve into when `previewScriptsEnabled` is on, in addition to the

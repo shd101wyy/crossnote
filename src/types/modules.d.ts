@@ -75,7 +75,11 @@ declare module 'plantuml-encoder' {
 }
 
 declare module 'vega-loader' {
-  export function loader(options?: { baseURL?: string }): unknown;
+  export interface Loader {
+    /** Reads a local file a spec named, by the path it resolved to. */
+    file(uri: string): Promise<string>;
+  }
+  export function loader(options?: { baseURL?: string }): Loader;
 }
 
 declare module 'imagemagick-cli' {

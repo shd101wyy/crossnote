@@ -36,3 +36,28 @@ export function isPathInsideDirectory(
     !path.isAbsolute(relative)
   );
 }
+
+/** What the two functions below need of a notebook. */
+export interface NotebookTrust {
+  readonly trusted: boolean;
+  readonly notebookPath: { readonly fsPath: string };
+}
+
+/**
+ * Whether the notebook is one the user does not vouch for and `absolutePath`
+ * is a local file outside it: a note of such a notebook names no such file.
+ */
+export function isOutsideUntrustedNotebook(
+  notebook: NotebookTrust,
+  absolutePath: string,
+): boolean {
+  return (
+    !notebook.trusted &&
+    !isPathInsideDirectory(notebook.notebookPath.fsPath, absolutePath)
+  );
+}
+
+/** What the page says where a note named such a file, and nothing was done. */
+export function untrustedNotebookRefusal(what: string, target: string): string {
+  return `${what}: "${target}" is outside this notebook, which is not trusted`;
+}

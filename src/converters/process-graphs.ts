@@ -4,6 +4,7 @@ import { compileLaTeX } from '../code-chunk/code-chunk';
 import { CodeChunkData } from '../code-chunk/code-chunk-data';
 import { parseBlockAttributes } from '../lib/block-attributes';
 import computeChecksum from '../lib/compute-checksum';
+import { isOutsideUntrustedNotebook } from '../lib/paths';
 import { Notebook } from '../notebook';
 import * as plantumlAPI from '../renderers/puml';
 import { renderPele } from '../renderers/pele';
@@ -234,6 +235,10 @@ export async function processGraphs(
     return displayPNGFilePath;
   }
 
+  // A notebook that is not trusted reads no local file from outside it.
+  const mayReadFile = (absolutePath: string) =>
+    !isOutsideUntrustedNotebook(notebook, absolutePath);
+
   for (const codeData of codes) {
     const { start, end, content, options, optionsStr } = codeData;
     const def = lines[start].trim().slice(3).trim();
@@ -251,6 +256,7 @@ export async function processGraphs(
             fileDirectoryPath,
             plantumlJarPath: notebook.config.plantumlJarPath,
             serverURL: notebook.config.plantumlServer,
+            trusted: notebook.trusted,
           });
         }
         await convertSVGToPNGFile(
@@ -295,7 +301,11 @@ export async function processGraphs(
         const checksum = computeChecksum(optionsStr + content);
         let svg = graphsCache[checksum];
         if (!svg) {
-          svg = await vegaLiteAPI.toSVG(content, fileDirectoryPath);
+          svg = await vegaLiteAPI.toSVG(
+            content,
+            fileDirectoryPath,
+            mayReadFile,
+          );
         }
         await convertSVGToPNGFile(
           options['filename'] as string | undefined,
@@ -317,7 +327,7 @@ export async function processGraphs(
         const checksum = computeChecksum(optionsStr + content);
         let svg = graphsCache[checksum];
         if (!svg) {
-          svg = await vegaAPI.toSVG(content, fileDirectoryPath);
+          svg = await vegaAPI.toSVG(content, fileDirectoryPath, mayReadFile);
         }
         await convertSVGToPNGFile(
           options['filename'] as string | undefined,
