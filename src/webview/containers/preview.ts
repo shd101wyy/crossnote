@@ -3092,9 +3092,10 @@ const PreviewContainer = createContainer(() => {
    * re-highlight the editor selection in the new content.
    *
    * A web font that lands changes the layout and nothing in the page: a line
-   * with a formula is taller until MathJax's font is in, so the lines below
-   * are lower than a scroll map built before says. The observer does not
-   * fire for it, so the map is dropped when the font arrives.
+   * with a formula is taller until MathJax's font is in, so once it lands
+   * the lines below it are higher than a scroll map built before says. The
+   * observer does not fire for it, so the map is dropped when the font
+   * arrives.
    */
   useEffect(() => {
     const element = previewElement.current;
