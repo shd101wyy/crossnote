@@ -6,16 +6,6 @@ import { MarkdownEngine } from '../src/markdown-engine';
 import { Notebook } from '../src/notebook';
 import { NotebookConfig } from '../src/notebook/types';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 /**
  * A note may run a program only when `enableScriptExecution` is on, as a code
  * chunk may (#642): its `pandoc_args` and the pandoc export a save starts

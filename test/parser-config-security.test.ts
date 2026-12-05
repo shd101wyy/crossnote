@@ -23,15 +23,6 @@ jest.mock('child_process', () => ({
 }));
 
 // Mock `less` since it's not available in the test environment
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
 
 /**
  * Regression tests for GHSA-427h-jhpr-8jch: `.crossnote/config.js` and

@@ -3,16 +3,6 @@ import * as path from 'path';
 import { mkdirSync, track } from '../src/lib/temp';
 import { Notebook } from '../src/notebook';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 /**
  * The `onDidParseMarkdown` of a notebook's `parser.js` runs on the page after
  * the sanitizer had it, so what the hook added came out as it was written: a

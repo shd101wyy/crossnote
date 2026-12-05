@@ -358,7 +358,7 @@ async function loadFile(
     // less file
     const data = await notebook.fs.readFile(filePath);
     return await new Promise<string>((resolve, reject) => {
-      renderLess(data, { paths: [path.dirname(filePath)] }, (error, output) => {
+      renderLess(data, [path.dirname(filePath)], (error, output) => {
         if (error) {
           return reject(error);
         } else {

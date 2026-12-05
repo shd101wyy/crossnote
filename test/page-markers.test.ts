@@ -12,16 +12,6 @@ import {
 } from '../src/markdown-engine/page-markers';
 import { Notebook } from '../src/notebook';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 /** The token of the rendering whose markers are looked for. */
 const TOKEN = '0123456789abcdef0123456789abcdef';
 

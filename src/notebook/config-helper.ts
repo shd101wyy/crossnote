@@ -153,29 +153,25 @@ async function getGlobalStyles(configPath: string, fs: FileSystemApi) {
       .crossnote.crossnote { display: none !important; }`;
     };
 
-    renderLess(
-      fileContent,
-      { paths: [path.dirname(globalLessPath)] },
-      (error, output) => {
-        if (error) {
-          return resolve(generateErrorMessage(error));
-        } else {
-          // Relative `url(...)` references are resolved here, against
-          // style.less's own directory, because that is the last point at
-          // which it is known: the compiled CSS is inlined into a `<style>`
-          // tag (so the browser would resolve it against the preview
-          // document) and a host may concatenate this with another
-          // directory's style.less before it is ever rendered.
-          return resolve(
-            resolveRelativeCssUrls(
-              output?.css || '',
-              path.dirname(globalLessPath),
-              (filePath) => fs.exists(filePath),
-            ),
-          );
-        }
-      },
-    );
+    renderLess(fileContent, [path.dirname(globalLessPath)], (error, output) => {
+      if (error) {
+        return resolve(generateErrorMessage(error));
+      } else {
+        // Relative `url(...)` references are resolved here, against
+        // style.less's own directory, because that is the last point at
+        // which it is known: the compiled CSS is inlined into a `<style>`
+        // tag (so the browser would resolve it against the preview
+        // document) and a host may concatenate this with another
+        // directory's style.less before it is ever rendered.
+        return resolve(
+          resolveRelativeCssUrls(
+            output?.css || '',
+            path.dirname(globalLessPath),
+            (filePath) => fs.exists(filePath),
+          ),
+        );
+      }
+    });
   });
 }
 

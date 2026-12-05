@@ -25,16 +25,6 @@ jest.mock('../src/converters/ebook-convert', () => ({
   ebookConvert: jest.fn(),
 }));
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 const MARKUP_IN_A_LINK =
   '- [<span title=" onmouseover=window.__pwn_heading=1 x="">H</span>](other.md)\n';
 

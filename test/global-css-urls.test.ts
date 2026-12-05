@@ -24,15 +24,15 @@ import { WebviewConfig } from '../src/notebook/types';
 import { useExternalAddFileProtocolFunction } from '../src/utility';
 
 /**
- * less does not run under jest (see head-html-sanitize.test.ts); the compiled
- * CSS is fed in directly, which is what the url rewriting operates on anyway.
+ * Less is not compiled here: the compiled CSS is fed in directly, which is
+ * what the url rewriting operates on anyway.
  */
 let mockLessOutput = '';
-jest.mock('less', () => ({
-  render: (
+jest.mock('../src/lib/render-less', () => ({
+  renderLess: (
     _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
+    _paths: string[],
+    callback: (error: null, output: { css: string }) => void,
   ) => {
     callback(null, { css: mockLessOutput });
   },

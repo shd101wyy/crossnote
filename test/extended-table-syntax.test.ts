@@ -6,16 +6,6 @@ import { MarkdownEngine } from '../src/markdown-engine';
 import { Notebook } from '../src/notebook';
 import enhance from '../src/render-enhancers/extended-table-syntax';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 async function enhanceRows(secondRow: string[]) {
   const cells = (tag: string, row: string[]) =>
     row.map((cell) => `<${tag}>${cell}</${tag}>`).join('');

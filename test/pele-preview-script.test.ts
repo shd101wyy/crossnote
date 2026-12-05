@@ -10,16 +10,6 @@ import { MarkdownEngine } from '../src/markdown-engine';
 import { Notebook } from '../src/notebook';
 import { WebviewConfig } from '../src/notebook/types';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 const NOTE = `# Flows
 
 \`\`\`pele

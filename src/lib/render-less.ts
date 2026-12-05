@@ -1,26 +1,70 @@
-import * as less from 'less';
+import less from 'less';
 
 /**
- * Compile Less without letting it run code. Where a sheet says `@plugin`,
- * Less loads a Node module; a note imports a `.less` file, so that would let
- * a note run a program while `enableScriptExecution` is off. JavaScript in
- * a sheet is off by default, and is said again here so that it stays so.
- * Every compilation of Less goes through here.
+ * What crossnote takes from Less that its type definitions (3.0) do not
+ * know: a Less of its own, and the loader of plugins every parse goes
+ * through.
+ */
+interface LessOfNode extends LessStatic {
+  /** Makes a Less of one's own; `render` and `parse` are bound to it. */
+  createFromEnvironment(
+    environment: unknown,
+    fileManagers: unknown[],
+  ): LessStatic & { PluginLoader: unknown };
+  AbstractPluginLoader: new () => object;
+  LessError: new (error: { message: string }) => unknown;
+  environment: { fileManagers: unknown[] };
+}
+
+const lessOfNode = less as LessOfNode;
+
+const NOT_ALLOWED = '@plugin is not allowed: Less would run the file as code';
+
+/**
+ * The loader of plugins that refuses. Where a sheet says `@plugin`, Less
+ * asks its loader for the file it names and then evaluates the text as
+ * code — in a sheet another one imports too, and in one fetched from the
+ * web: Less parses every imported sheet anew, so a parser option is not
+ * where this is stopped. Every parse makes a plugin manager, which takes
+ * the loader of the Less that parses.
+ */
+class NoPlugins extends lessOfNode.AbstractPluginLoader {
+  /** Where Less runs the text of a plugin; it refuses, however the text arrived. */
+  evalPlugin() {
+    return new lessOfNode.LessError({ message: NOT_ALLOWED });
+  }
+
+  /** The file is neither read nor fetched. */
+  loadPlugin() {
+    return Promise.reject(new Error(NOT_ALLOWED));
+  }
+}
+
+// A Less of crossnote's own. `render` and `parse` are bound to the Less
+// they are made with, and it is that Less's loader of plugins every parse
+// takes: the Less that `less` exports would take its own.
+const safeLess = lessOfNode.createFromEnvironment(
+  lessOfNode.environment,
+  lessOfNode.environment.fileManagers,
+);
+safeLess.PluginLoader = NoPlugins;
+
+/**
+ * Compile Less without letting it run code. A note imports a `.less` file,
+ * so `@plugin` would let a note run a program while `enableScriptExecution`
+ * is off; JavaScript in a sheet is off by default, and is said again here so
+ * that it stays so. Every compilation of Less goes through here.
+ *
+ * @param paths where the sheets it imports are looked for
  */
 export function renderLess(
   input: string,
-  options: Less.Options,
+  paths: string[],
   callback: (
     error: Less.RenderError | null,
     output: Less.RenderOutput | undefined,
   ) => void,
 ): void {
-  // `disablePluginRule` is an option of Less that its type definitions
-  // (3.0) predate; Less has it since 4.1.3.
-  const safeOptions: Less.Options & { disablePluginRule: boolean } = {
-    ...options,
-    javascriptEnabled: false,
-    disablePluginRule: true,
-  };
-  less.render(input, safeOptions, callback);
+  // Nothing else is passed to Less: `plugins`, for one, would load code.
+  safeLess.render(input, { paths, javascriptEnabled: false }, callback);
 }

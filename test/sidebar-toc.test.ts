@@ -20,16 +20,6 @@ const MUTATION = MUTATIONS[0];
  * of the note, as HTML. It is sanitized where it is built.
  */
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 /**
  * What a browser must not find in the markup: an event handler, a script, or
  * an address that runs script.
