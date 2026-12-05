@@ -147,6 +147,15 @@ ${content}
 @enduml`;
   }
 
+  // A server task is made for one server. When the configured server changes
+  // — a setting edited, or the configuration of a workspace applied once the
+  // user comes to trust it, with the preview open — a diagram is sent to the
+  // new one, without a reload.
+  const task = TASKS[fileDirectoryPath];
+  if (task instanceof PlantUMLServerTask && task.serverURL !== serverURL) {
+    TASKS[fileDirectoryPath] = null;
+  }
+
   if (!TASKS[fileDirectoryPath]) {
     if (serverURL) {
       TASKS[fileDirectoryPath] = new PlantUMLServerTask(serverURL);

@@ -23,7 +23,8 @@ async function responseToSvg(res: Response): Promise<string> {
 }
 
 export default class PlantUMLServerTask {
-  private serverURL: string;
+  /** The server every diagram of this task is sent to. */
+  public serverURL: string;
 
   constructor(serverURL: string) {
     this.serverURL = serverURL;

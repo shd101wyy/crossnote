@@ -176,3 +176,12 @@ closed by a test that fails without its fix:
   `.crossnote` directory says is still read when the notebook is initialized,
   and not again — the extension loads that directory itself and hands it over
   in `updateConfig`, as it does for every other configuration change.
+- Checked in real VS Code 1.149, with the extension installed and workspace
+  trust enabled: a grant in place applies the workspace's configuration with
+  no reload of the window and no restart of the extension hosts (VS Code's
+  trust transition participant only evaluates extension enablement again),
+  and taking trust back stops and starts the extension hosts, again with no
+  reload. One check failed after a grant in place: a PlantUML diagram kept
+  going to the server the task of its directory had been made for. That task
+  is made anew when the configured server changes now
+  (`test/plantuml-server.test.ts`).
