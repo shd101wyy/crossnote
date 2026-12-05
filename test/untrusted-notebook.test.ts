@@ -8,6 +8,7 @@ import {
 } from 'fs';
 import * as path from 'path';
 import { mkdirSync, track } from '../src/lib/temp';
+import { processGraphs } from '../src/converters/process-graphs';
 import { Notebook } from '../src/notebook/index';
 import { WebviewConfig } from '../src/notebook/types';
 
@@ -509,6 +510,127 @@ describe('a notebook the user does not vouch for', () => {
       const html = await render('```plantuml\nAlice -> Bob\n```\n');
 
       expect(html).toContain('plantuml.jar file not found');
+    });
+  });
+
+  describe('reads no file of the user’s in what an export draws', () => {
+    /** The note as an export leaves it, its diagrams drawn. */
+    async function exportDiagrams(
+      notebook: Notebook,
+      repository: string,
+      markdown: string,
+    ) {
+      return (
+        await processGraphs(markdown, {
+          fileDirectoryPath: repository,
+          projectDirectoryPath: repository,
+          imageDirectoryPath: path.join(repository, 'images'),
+          imageFilePrefix: '',
+          useRelativeFilePath: false,
+          codeChunksData: {},
+          graphsCache: {},
+          addOptionsStr: false,
+          notebook,
+        })
+      ).outputString;
+    }
+
+    it('does not run the plantuml.jar', async () => {
+      const { repository, notebook } = await makeRepositoryWithAFileOutside(
+        false,
+        {
+          plantumlJarPath: '/nowhere/plantuml.jar',
+          plantumlServer: '',
+        },
+      );
+
+      const output = await exportDiagrams(
+        notebook,
+        repository,
+        '```plantuml\nAlice -> Bob\n```\n',
+      );
+
+      expect(output).toContain('Not rendered with plantuml.jar');
+    });
+
+    it('looks for the plantuml.jar while the notebook is trusted', async () => {
+      const { repository, notebook } = await makeRepositoryWithAFileOutside(
+        undefined,
+        {
+          plantumlJarPath: '/nowhere/plantuml.jar',
+          plantumlServer: '',
+        },
+      );
+
+      const output = await exportDiagrams(
+        notebook,
+        repository,
+        '```plantuml\nAlice -> Bob\n```\n',
+      );
+
+      expect(output).toContain('plantuml.jar file not found');
+    });
+
+    /**
+     * Export `markdown`, and what was read from disk while its diagrams
+     * were drawn, by resolved path.
+     */
+    async function exportAndReads(
+      notebook: Notebook,
+      repository: string,
+      markdown: string,
+    ) {
+      const nodeFs = jest.requireActual('fs') as {
+        readFile: (...args: unknown[]) => unknown;
+      };
+      const realReadFile = nodeFs.readFile;
+      const reads: string[] = [];
+      jest
+        .spyOn(nodeFs, 'readFile')
+        .mockImplementation((...args: unknown[]) => {
+          reads.push(path.resolve(String(args[0])));
+          return realReadFile(...args);
+        });
+      try {
+        await exportDiagrams(notebook, repository, markdown);
+      } finally {
+        jest.restoreAllMocks();
+      }
+      return reads;
+    }
+
+    it('reads no data file from outside the notebook for a diagram', async () => {
+      const { tmpDir, repository, notebook } =
+        await makeRepositoryWithAFileOutside(false);
+      writeFileSync(
+        path.join(tmpDir, 'outside.csv'),
+        `t\n${FROM_THE_DATA_FILE}\n`,
+      );
+
+      const reads = await exportAndReads(
+        notebook,
+        repository,
+        vegaLiteWithText('../outside.csv'),
+      );
+
+      expect(reads).not.toContain(path.join(tmpDir, 'outside.csv'));
+    });
+
+    it('reads a data file from outside the notebook while the notebook is trusted', async () => {
+      const { tmpDir, repository, notebook } =
+        await makeRepositoryWithAFileOutside();
+      writeFileSync(
+        path.join(tmpDir, 'outside.csv'),
+        `t\n${FROM_THE_DATA_FILE}\n`,
+      );
+
+      const reads = await exportAndReads(
+        notebook,
+        repository,
+        vegaLiteWithText('../outside.csv'),
+      );
+
+      expect(reads).toContain(path.join(tmpDir, 'outside.csv'));
     });
   });
 
