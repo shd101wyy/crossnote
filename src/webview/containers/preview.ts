@@ -3090,6 +3090,11 @@ const PreviewContainer = createContainer(() => {
    * whenever the preview content changes — a MathJax that arrives late
    * typesets the page in place, and every line below a formula moves — and
    * re-highlight the editor selection in the new content.
+   *
+   * A web font that lands changes the layout and nothing in the page: a line
+   * with a formula is taller until MathJax's font is in, so the lines below
+   * are lower than a scroll map built before says. The observer does not
+   * fire for it, so the map is dropped when the font arrives.
    */
   useEffect(() => {
     const element = previewElement.current;
@@ -3113,8 +3118,13 @@ const PreviewContainer = createContainer(() => {
       subtree: true,
       characterData: true,
     });
+    const dropScrollMap = () => {
+      scrollMap.current = null;
+    };
+    document.fonts.addEventListener('loadingdone', dropScrollMap);
     return () => {
       observer.disconnect();
+      document.fonts.removeEventListener('loadingdone', dropScrollMap);
       cancelAnimationFrame(frame);
     };
   }, [highlightSourceSelection]);

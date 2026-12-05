@@ -689,6 +689,106 @@ test('scroll sync is right after a late MathJax typeset the preview in place (#5
 });
 
 /**
+ * A line with a formula is taller until MathJax's web font is in. A scroll map
+ * built before the font lands is the map of that taller page, and a sync
+ * after it lands puts a line a few pixels higher for every formula above it.
+ * The font changes the layout and nothing in the page, so the observer that
+ * drops the map on a change of content never fires: the font has to drop it.
+ */
+test("scroll sync is right after MathJax's web font moves the page", async ({
+  page,
+}) => {
+  const sourceUri = 'file:///tmp/crossnote-font-scroll-map.md';
+  // MathJax's web font is held back until the scroll map is built without it.
+  let releaseFonts: () => void = () => undefined;
+  const fonts = new Promise<void>((resolve) => (releaseFonts = resolve));
+  await page.route(/\.woff2?(\?|$)/, async (route) => {
+    await fonts;
+    await route.continue();
+  });
+
+  // MathJax arrives before the math of the note does, so nothing here waits
+  // on the fail-open bound: only its font is late.
+  await openPreviewBeforeMathJax(
+    page,
+    {
+      mathRenderingOption: 'MathJax',
+      markdownParser: 'markdown-it',
+      sourceUri,
+      scrollSync: true,
+      enablePreviewZenMode: true,
+      enablePreviewContextMenu: false,
+      isVSCode: true,
+    },
+    '<p>No math yet.</p>',
+  );
+  await page.addScriptTag({ url: `${server.url}/mathjax/tex-mml-chtml.js` });
+  await page.evaluate(async () => {
+    await (window as unknown as WindowWithMathJax).MathJax.startup.promise;
+  });
+
+  const formulaLines = 12;
+  const plainLines = 40;
+  const html =
+    Array.from(
+      { length: formulaLines },
+      (_, i) =>
+        `<p data-source-line="${i + 1}">Before <span class="mathjax-exps">$\\int_0^1 x^2\\,\\mathrm{d}x = \\frac{1}{3}$</span> after.</p>`,
+    ).join('') +
+    Array.from(
+      { length: plainLines },
+      (_, i) =>
+        `<p data-source-line="${formulaLines + i + 1}">Paragraph ${i + 1}.</p>`,
+    ).join('');
+  await postUpdateHtml(page, sourceUri, html, '', formulaLines + plainLines);
+
+  const preview = page.locator('[data-for="preview"]');
+  // Typeset and on screen, in the layout of the font the browser falls back to.
+  await expect(preview.locator('mjx-container')).toHaveCount(formulaLines);
+  await expect(page.getByTestId('refreshing-icon')).toHaveCount(0);
+  expect(await page.evaluate(() => document.fonts.status)).toBe('loading');
+
+  // The first rendering drops its scroll map once more two seconds in. That
+  // would repair the map of this test by itself, so the map is built only
+  // after that time has passed.
+  await page.waitForTimeout(2500);
+
+  // A sync builds the scroll map of the page as it is now, without the font.
+  const line = formulaLines + 8;
+  await syncToLine(page, line);
+  await lineIsAtTheTop(preview, line);
+  // How high the lines with a formula are: from the top of the first to the
+  // top of the first line below them.
+  const heightOfTheFormulas = () =>
+    page.evaluate((first) => {
+      const top = (sourceLine: number) =>
+        (
+          document.querySelector(
+            `[data-for="preview"] [data-source-line="${sourceLine}"]`,
+          ) as HTMLElement
+        ).getBoundingClientRect().top + window.scrollY;
+      return top(first + 1) - top(1);
+    }, formulaLines);
+  const beforeTheFont = await heightOfTheFormulas();
+
+  releaseFonts();
+  await expect
+    .poll(() => page.evaluate(() => document.fonts.status), {
+      timeout: 15000,
+    })
+    .toBe('loaded');
+  // The font made every line with a formula shorter, so the lines below the
+  // formulas are higher than the scroll map says.
+  expect(beforeTheFont - (await heightOfTheFormulas())).toBeGreaterThan(
+    formulaLines * 5,
+  );
+
+  // A line below the formulas is put at the top of the window, where it is now.
+  await syncToLine(page, line + 1);
+  await lineIsAtTheTop(preview, line + 1);
+});
+
+/**
  * A fast MathJax reject must not copy staged HTML while a slower renderer
  * is still working on the hidden element. Stand-in for tikzjaxRender that
  * replaces the captured `text/tikz` scripts 300ms later: the first refresh
