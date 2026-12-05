@@ -4,16 +4,6 @@ import { mkdirSync, track } from '../src/lib/temp';
 import { MarkdownEngine } from '../src/markdown-engine';
 import { Notebook } from '../src/notebook';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 /**
  * Render markdown and return the KaTeX TeX sources (the contents of the
  * `<annotation encoding="application/x-tex">` elements).

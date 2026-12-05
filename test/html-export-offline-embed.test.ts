@@ -8,16 +8,6 @@ import {
   setCrossnoteBuildDirectory,
 } from '../src/utility';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 function writeFakeBuildDirectory(root: string) {
   const previewThemeDir = path.join(root, 'styles', 'preview_theme');
   const prismThemeDir = path.join(root, 'styles', 'prism_theme');

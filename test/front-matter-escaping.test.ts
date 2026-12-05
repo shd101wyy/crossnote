@@ -20,16 +20,6 @@ import {
  * directory, like `test/presentation-export.test.ts`.
  */
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 /** Ends a script element wherever it is written, quoted or not. */
 const SCRIPT_END = '</script><script>window.__pwn = 1</script>';
 /** What counts: how many script elements a page has. */

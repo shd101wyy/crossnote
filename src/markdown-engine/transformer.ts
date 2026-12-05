@@ -1,6 +1,5 @@
 import * as fs from 'fs/promises';
 import { escape } from 'html-escaper';
-import * as less from 'less';
 import * as Papa from 'papaparse';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
@@ -21,6 +20,7 @@ import { COLON_FENCE_CODE_LANGUAGES } from '../custom-markdown-it-features/colon
 import { parseBlockInfo } from '../lib/block-info/parse-block-info';
 import { CustomSubjects } from './custom-subjects';
 import HeadingIdGenerator from './heading-id-generator';
+import { renderLess } from '../lib/render-less';
 import { newSlideMarkerToken, slideMarker } from './page-markers';
 import { HeadingData } from './toc';
 
@@ -358,17 +358,13 @@ async function loadFile(
     // less file
     const data = await notebook.fs.readFile(filePath);
     return await new Promise<string>((resolve, reject) => {
-      less.render(
-        data,
-        { paths: [path.dirname(filePath)] },
-        (error, output) => {
-          if (error) {
-            return reject(error);
-          } else {
-            return resolve(output?.css || '');
-          }
-        },
-      );
+      renderLess(data, [path.dirname(filePath)], (error, output) => {
+        if (error) {
+          return reject(error);
+        } else {
+          return resolve(output?.css || '');
+        }
+      });
     });
   } else if (filePath.endsWith('.pdf')) {
     // pdf file

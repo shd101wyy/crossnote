@@ -8,16 +8,6 @@ import {
   setCrossnoteBuildDirectory,
 } from '../src/utility';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 /**
  * Write a minimal fake crossnote build directory containing the theme
  * files the export template reads, each with a marker comment. This

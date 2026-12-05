@@ -50,6 +50,10 @@ describe('importing files by absolute location (vscode-mpe#2349)', () => {
     fs.writeFileSync(path.join(outside, 'part.md'), 'Shared part body.\n');
     fs.writeFileSync(path.join(outside, 'tool.js'), 'window.importedTool = 1;');
     fs.writeFileSync(
+      path.join(outside, 'shared.less'),
+      '.from-outside { color: tomato; }\n',
+    );
+    fs.writeFileSync(
       path.join(notebookDir, 'styles', 'local.txt'),
       'project root text\n',
     );
@@ -78,12 +82,17 @@ describe('importing files by absolute location (vscode-mpe#2349)', () => {
   const fileUrl = (name: string) =>
     pathToFileURL(path.join(outside, name)).href;
 
-  // .less imports go through the same path resolution, but `less.render` is
-  // not callable under jest's module interop, so these use plain text files.
   test('a file:// import of another file type is shown as code', async () => {
     const html = await render(`@import "${fileUrl('notes.txt')}"\n`);
     expect(html).toContain('shared notes text');
     expect(html).not.toContain('ENOENT');
+  });
+
+  test('a file:// import of a .less file is compiled', async () => {
+    const html = await render(`@import "${fileUrl('shared.less')}"\n`);
+    expect(html).toContain('.from-outside');
+    expect(html).toContain('color: tomato');
+    expect(html).not.toContain('Failed to compile');
   });
 
   test('a file:// markdown import is included', async () => {

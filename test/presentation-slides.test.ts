@@ -6,16 +6,6 @@ import { MarkdownEngine } from '../src/markdown-engine';
 import * as transformer from '../src/markdown-engine/transformer';
 import { Notebook, NotebookConfig } from '../src/notebook';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 /** One slide of a presentation: where it is in the deck and what it says. */
 interface Slide {
   h: string;
