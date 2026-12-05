@@ -26,14 +26,11 @@ with the real engine, `enableScriptExecution` off and `isForPreview: true`:
   reads what the import names; `absoluteImportPath` accepts a `file://` URL; a
   plain absolute path is taken as relative to the notebook and a leading `/`
   as its root). An inline `![[…]]` embed goes the same way
-  (`src/render-enhancers/embedded-wikilinks.ts`). What is in a page is not only
-  shown: an import can be made a diagram (`as="…"`), and a diagram goes to the
-  server the configuration names (`plantumlServer` and the like — a `window`
-  setting that #2497 did not restrict, and not on crossnote's strip list).
+  (`src/render-enhancers/embedded-wikilinks.ts`). What a page holds is not only
+  shown: it is handed to the renderers and exporters the configuration names.
 
 In a workspace the user trusts, importing from outside the notebook is a
-feature and what the configuration names is the user's choice. In Restricted
-Mode both would be the repository's.
+feature. In Restricted Mode it would be the repository's to decide.
 
 ## What was checked
 
@@ -75,11 +72,11 @@ Mode both would be the repository's.
 ## Milestones
 
 - [x] M0 — this plan.
-- [ ] M1 — crossnote: the flag; `.crossnote` not loaded. Tests.
-- [ ] M2 — crossnote: imports and embeds confined. Tests, each seen failing
+- [x] M1 — crossnote: the flag; `.crossnote` not loaded. Tests.
+- [x] M2 — crossnote: imports and embeds confined. Tests, each seen failing
       without its fix.
 - [ ] M3 — `AGENTS.md`, `CHANGELOG.md`; pull request; independent review;
-      merge.
+      merge. (docs written; review pending)
 - [ ] M4 — a crossnote release.
 - [ ] M5 — vscode-mpe, replacing #2497 after a rebase: `trusted` passed from
       `workspace.isTrusted`; the diagram-server and image-upload settings on
@@ -90,3 +87,17 @@ Mode both would be the repository's.
 ## Review
 
 _(filled in at M3)_
+
+## Found while implementing
+
+- The eight confinement tests were red before their fix, the trusted control
+  green: the outside file was in the page, its image was linked, and a diagram
+  of it was POSTed to the server.
+- `isPathInsideDirectory` had two faults its own tests showed once it moved:
+  a file of the directory whose name begins with two dots (`..drafts.md`) was
+  taken for outside, and a path that does not exist was compared as written
+  against a resolved directory, so a directory reached through a link took its
+  own missing files for outside ones.
+- Five mutants of the fix are killed by the tests meant for them; one survived
+  first — nothing pinned that a trusted notebook still embeds from outside in
+  a line of text — and has its control test now.
