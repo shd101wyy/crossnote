@@ -1,8 +1,8 @@
 import * as fs from 'fs';
-import * as less from 'less';
 import * as path from 'path';
 import { resolveRelativeCssUrls } from '../lib/css-urls';
 import { createSandboxedParserConfig, evalConfigJS } from '../lib/js-sandbox';
+import { renderLess } from '../lib/render-less';
 import { mathJaxConfigOfAConfigFile } from '../markdown-engine/mathjax-config';
 import {
   FileSystemApi,
@@ -153,7 +153,7 @@ async function getGlobalStyles(configPath: string, fs: FileSystemApi) {
       .crossnote.crossnote { display: none !important; }`;
     };
 
-    less.render(
+    renderLess(
       fileContent,
       { paths: [path.dirname(globalLessPath)] },
       (error, output) => {
