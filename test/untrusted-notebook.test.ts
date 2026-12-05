@@ -12,16 +12,6 @@ import { processGraphs } from '../src/converters/process-graphs';
 import { Notebook } from '../src/notebook/index';
 import { WebviewConfig } from '../src/notebook/types';
 
-// `less` does not load under jest as it does in the engine; give back what
-// it is given, so a test can tell the `style.less` that was read.
-jest.mock('less', () => ({
-  render: (
-    input: string,
-    _options: unknown,
-    callback: (error: null, output: { css: string }) => void,
-  ) => callback(null, { css: input }),
-}));
-
 /**
  * A host that knows the user does not vouch for the files of a notebook — VS
  * Code for a workspace in Restricted Mode — passes `trusted: false` to
