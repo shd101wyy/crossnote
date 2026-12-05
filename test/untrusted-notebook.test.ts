@@ -1,7 +1,9 @@
+import { createServer } from 'http';
 import {
   mkdirSync as mkdirDirectory,
   readdirSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from 'fs';
 import * as path from 'path';
@@ -133,6 +135,173 @@ describe('a notebook the user does not vouch for', () => {
       }
       await openNotebook(tmpDir, false);
       expect(readdirSync(configDir)).toEqual(['style.less']);
+    });
+  });
+});
+
+/** What the file next to the notebook holds. */
+const OUTSIDE = 'WRITTEN_OUTSIDE_THE_NOTEBOOK';
+
+/**
+ * A notebook that has a file above it, outside it, a file of its own, and a
+ * note. `config` is what the host passes.
+ */
+async function makeRepositoryWithAFileOutside(
+  trusted?: boolean,
+  config: Record<string, unknown> = {},
+) {
+  const tmpDir = mkdirSync({ prefix: 'xnote-untrusted-' });
+  const repository = path.join(tmpDir, 'repository');
+  mkdirDirectory(repository);
+  const outside = path.join(tmpDir, 'outside.txt');
+  writeFileSync(outside, `${OUTSIDE}\nsecond line\n`);
+  writeFileSync(path.join(repository, 'part.md'), 'A part of the notebook.\n');
+  const notebook = await Notebook.init({
+    notebookPath: repository,
+    config,
+    ...(trusted === undefined ? {} : { trusted }),
+  });
+  const render = async (markdown: string) =>
+    (
+      await notebook
+        .getNoteMarkdownEngine(path.join(repository, 'note.md'))
+        .parseMD(markdown, {
+          useRelativeFilePath: false,
+          isForPreview: true,
+          hideFrontMatter: false,
+        })
+    ).html;
+  return { tmpDir, repository, outside, render };
+}
+
+describe('a notebook the user does not vouch for', () => {
+  track();
+
+  describe('imports nothing from outside the notebook', () => {
+    it('imports from outside while the notebook is trusted', async () => {
+      const { render } = await makeRepositoryWithAFileOutside();
+
+      const html = await render('@import "../outside.txt";\n');
+
+      expect(html).toContain(OUTSIDE);
+    });
+
+    it('embeds from outside in a line of text while the notebook is trusted', async () => {
+      const { render } = await makeRepositoryWithAFileOutside();
+
+      const html = await render('See ![[../outside.txt]] here.\n');
+
+      expect(html).toContain(OUTSIDE);
+    });
+
+    it.each([
+      ['a path above the notebook', '@import "../outside.txt";\n'],
+      ['a file:// address', '@import "file://OUTSIDE";\n'],
+      ['an embed on a line of its own', '![[../outside.txt]]\n'],
+      ['an embed in a line of text', 'See ![[../outside.txt]] here.\n'],
+      [
+        'a file made a diagram of',
+        '@import "../outside.txt" {as="plantuml"}\n',
+      ],
+    ])('does not import by %s', async (_name, markdown) => {
+      const { outside, render } = await makeRepositoryWithAFileOutside(false);
+
+      const html = await render(markdown.replace('OUTSIDE', outside));
+
+      expect(html).not.toContain(OUTSIDE);
+      expect(html).toContain('outside this notebook, which is not trusted');
+    });
+
+    it('does not link an image outside the notebook it is asked to import', async () => {
+      const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+      writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+      const html = await render('@import "../outside.png";\n');
+
+      expect(html).not.toMatch(/<img[^>]*outside\.png/);
+      expect(html).toContain('outside this notebook, which is not trusted');
+    });
+
+    it('does not follow a link that leads out of the notebook', async () => {
+      if (process.platform === 'win32') {
+        return;
+      }
+      const { repository, render } =
+        await makeRepositoryWithAFileOutside(false);
+      symlinkSync(
+        path.join('..', 'outside.txt'),
+        path.join(repository, 'link.md'),
+      );
+
+      const html = await render('@import "link.md";\n');
+
+      expect(html).not.toContain(OUTSIDE);
+      expect(html).toContain('outside this notebook, which is not trusted');
+    });
+
+    it('sends nothing of it to the server a diagram goes to', async () => {
+      const received: string[] = [];
+      const server = createServer((request, response) => {
+        let body = '';
+        request.on('data', (chunk) => (body += chunk));
+        request.on('end', () => {
+          received.push(body);
+          response.writeHead(500).end();
+        });
+      });
+      await new Promise<void>((resolve) =>
+        server.listen(0, '127.0.0.1', resolve),
+      );
+      const address = server.address();
+      if (!address || typeof address === 'string') {
+        throw new Error('no port for the server of the test');
+      }
+      try {
+        const { render } = await makeRepositoryWithAFileOutside(false, {
+          plantumlServer: `http://127.0.0.1:${address.port}/plantuml`,
+        });
+
+        await render('@import "../outside.txt" {as="plantuml"}\n');
+
+        expect(received).toEqual([]);
+      } finally {
+        await new Promise<void>((resolve, reject) =>
+          server.close((error) => (error ? reject(error) : resolve())),
+        );
+      }
+    });
+
+    it('still imports a file of the notebook', async () => {
+      const { render } = await makeRepositoryWithAFileOutside(false);
+
+      const html = await render('@import "part.md";\n');
+
+      expect(html).toContain('A part of the notebook.');
+    });
+
+    it('still imports a file of the notebook whose name begins with two dots', async () => {
+      const { repository, render } =
+        await makeRepositoryWithAFileOutside(false);
+      writeFileSync(path.join(repository, '..drafts.md'), 'A draft.\n');
+
+      const html = await render('@import "..drafts.md";\n');
+
+      expect(html).toContain('A draft.');
+    });
+
+    it('still imports from the web', async () => {
+      const fetch = jest
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response('From the web.\n', { status: 200 }));
+      try {
+        const { render } = await makeRepositoryWithAFileOutside(false);
+
+        const html = await render('@import "https://example.com/part.md";\n');
+
+        expect(html).toContain('From the web.');
+      } finally {
+        fetch.mockRestore();
+      }
     });
   });
 });
