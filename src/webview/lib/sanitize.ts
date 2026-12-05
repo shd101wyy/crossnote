@@ -4,15 +4,13 @@
  */
 
 import DOMPurify from 'dompurify';
+import { SAFE_SCRIPT_TYPES } from '../../lib/data-scripts';
 import {
   isAdditionalLinkHref,
   normalizeSecurityPolicy,
   SecurityPolicy,
 } from '../../lib/security-policy';
 import { normalizeWavedromSource } from '../../renderers/wavedrom-source';
-
-// Script types used as data containers by diagram renderers (not executable)
-const SAFE_SCRIPT_TYPES = new Set(['wavedrom', 'text/tikz']);
 
 /**
  * DOMPurify configured for markdown preview:

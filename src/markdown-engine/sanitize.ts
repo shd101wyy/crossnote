@@ -9,13 +9,11 @@
 import * as cheerio from 'cheerio';
 import type { CheerioAPI } from 'cheerio';
 import type { AnyNode, Element } from 'domhandler';
-import { normalizeWavedromSource } from '../renderers/wavedrom-source';
 import { hasDangerousAddress, URL_ATTRIBUTES } from '../lib/dangerous-urls';
+import { SAFE_SCRIPT_TYPES } from '../lib/data-scripts';
+import { normalizeWavedromSource } from '../renderers/wavedrom-source';
 
 const DANGEROUS_TAGS = ['object', 'embed', 'applet'];
-
-// Script types that are used as data containers (not executable by browsers)
-const SAFE_SCRIPT_TYPES = new Set(['wavedrom', 'text/tikz']);
 
 // The attribute whose value is HTML, which a script of the page writes into
 // the page again as such: reveal.js writes the speaker notes of a slide and
