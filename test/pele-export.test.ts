@@ -24,16 +24,6 @@ import {
   setCrossnoteBuildDirectory,
 } from '../src/utility';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 jest.mock('puppeteer-core/lib/cjs/puppeteer/puppeteer-core.js', () => ({
   launch: jest.fn(),
 }));

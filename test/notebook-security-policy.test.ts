@@ -5,13 +5,6 @@ import * as cheerio from 'cheerio';
 import { Notebook } from '../src/notebook';
 
 // LESS compilation is unrelated to policy transport; match other preview tests.
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string }) => void,
-  ) => callback(null, { css: '' }),
-}));
 
 describe('notebook host policy transport', () => {
   let directory: string;

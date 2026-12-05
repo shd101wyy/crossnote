@@ -6,15 +6,15 @@ import { mkdirSync, track } from '../../src/lib/temp';
 import { Notebook } from '../../src/notebook';
 import { startServeServer, ServeServer } from '../../src/serve';
 
-// less does not run under jest; the compiled CSS is controlled per-test by
+// Less is not compiled here; the compiled CSS is controlled per-test by
 // assigning `mockLessOutput` (none of the other tests set it, so it stays
 // the empty string for them).
 let mockLessOutput = '';
-jest.mock('less', () => ({
-  render: (
+jest.mock('../../src/lib/render-less', () => ({
+  renderLess: (
     _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
+    _paths: string[],
+    callback: (error: null, output: { css: string }) => void,
   ) => {
     callback(null, { css: mockLessOutput });
   },

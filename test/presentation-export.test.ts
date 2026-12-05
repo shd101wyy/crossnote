@@ -20,16 +20,6 @@ import { readAgain } from './fixtures/mutating-markup';
  * these run against a fake build directory so they stay hermetic.
  */
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 describe('presentation HTML export (reveal.js)', () => {
   track();
 

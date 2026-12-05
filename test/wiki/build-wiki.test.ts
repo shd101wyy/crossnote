@@ -8,16 +8,6 @@ import { Notebook } from '../../src/notebook';
 import { addFileProtocol } from '../../src/utility';
 import { buildWiki, type WikiFileEntry } from '../../src/wiki';
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 track();
 
 const WIKI_PAYLOAD = /window\.__CROSSNOTE_WIKI__ = (.*?);<\/script>/s;

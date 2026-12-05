@@ -16,16 +16,6 @@ import {
  * MathJax to leave those elements alone, in the preview and in the export.
  */
 
-jest.mock('less', () => ({
-  render: (
-    _input: string,
-    _options: unknown,
-    callback: (error: unknown, output: { css: string } | undefined) => void,
-  ) => {
-    callback(null, { css: '' });
-  },
-}));
-
 /** The configuration the page hands to MathJax in its `window.MathJax`. */
 function mathJaxConfigIn(html: string): Record<string, unknown> {
   const assignment = 'window.MathJax = (';
