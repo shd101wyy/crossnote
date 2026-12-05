@@ -102,6 +102,14 @@ interface NotebookConstructorArgs {
   /** Host-only link policy, independent of .crossnote configuration. */
   securityPolicy?: SecurityPolicy;
   /**
+   * Whether the user vouches for the files of the notebook directory: `false`
+   * for a workspace its user has not trusted (in VS Code:
+   * `workspace.isTrusted`). None of the notebook's `.crossnote` directory is
+   * loaded then, and a note imports nothing from outside the notebook.
+   * Host-only. Defaults to `true`.
+   */
+  trusted?: boolean;
+  /**
    * Absolute path to the notebook directory
    * The path can include the scheme like `file`
    * If no scheme is passed, then `file` is used.
@@ -297,15 +305,34 @@ export class Notebook {
     return this.hostSecurityPolicy;
   }
 
+  private hostTrusted: boolean = true;
+
+  /**
+   * Whether the user vouches for the files of the notebook directory, as the
+   * host said when it initialized the notebook: `false` for a workspace its
+   * user has not trusted. None of the notebook's own `.crossnote` directory
+   * is loaded then, and a note of it imports nothing from outside the
+   * notebook — a repository nobody vouched for would decide both otherwise.
+   *
+   * SECURITY: host-only, like `securityPolicy`, and deliberately NOT part of
+   * `NotebookConfig`, which the repository's `.crossnote/config.js` is merged
+   * into. Recreate the notebook to change it.
+   */
+  public get trusted(): boolean {
+    return this.hostTrusted;
+  }
+
   private constructor() {}
 
   private async init({
     notebookPath,
     config = {},
     securityPolicy,
+    trusted = true,
     fs,
   }: NotebookConstructorArgs) {
     this.hostSecurityPolicy = normalizeSecurityPolicy(securityPolicy);
+    this.hostTrusted = trusted;
     const uri = parseNotebookPath(notebookPath);
 
     // Check if workspaceFolder is absolute path
@@ -331,10 +358,15 @@ export class Notebook {
   }
 
   private async initConfig(config: Partial<NotebookConfig>) {
-    const extraConfig = await loadConfigsInDirectory(
-      path.join(this.notebookPath.fsPath, './.crossnote'),
-      this.fs,
-    );
+    // What the notebook's own `.crossnote` directory says is read only when
+    // the user vouches for the notebook's files: nothing of it is read, and
+    // no template is written into it, otherwise.
+    const extraConfig = this.trusted
+      ? await loadConfigsInDirectory(
+          path.join(this.notebookPath.fsPath, './.crossnote'),
+          this.fs,
+        )
+      : {};
     this.config = normalizeNotebookConfig({
       ...getDefaultNotebookConfig(),
       ...extraConfig,
