@@ -10,9 +10,9 @@ interface LessOfNode extends LessStatic {
   createFromEnvironment(
     environment: unknown,
     fileManagers: unknown[],
-  ): LessStatic & { PluginLoader: unknown };
+  ): LessStatic;
   AbstractPluginLoader: new () => object;
-  LessError: new (error: { message: string }) => unknown;
+  LessError: new (error: { message: string }) => Error;
   environment: { fileManagers: unknown[] };
 }
 
@@ -28,7 +28,7 @@ const NOT_ALLOWED = '@plugin is not allowed: Less would run the file as code';
  * where this is stopped. Every parse makes a plugin manager, which takes
  * the loader of the Less that parses.
  */
-class NoPlugins extends lessOfNode.AbstractPluginLoader {
+export class NoPlugins extends lessOfNode.AbstractPluginLoader {
   /** Where Less runs the text of a plugin; it refuses, however the text arrived. */
   evalPlugin() {
     return new lessOfNode.LessError({ message: NOT_ALLOWED });
@@ -40,14 +40,19 @@ class NoPlugins extends lessOfNode.AbstractPluginLoader {
   }
 }
 
-// A Less of crossnote's own. `render` and `parse` are bound to the Less
-// they are made with, and it is that Less's loader of plugins every parse
-// takes: the Less that `less` exports would take its own.
-const safeLess = lessOfNode.createFromEnvironment(
-  lessOfNode.environment,
-  lessOfNode.environment.fileManagers,
+// The Less crossnote compiles with: the Less that `less` exports, made anew
+// so that its loader of plugins can be crossnote's — `render` and `parse`
+// are bound to the Less they are made with. What the module of Node adds to
+// the Less it exports, its options and its file managers, is added here too:
+// a Less made alone has none of it, and compiles no arithmetic.
+const safeLess = Object.assign(
+  lessOfNode.createFromEnvironment(
+    lessOfNode.environment,
+    lessOfNode.environment.fileManagers,
+  ),
+  lessOfNode,
+  { PluginLoader: NoPlugins },
 );
-safeLess.PluginLoader = NoPlugins;
 
 /**
  * Compile Less without letting it run code. A note imports a `.less` file,

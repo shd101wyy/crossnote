@@ -1,6 +1,8 @@
 import { existsSync, readFileSync, writeFileSync } from 'fs';
 import { createServer } from 'http';
+import less from 'less';
 import * as path from 'path';
+import { NoPlugins, renderLess } from '../src/lib/render-less';
 import { mkdirSync, track } from '../src/lib/temp';
 import { Notebook } from '../src/notebook/index';
 import {
@@ -46,6 +48,25 @@ async function importNotebookFile(directory: string, file: string) {
   return html.replace(/<[^>]+>/g, ' ');
 }
 
+/** What a compile gives for a sheet: its CSS, or the text of its error. */
+function cssOrError(sheet: string, directory: string): Promise<string> {
+  return new Promise((resolve) =>
+    renderLess(sheet, [directory], (error, output) =>
+      resolve(error ? error.message : (output?.css ?? '')),
+    ),
+  );
+}
+
+/** The same, from the Less that `less` exports. */
+function cssOrErrorOfExportedLess(sheet: string, directory: string) {
+  return less
+    .render(sheet, { paths: [directory], javascriptEnabled: false })
+    .then(
+      (output) => output.css,
+      (error: Error) => error.message,
+    );
+}
+
 describe('Less runs no code', () => {
   track();
 
@@ -57,6 +78,16 @@ describe('Less runs no code', () => {
 
     expect(existsSync(marker)).toBe(false);
     expect(text).toContain('@plugin is not allowed');
+  });
+
+  it('the place Less runs a plugin refuses too, however the text arrived', async () => {
+    // Reached only after a load, which refuses first: tried on its own.
+    const loader = new NoPlugins();
+
+    await expect(loader.loadPlugin()).rejects.toThrow('@plugin is not allowed');
+    expect(loader.evalPlugin().message).toBe(
+      '@plugin is not allowed: Less would run the file as code',
+    );
   });
 
   it('a sheet the sheet imports runs no plugin', async () => {
@@ -141,8 +172,10 @@ describe('Less runs no code', () => {
     expect(config.globalCss).toContain('@plugin is not allowed');
   });
 
-  it('a sheet still has the functions of Less that read an image', async () => {
-    // A control: the Less that compiles is one of crossnote's own making.
+  it('compiles as the Less that `less` exports does', async () => {
+    // The Less that compiles is one of crossnote's own making. A Less made
+    // alone has neither the options nor the file managers that are added to
+    // the exported one: it refused a division outside parentheses.
     const { directory } = makeDirectory();
     writeFileSync(
       path.join(directory, 'dot.png'),
@@ -152,15 +185,29 @@ describe('Less runs no code', () => {
       ),
     );
     writeFileSync(
-      path.join(directory, 'image.less'),
-      ".a { width: image-width('dot.png'); height: image-height('dot.png'); background: data-uri('dot.png'); }\n",
+      path.join(directory, 'inner.less'),
+      '.b { background: url("img.png"); }\n',
     );
+    const arithmetic =
+      '.a { width: 10px / 2 * 3; padding: (20px / 2) * 3; font: 12px/1.5 sans-serif; }\n';
+    const importedSheet = '@import "inner.less";\n';
+    const image =
+      ".c { width: image-width('dot.png'); background: data-uri('dot.png'); }\n";
 
-    const text = await importNotebookFile(directory, 'image.less');
-
-    expect(text).toContain('width: 1px');
-    expect(text).toContain('height: 1px');
-    expect(text).toContain('data:image/png;base64,');
+    for (const sheet of [arithmetic, importedSheet, image]) {
+      expect(await cssOrError(sheet, directory)).toEqual(
+        await cssOrErrorOfExportedLess(sheet, directory),
+      );
+    }
+    // A division outside parentheses is left as written, one inside is done.
+    expect(await cssOrError(arithmetic, directory)).toContain(
+      'width: 10px / 2 * 3',
+    );
+    expect(await cssOrError(arithmetic, directory)).toContain('padding: 30px');
+    expect(await cssOrError(image, directory)).toContain('width: 1px');
+    expect(await cssOrError(image, directory)).toContain(
+      'data:image/png;base64,',
+    );
   });
 
   it('a sheet runs no JavaScript', async () => {
