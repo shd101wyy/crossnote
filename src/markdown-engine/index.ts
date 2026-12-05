@@ -24,6 +24,7 @@ import { parseBlockInfo } from '../lib/block-info/parse-block-info';
 import { cssForStyle } from '../lib/css-for-style';
 import { mapAbsoluteCssUrls } from '../lib/css-urls';
 import { jsonForScript } from '../lib/json-for-script';
+import { isPathInsideDirectory } from '../lib/paths';
 import { normalizeSecurityPolicy } from '../lib/security-policy';
 import {
   FileSystemApi,
@@ -313,32 +314,6 @@ function pandocSupportsMathMethod(pandocPath: string): Promise<boolean> {
     PANDOC_MATH_METHOD_SUPPORT.set(pandocPath, support);
   }
   return support;
-}
-
-/**
- * Whether an absolute filesystem path stays inside `parentDirectoryPath`.
- * Symlinks are resolved on both sides, so a link inside a directory
- * cannot pull in a file from outside it. The parent directory itself
- * doesn't count — it is a directory, not a loadable file.
- */
-function isPathInsideDirectory(
-  parentDirectoryPath: string,
-  filePath: string,
-): boolean {
-  const realpath = (p: string) => {
-    try {
-      return fs.realpathSync(p);
-    } catch {
-      return p;
-    }
-  };
-  const relative = path.relative(
-    realpath(parentDirectoryPath),
-    realpath(filePath),
-  );
-  return (
-    relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
-  );
 }
 
 /**
