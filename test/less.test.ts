@@ -193,8 +193,19 @@ describe('Less runs no code', () => {
     const importedSheet = '@import "inner.less";\n';
     const image =
       ".c { width: image-width('dot.png'); background: data-uri('dot.png'); }\n";
+    const escaped = '.c { width: calc(~"100% - 10px"); }\n';
+    const interpolatedSelector = '@n: box; .@{n}:hover { color: red; }\n';
+    const missingImport = '@import "no-such-sheet.less";\n';
 
-    for (const sheet of [arithmetic, importedSheet, image]) {
+    for (const sheet of [
+      arithmetic,
+      importedSheet,
+      image,
+      escaped,
+      interpolatedSelector,
+      // The text of the error is compared too.
+      missingImport,
+    ]) {
       expect(await cssOrError(sheet, directory)).toEqual(
         await cssOrErrorOfExportedLess(sheet, directory),
       );

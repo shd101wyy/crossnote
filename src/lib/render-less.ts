@@ -12,7 +12,7 @@ interface LessOfNode extends LessStatic {
     fileManagers: unknown[],
   ): LessStatic;
   AbstractPluginLoader: new () => object;
-  LessError: new (error: { message: string }) => Error;
+  LessError: new (error: { message: string }) => { message: string };
   environment: { fileManagers: unknown[] };
 }
 
@@ -44,14 +44,16 @@ export class NoPlugins extends lessOfNode.AbstractPluginLoader {
 // so that its loader of plugins can be crossnote's — `render` and `parse`
 // are bound to the Less they are made with. What the module of Node adds to
 // the Less it exports, its options and its file managers, is added here too:
-// a Less made alone has none of it, and compiles no arithmetic.
+// a Less made alone has none of it, and compiles no arithmetic. Its options
+// and its file managers are copies: what a host puts on the exported Less
+// later does not reach a compile.
 const safeLess = Object.assign(
   lessOfNode.createFromEnvironment(
     lessOfNode.environment,
-    lessOfNode.environment.fileManagers,
+    lessOfNode.environment.fileManagers.slice(),
   ),
   lessOfNode,
-  { PluginLoader: NoPlugins },
+  { options: { ...lessOfNode.options }, PluginLoader: NoPlugins },
 );
 
 /**
