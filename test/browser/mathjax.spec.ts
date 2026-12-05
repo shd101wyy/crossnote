@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { expect, Page, test } from '@playwright/test';
+import { expect, Locator, Page, test } from '@playwright/test';
 import { build } from 'esbuild';
 import {
   buildMathJaxConfigScript,
@@ -90,6 +90,60 @@ function makeConfig(optionOverrides?: Record<string, unknown>) {
   }
   return cfg;
 }
+
+/**
+ * Post an `updateHtml` message, the way the extension does after a change of
+ * the note.
+ */
+const postUpdateHtml = (
+  page: Page,
+  sourceUri: string,
+  html: string,
+  markdown: string,
+  totalLineCount: number,
+) =>
+  page.evaluate(
+    (payload) => {
+      window.postMessage(payload, '*');
+    },
+    {
+      command: 'updateHtml',
+      html,
+      id: '',
+      class: '',
+      totalLineCount,
+      tocHTML: '',
+      sourceUri,
+      sourceScheme: 'file',
+      markdown,
+    },
+  );
+
+/**
+ * The distance from the top of the window to the first element of the preview
+ * that names a source line. `data-source-line` counts from 1, the line a sync
+ * asks for from 0.
+ */
+const topOf = (preview: Locator, sourceLine: number) =>
+  preview
+    .locator(`[data-source-line="${sourceLine}"]`)
+    .first()
+    .evaluate((el) => el.getBoundingClientRect().top);
+
+/** Sync the preview to a source line, as the editor does when its cursor moves. */
+const syncToLine = (page: Page, line: number) =>
+  page.evaluate((line: number) => {
+    window.postMessage(
+      { command: 'changeTextEditorSelection', line, topRatio: 0 },
+      '*',
+    );
+  }, line);
+
+const lineIsAtTheTop = async (preview: Locator, line: number) => {
+  await expect
+    .poll(async () => Math.abs(await topOf(preview, line + 1)))
+    .toBeLessThanOrEqual(1);
+};
 
 /**
  * Load a fresh MathJax instance into the page using the engine's real
@@ -353,21 +407,12 @@ test('first updateHtml waits for MathJax instead of finishing as raw $…$ (#569
     ),
   );
 
-  await page.evaluate(
-    (payload) => {
-      window.postMessage(payload, '*');
-    },
-    {
-      command: 'updateHtml',
-      html: FIRST_LOAD_MATH_HTML,
-      id: '',
-      class: '',
-      totalLineCount: 3,
-      tocHTML: '',
-      sourceUri: config.sourceUri,
-      sourceScheme: 'file',
-      markdown: '$x^2 + y^2 = z^2$\n\n$$E = mc^2$$',
-    },
+  await postUpdateHtml(
+    page,
+    config.sourceUri,
+    FIRST_LOAD_MATH_HTML,
+    '$x^2 + y^2 = z^2$\n\n$$E = mc^2$$',
+    3,
   );
 
   await page.waitForSelector('[data-fore="preview"] .mathjax-exps');
@@ -459,25 +504,7 @@ test('preview follows later edits when MathJax never becomes ready (#572)', asyn
   const preview = page.locator('[data-for="preview"]');
   await expect(preview).toContainText('FIRST_PAINT');
 
-  const postUpdateHtml = (html: string, markdown: string) =>
-    page.evaluate(
-      (payload) => {
-        window.postMessage(payload, '*');
-      },
-      {
-        command: 'updateHtml',
-        html,
-        id: '',
-        class: '',
-        totalLineCount: 2,
-        tocHTML: '',
-        sourceUri: config.sourceUri,
-        sourceScheme: 'file',
-        markdown,
-      },
-    );
-
-  await postUpdateHtml(firstHtml, '$a+b=c$');
+  await postUpdateHtml(page, config.sourceUri, firstHtml, '$a+b=c$', 2);
 
   // Unfixed initEvents waits forever for MathJax, so the visible element
   // keeps the first-load `data-html` copy and the icon never clears.
@@ -489,7 +516,7 @@ test('preview follows later edits when MathJax never becomes ready (#572)', asyn
 
   // The 4s wait is shared: a later math edit must not pay it again.
   const started = Date.now();
-  await postUpdateHtml(laterHtml, '$x+y=z$');
+  await postUpdateHtml(page, config.sourceUri, laterHtml, '$x+y=z$', 2);
   await expect(preview).toContainText('LATER_EDIT', { timeout: 1000 });
   expect(Date.now() - started).toBeLessThan(1000);
   await expect(preview).not.toContainText('FIRST_PAINT');
@@ -569,21 +596,12 @@ test('late MathJax typesets the visible preview without another updateHtml (#572
   await openPreviewBeforeMathJax(page, config, FIRST_LOAD_MATH_HTML);
 
   const preview = page.locator('[data-for="preview"]');
-  await page.evaluate(
-    (payload) => {
-      window.postMessage(payload, '*');
-    },
-    {
-      command: 'updateHtml',
-      html: FIRST_LOAD_MATH_HTML,
-      id: '',
-      class: '',
-      totalLineCount: 3,
-      tocHTML: '',
-      sourceUri: config.sourceUri,
-      sourceScheme: 'file',
-      markdown: '$x^2 + y^2 = z^2$\n\n$$E = mc^2$$',
-    },
+  await postUpdateHtml(
+    page,
+    config.sourceUri,
+    FIRST_LOAD_MATH_HTML,
+    '$x^2 + y^2 = z^2$\n\n$$E = mc^2$$',
+    3,
   );
 
   // Bound has passed: staged HTML is on screen, still raw `$…$`.
@@ -636,25 +654,7 @@ test('scroll sync is right after a late MathJax typeset the preview in place (#5
       { length: 40 },
       (_, i) => `<p data-source-line="${i + 1}">Paragraph ${i + 1}.</p>`,
     ).join('');
-  await page.evaluate(
-    ({ html, sourceUri }) => {
-      window.postMessage(
-        {
-          command: 'updateHtml',
-          html,
-          id: '',
-          class: '',
-          totalLineCount: 41,
-          tocHTML: '',
-          sourceUri,
-          sourceScheme: 'file',
-          markdown: '',
-        },
-        '*',
-      );
-    },
-    { html, sourceUri },
-  );
+  await postUpdateHtml(page, sourceUri, html, '', 41);
   // The bound has passed: the page is on screen with its raw formula.
   await expect(page.getByTestId('refreshing-icon')).toHaveCount(0, {
     timeout: 8000,
@@ -666,28 +666,9 @@ test('scroll sync is right after a late MathJax typeset the preview in place (#5
   // itself, so the map is built only after that time has passed.
   await page.waitForTimeout(2500);
 
-  // `data-source-line` counts from 1, the line a sync asks for from 0.
-  const topOf = (sourceLine: number) =>
-    preview
-      .locator(`[data-source-line="${sourceLine}"]`)
-      .first()
-      .evaluate((el) => el.getBoundingClientRect().top);
-  const syncToLine = (line: number) =>
-    page.evaluate((line: number) => {
-      window.postMessage(
-        { command: 'changeTextEditorSelection', line, topRatio: 0 },
-        '*',
-      );
-    }, line);
-  const lineIsAtTheTop = async (line: number) => {
-    await expect
-      .poll(async () => Math.abs(await topOf(line + 1)))
-      .toBeLessThanOrEqual(1);
-  };
-
   // A sync builds the scroll map of the page as it is now, formula raw.
-  await syncToLine(10);
-  await lineIsAtTheTop(10);
+  await syncToLine(page, 10);
+  await lineIsAtTheTop(preview, 10);
   await page.evaluate(() => window.scrollTo(0, 0));
 
   // MathJax arrives late and typesets the page in place.
@@ -703,8 +684,8 @@ test('scroll sync is right after a late MathJax typeset the preview in place (#5
     .toBe('loaded');
 
   // A line below the formula is put at the top of the window, where it is now.
-  await syncToLine(11);
-  await lineIsAtTheTop(11);
+  await syncToLine(page, 11);
+  await lineIsAtTheTop(preview, 11);
 });
 
 /**
@@ -805,32 +786,14 @@ test('a fast MathJax reject still waits for a slower TikZ renderer (#572)', asyn
 
   const preview = page.locator('[data-for="preview"]');
 
-  const postUpdateHtml = (html: string, markdown: string) =>
-    page.evaluate(
-      (payload) => {
-        window.postMessage(payload, '*');
-      },
-      {
-        command: 'updateHtml',
-        html,
-        id: '',
-        class: '',
-        totalLineCount: 3,
-        tocHTML: '',
-        sourceUri: config.sourceUri,
-        sourceScheme: 'file',
-        markdown,
-      },
-    );
-
-  await postUpdateHtml(firstHtml, '$a+b=c$');
+  await postUpdateHtml(page, config.sourceUri, firstHtml, '$a+b=c$', 3);
   await expect(page.getByTestId('refreshing-icon')).toHaveCount(0, {
     timeout: 8000,
   });
   await expect(preview).toContainText('FIRST_PAINT');
   await expect(preview).toContainText('TIKZ_OK');
 
-  await postUpdateHtml(laterHtml, '$x+y=z$');
+  await postUpdateHtml(page, config.sourceUri, laterHtml, '$x+y=z$', 3);
   await expect(preview).toContainText('LATER_EDIT', { timeout: 2000 });
   await expect(preview).toContainText('TIKZ_OK');
   await expect(preview).not.toContainText('FIRST_PAINT');
