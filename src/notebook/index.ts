@@ -329,6 +329,9 @@ export class Notebook {
    * notebook is initialized, and not again then: the host hands what it says
    * over in `updateConfig`.
    *
+   * A notebook that is not trusted runs no code chunk either, whatever the
+   * configuration says, and no preview script whatever the host said.
+   *
    * SECURITY: host-only, like `securityPolicy`, and deliberately NOT part of
    * `NotebookConfig`, which the repository's `.crossnote/config.js` is merged
    * into.
@@ -386,11 +389,24 @@ export class Notebook {
           this.fs,
         )
       : {};
-    this.config = normalizeNotebookConfig({
+    this.config = this.normalizeConfig({
       ...getDefaultNotebookConfig(),
       ...extraConfig,
       ...config,
     });
+  }
+
+  /**
+   * The configuration as the notebook keeps it. A notebook that is not
+   * trusted runs no code chunk, whatever the configuration says — a host
+   * that passes `trusted: false` is not relied on to turn that off itself.
+   * Once trust is granted the host hands its configuration over again.
+   */
+  private normalizeConfig(config: NotebookConfig): NotebookConfig {
+    const normalized = normalizeNotebookConfig(config);
+    normalized.enableScriptExecution =
+      !!normalized.enableScriptExecution && this.hostTrusted;
+    return normalized;
   }
 
   public initMarkdownIt(options?: ExtendedMarkdownItOptions) {
@@ -664,7 +680,7 @@ export class Notebook {
   }
 
   public updateConfig(config: Partial<NotebookConfig>) {
-    this.config = normalizeNotebookConfig({
+    this.config = this.normalizeConfig({
       ...this.config,
       ...config,
     });

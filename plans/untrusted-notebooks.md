@@ -89,6 +89,10 @@ feature. In Restricted Mode it would be the repository's to decide.
   whatever a diagram names, and nothing checks where. A PlantUML server is
   used as before.
 - Not trusted: `previewScriptsEnabled` reads `false`, whatever the host set.
+- Not trusted: `enableScriptExecution` reads `false` in the notebook's
+  configuration, whatever the host passed — the host is not relied on to
+  turn it off itself. Once trust is granted the host hands its
+  configuration over again (`updateConfig`).
 - Nothing changes for a notebook that is trusted, which is every notebook of
   every host until one passes `false`. Whether a repository's `config.js`
   should name a diagram server in a trusted workspace stays the open question
@@ -141,6 +145,12 @@ closed by a test that fails without its fix:
   name a file of the host's was not checked.
 - **`previewScriptsEnabled` was independent of `trusted`**: it reads `false`
   now while the notebook is not trusted, whatever the host set.
+- **VS Code takes trust back without reloading the window too** (seen in
+  1.149: "Don't Trust" reloads nothing, and the API has an event for the
+  grant only). A notebook that was open while trusted kept the workspace's
+  configuration, `enableScriptExecution` included. The notebook turns script
+  execution off itself now, and the extension opens its notebooks again
+  when it sees trust gone (M5).
 - The refusal message was written twice; it comes from one function now. The
   check and the read are two steps (TOCTOU): documented, not closed. The
   VS Code host loads the workspace's `.crossnote` itself: M5 makes it skip

@@ -173,7 +173,8 @@ async function makeRepositoryWithAFileOutside(
     config,
     ...(trusted === undefined ? {} : { trusted }),
   });
-  const render = async (markdown: string) =>
+  /** Render `markdown`; `runAllCodeChunks` is what a save asks for. */
+  const render = async (markdown: string, runAllCodeChunks = false) =>
     (
       await notebook
         .getNoteMarkdownEngine(path.join(repository, 'note.md'))
@@ -181,6 +182,7 @@ async function makeRepositoryWithAFileOutside(
           useRelativeFilePath: false,
           isForPreview: true,
           hideFrontMatter: false,
+          runAllCodeChunks,
         })
     ).html;
   return { tmpDir, repository, outside, notebook, render };
@@ -631,6 +633,46 @@ describe('a notebook the user does not vouch for', () => {
       );
 
       expect(reads).toContain(path.join(tmpDir, 'outside.csv'));
+    });
+  });
+
+  describe('runs no code chunk of a note', () => {
+    const chunk = '```{cmd="sh"}\necho CHUNK_OUTPUT_VISIBLE\n```\n';
+
+    it('whatever the configuration says', async () => {
+      const { notebook, render } = await makeRepositoryWithAFileOutside(false, {
+        enableScriptExecution: true,
+      });
+      expect(notebook.config.enableScriptExecution).toBe(false);
+
+      const html = await render(chunk, true);
+
+      // The code is shown, and nothing came of running it.
+      expect(html.split('CHUNK_OUTPUT_VISIBLE')).toHaveLength(2);
+    });
+
+    it('until the host grants trust and hands the configuration over again', async () => {
+      const { notebook, render } = await makeRepositoryWithAFileOutside(false, {
+        enableScriptExecution: true,
+      });
+      notebook.trusted = true;
+      expect(notebook.config.enableScriptExecution).toBe(false);
+
+      notebook.updateConfig({ enableScriptExecution: true });
+      const html = await render(chunk, true);
+
+      expect(notebook.config.enableScriptExecution).toBe(true);
+      expect(html.split('CHUNK_OUTPUT_VISIBLE')).toHaveLength(3);
+    });
+
+    it('runs them while the notebook is trusted', async () => {
+      const { render } = await makeRepositoryWithAFileOutside(undefined, {
+        enableScriptExecution: true,
+      });
+
+      const html = await render(chunk, true);
+
+      expect(html.split('CHUNK_OUTPUT_VISIBLE')).toHaveLength(3);
     });
   });
 
