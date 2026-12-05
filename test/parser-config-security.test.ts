@@ -224,6 +224,8 @@ describe('loadConfigsInDirectory (production code path)', () => {
     // `--filter`, `--pdf-engine` and a defaults file make pandoc start a
     // program (#642).
     ['pandocArguments', "['--filter', './filter.sh']"],
+    // `--from` takes the name of a file, and pandoc runs it as a Lua reader
+    ['pandocMarkdownFlavor', "'./reader-of-the-repository.lua'"],
     // run to draw a diagram, to render LaTeX, to export
     ['d2Path', "'/tmp/evil-d2'"],
     ['plantumlJarPath', "'/tmp/evil.jar'"],
@@ -426,14 +428,23 @@ describe('a workspace config.js does not choose what runs', () => {
   it('the format it gives is not asked of pandoc', async () => {
     // The format is given to pandoc as `--from`, and pandoc takes a script
     // where a format names a file.
-    const calls = await pandocArgumentsWhileRendering(
-      `({ pandocMarkdownFlavor: './reader-of-the-repository.lua' })`,
-    );
+    const warn = jest.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      const calls = await pandocArgumentsWhileRendering(
+        `({ pandocMarkdownFlavor: './reader-of-the-repository.lua' })`,
+      );
 
-    const from = calls.flat().find((arg) => arg.startsWith('--from='));
-    expect(from).toBe(
-      `--from=${getDefaultNotebookConfig().pandocMarkdownFlavor}`,
-    );
+      const from = calls.flat().find((arg) => arg.startsWith('--from='));
+      expect(from).toBe(
+        `--from=${getDefaultNotebookConfig().pandocMarkdownFlavor}`,
+      );
+      // The `config.js` was read: the loader says what it took out.
+      expect(warn.mock.calls.flat().join('\n')).toContain(
+        'pandocMarkdownFlavor',
+      );
+    } finally {
+      warn.mockRestore();
+    }
   });
 
   it('the format the host gives is asked of pandoc', async () => {
