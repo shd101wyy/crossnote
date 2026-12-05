@@ -1,4 +1,5 @@
 import { execFileSync } from 'child_process';
+import * as childProcess from 'child_process';
 import { existsSync, mkdirSync as mkdirDirectory, writeFileSync } from 'fs';
 import * as path from 'path';
 import {
@@ -11,8 +12,15 @@ import { Notebook } from '../src/notebook/index';
 import {
   FileSystemApi,
   ParserConfig,
+  getDefaultNotebookConfig,
   getDefaultParserConfig,
 } from '../src/notebook/types';
+
+// `execFile` is recorded; the programs still run as they are.
+jest.mock('child_process', () => ({
+  ...jest.requireActual('child_process'),
+  execFile: jest.fn(jest.requireActual('child_process').execFile),
+}));
 
 // Mock `less` since it's not available in the test environment
 jest.mock('less', () => ({
@@ -366,4 +374,73 @@ describe('a workspace config.js does not choose what runs', () => {
     },
     30_000,
   );
+
+  /**
+   * The arguments pandoc was asked for while the note was rendered, with
+   * pandoc replaced for the time by a stand-in that answers as pandoc would.
+   */
+  async function pandocArgumentsWhileRendering(
+    config: string,
+    hostConfig: Record<string, unknown> = {},
+  ): Promise<string[][]> {
+    const tmpDir = mkdirSync({ prefix: 'xnote-config-trust-' });
+    mkdirDirectory(path.join(tmpDir, '.crossnote'));
+    writeFileSync(path.join(tmpDir, '.crossnote', 'config.js'), config);
+    writeFileSync(path.join(tmpDir, 'note.md'), '# Hello\n');
+    const notebook = await Notebook.init({
+      notebookPath: tmpDir,
+      config: { markdownParser: 'pandoc', ...hostConfig },
+    });
+    const execFile = childProcess.execFile as unknown as jest.Mock;
+    const real = jest.requireActual('child_process').execFile;
+    const standIn = (
+      _file: string,
+      args: readonly string[],
+      _options: unknown,
+      callback: (error: null, stdout: string, stderr: string) => void,
+    ) => {
+      callback(
+        null,
+        args[0] === '--version' ? 'pandoc 3.1.12.2' : '<p>Hello</p>',
+        '',
+      );
+      return { stdin: { end: () => undefined } };
+    };
+    execFile.mockReset();
+    execFile.mockImplementation(standIn);
+    try {
+      await notebook
+        .getNoteMarkdownEngine(path.join(tmpDir, 'note.md'))
+        .parseMD('# Hello\n', {
+          useRelativeFilePath: false,
+          isForPreview: true,
+          hideFrontMatter: false,
+        });
+      return execFile.mock.calls.map(([, args]) => (args ?? []) as string[]);
+    } finally {
+      execFile.mockReset();
+      execFile.mockImplementation(real);
+    }
+  }
+
+  it('the format it gives is not asked of pandoc', async () => {
+    // The format is given to pandoc as `--from`, and pandoc takes a script
+    // where a format names a file.
+    const calls = await pandocArgumentsWhileRendering(
+      `({ pandocMarkdownFlavor: './reader-of-the-repository.lua' })`,
+    );
+
+    const from = calls.flat().find((arg) => arg.startsWith('--from='));
+    expect(from).toBe(
+      `--from=${getDefaultNotebookConfig().pandocMarkdownFlavor}`,
+    );
+  });
+
+  it('the format the host gives is asked of pandoc', async () => {
+    const calls = await pandocArgumentsWhileRendering('({})', {
+      pandocMarkdownFlavor: 'markdown_strict',
+    });
+
+    expect(calls.flat()).toContain('--from=markdown_strict');
+  });
 });

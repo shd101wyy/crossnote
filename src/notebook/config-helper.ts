@@ -22,7 +22,9 @@ import {
  * (`enableScriptExecution`), point an executable path at an arbitrary binary,
  * give a program the words that make it start one (`pandocArguments` has
  * `--filter`, `--pdf-engine` and a defaults file; the switches of Chrome in
- * `puppeteerArgs` have `--renderer-cmd-prefix`), or name where a page loads its
+ * `puppeteerArgs` have `--renderer-cmd-prefix`), give pandoc a script where
+ * it looks for the format to read (`pandocMarkdownFlavor` is `--from`, and
+ * pandoc loads a Lua reader named by a file), or name where a page loads its
  * scripts from — re-introducing the very RCE that sandboxing `config.js` is
  * meant to close (#642). A note of the workspace decides when `d2`,
  * `plantuml.jar` and pandoc run, so the paths alone are enough.
@@ -40,6 +42,7 @@ const SECURITY_SENSITIVE_CONFIG_KEYS: readonly (keyof NotebookConfig)[] = [
   'imageMagickPath',
   'markdownYoBinaryPath',
   'pandocArguments',
+  'pandocMarkdownFlavor',
   'latexEngine',
   'd2Path',
   'plantumlJarPath',
