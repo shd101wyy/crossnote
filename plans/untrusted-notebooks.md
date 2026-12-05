@@ -48,6 +48,15 @@ feature. In Restricted Mode it would be the repository's to decide.
 - `isPathInsideDirectory` (`src/markdown-engine/index.ts`, module-private)
   resolves symlinks on both sides and is what the script roots are checked
   with.
+- The review found what that list missed. A `.less` file is compiled by Less,
+  which follows the file's own `@import`s and, where a sheet says `@plugin`,
+  loads a module. An inline `![[x.png]]` becomes an image before the check,
+  and an image, a `srcset` and the background of a slide are resolved to
+  absolute local paths. A Vega spec loads the data file it names. d2 and the
+  PlantUML jar read what a diagram names, relative to the note. `@import
+"x.js"` runs in the webview when preview scripts are on. Each was seen with
+  the real engine, `enableScriptExecution` off, `isForPreview: true`, before
+  it was closed.
 
 ## Design
 
@@ -64,11 +73,29 @@ feature. In Restricted Mode it would be the repository's to decide.
   error where it stands — every kind of import, images included — and so is an
   inline embed.
 - `isPathInsideDirectory` moves to `src/lib/paths.ts`; the engine and the
-  transformer share it.
+  transformer share it. With it come the one predicate of every refusal
+  (`isOutsideUntrustedNotebook`) and the one message
+  (`untrustedNotebookRefusal`).
+- Not trusted: no `.less` file is compiled, from inside or outside the
+  notebook — Less would follow the imports of the file itself. (`@plugin`,
+  which let any notebook's note run a program, is closed for every notebook
+  in #674.)
+- Not trusted: an image whose source is a local file outside the notebook is
+  left without its source — `src`, the candidates of a `srcset`, the
+  background of a slide, an inline `![[x.png]]` turned into an image. A link
+  is left alone: following it is the user's own doing.
+- Not trusted: Vega's file loader refuses a file outside the notebook, in the
+  preview and in an export. d2 and the PlantUML jar do not run: they read
+  whatever a diagram names, and nothing checks where. A PlantUML server is
+  used as before.
+- Not trusted: `previewScriptsEnabled` reads `false`, whatever the host set.
 - Nothing changes for a notebook that is trusted, which is every notebook of
   every host until one passes `false`. Whether a repository's `config.js`
   should name a diagram server in a trusted workspace stays the open question
   of #656.
+- The check and the read are two steps. A file swapped for a link between
+  them would be read — that takes a program of the repository's, and none
+  runs for a note while the notebook is not trusted.
 
 ## Milestones
 
@@ -77,18 +104,47 @@ feature. In Restricted Mode it would be the repository's to decide.
 - [x] M2 — crossnote: imports and embeds confined. Tests, each seen failing
       without its fix.
 - [ ] M3 — `AGENTS.md`, `CHANGELOG.md`; pull request; independent review;
-      merge. (docs written; review pending)
+      merge. (first review: changes requested, see below; the changes are
+      made, the second review is pending)
 - [ ] M4 — a crossnote release.
 - [ ] M5 — vscode-mpe, replacing #2497 after a rebase: `trusted` passed from
       `workspace.isTrusted`; the diagram-server and image-upload settings on
       `restrictedConfigurations`; `enableScriptExecution` off when the
       workspace is not trusted, whatever the user's default; the workspace's
       `.crossnote` not loaded by the extension either; notebooks told when
-      trust is granted; checked with an installed extension.
+      trust is granted; checked with an installed extension. (written and
+      tested with stubs; it waits for M4, since it pins the released crossnote)
 
 ## Review
 
-_(filled in at M3)_
+The first review of the pull request asked for changes. Every finding was
+reproduced with the real engine before anything was changed, and each is
+closed by a test that fails without its fix:
+
+- **A `.less` file was not confined.** A notebook-local `.less` with
+  `@import (inline) "../secret.txt"` put the outside file in the page, and
+  `@plugin "plugin.js"` ran Node code — in a trusted notebook too. No
+  `.less` file is compiled for a notebook that is not trusted; `@plugin` is
+  disabled for every notebook in #674.
+- **An inline `![[../x.png]]` was never checked**: it is turned into an
+  image before the embed check runs. An image from outside is left without
+  its source now, whatever wrote it.
+- **`![](../x.png)`, raw `<img src>`, `srcset` and a slide background**
+  were resolved to absolute `file://` paths outside the notebook. The engine
+  does not read them, but a host that loads `file://` would; they are dropped
+  now. An export of such a notebook no longer embeds them either.
+- **A Vega-Lite `data.url`** read a CSV from outside the notebook into the
+  diagram. Vega's file loader is guarded, in the preview and in an export.
+- **d2 and the PlantUML jar** (unverified by the review) read what a
+  diagram names, relative to the note, with nothing checking where: they do
+  not run for a notebook that is not trusted. Whether a TikZ diagram can
+  name a file of the host's was not checked.
+- **`previewScriptsEnabled` was independent of `trusted`**: it reads `false`
+  now while the notebook is not trusted, whatever the host set.
+- The refusal message was written twice; it comes from one function now. The
+  check and the read are two steps (TOCTOU): documented, not closed. The
+  VS Code host loads the workspace's `.crossnote` itself: M5 makes it skip
+  that while the workspace is not trusted.
 
 ## Found while implementing
 
