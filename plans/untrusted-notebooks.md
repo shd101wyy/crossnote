@@ -149,8 +149,13 @@ closed by a test that fails without its fix:
   1.149: "Don't Trust" reloads nothing, and the API has an event for the
   grant only). A notebook that was open while trusted kept the workspace's
   configuration, `enableScriptExecution` included. The notebook turns script
-  execution off itself now, and the extension opens its notebooks again
-  when it sees trust gone (M5).
+  execution off itself now, whatever a host passes later, and the extension
+  opens its notebooks again when it sees trust gone (M5). Checked after, in
+  real VS Code and in the workbench's own bundle: VS Code stops and starts
+  the extension hosts when trust is taken back, so its own notebooks start
+  over — the extension's part is for a host that keeps them running. A
+  grant restarts nothing: that is the change the extension has to apply
+  itself.
 - The refusal message was written twice; it comes from one function now. The
   check and the read are two steps (TOCTOU): documented, not closed. The
   VS Code host loads the workspace's `.crossnote` itself: M5 makes it skip
