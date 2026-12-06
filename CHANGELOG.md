@@ -4,6 +4,8 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+## [0.9.47] - 2026-12-06
+
 ### Security
 
 - **cross-spawn updated from 7.0.6 to 7.1.2** — the manual update behind closing the Dependabot PR [#676](https://github.com/shd101wyy/crossnote/pull/676). crossnote runs `npx` through it for the mermaid-cli and wavedrom-cli exports, which on Windows is a batch file, and an argument of a batch file could start a second command in `cmd.exe`, or come out cut where backslashes met a double quote ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m), [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh), [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f)): the new version runs `npx` by the batch file it found, quotes every argument, and refuses a line break instead of running anything. Nothing else in crossnote goes through cross-spawn, so nothing else changes ([#677](https://github.com/shd101wyy/crossnote/pull/677) by @shd101wyy).
