@@ -15,8 +15,16 @@
  * shell of our own, so that the output paths they are handed — built from
  * untrusted markdown and from the notebook's own directories — reach the CLI
  * as literal arguments.
+ *
+ * On Windows `npx` is a batch file, which only `cmd.exe` can run, so what
+ * cross-spawn makes of that call is checked here too, against the real module
+ * as it is there: before 7.1 an argument of a batch file could start a
+ * second command in `cmd.exe`.
  */
 import * as child_process from 'child_process';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
 import spawn from 'cross-spawn';
 import { mermaidToPNG } from '../src/tools/mermaid';
 import { render as wavedromRender } from '../src/tools/wavedrom';
@@ -42,6 +50,10 @@ jest.mock('child_process', () => {
       },
     ),
     exec: jest.fn(),
+    // spawnSync is where the real cross-spawn of the Windows tests below
+    // ends up: its call is what is asserted. cross-spawn reads `error` and
+    // `status` off what came back.
+    spawnSync: jest.fn(() => ({ status: 0 })),
   };
 });
 
@@ -64,14 +76,14 @@ const execFileMock = child_process.execFile as unknown as jest.Mock;
 const execMock = child_process.exec as unknown as jest.Mock;
 const crossSpawnSyncMock = spawn.sync as unknown as jest.Mock;
 
-function withPlatform(platform: NodeJS.Platform, fn: () => void) {
+function withPlatform<T>(platform: NodeJS.Platform, fn: () => T): T {
   const original = Object.getOwnPropertyDescriptor(process, 'platform');
   Object.defineProperty(process, 'platform', {
     value: platform,
     configurable: true,
   });
   try {
-    fn();
+    return fn();
   } finally {
     if (original) {
       Object.defineProperty(process, 'platform', original);
@@ -259,10 +271,11 @@ describe('sanitizeImageFilename (diagram export filename injection)', () => {
   });
 });
 
+// A project directory that is merely awkward, not exotic: a space (which
+// `shell: true` would split on) plus a shell metacharacter.
+const PROJECT_DIR = '/tmp/My Notes & Drafts';
+
 describe('diagram CLI wrappers never use a shell (CVE-2022-45026)', () => {
-  // A project directory that is merely awkward, not exotic: a space (which
-  // `shell: true` would split on) plus a shell metacharacter.
-  const PROJECT_DIR = '/tmp/My Notes & Drafts';
   const MALICIOUS_PNG_PATH = '/tmp/out/$(touch pwned).png';
 
   beforeEach(() => {
@@ -327,5 +340,131 @@ describe('diagram CLI wrappers never use a shell (CVE-2022-45026)', () => {
     await expect(wavedromRender('{signal:[]}', PROJECT_DIR)).rejects.toThrow(
       /wavedrom CLI is required/,
     );
+  });
+});
+
+describe('what cross-spawn hands cmd.exe for the diagram CLIs on Windows', () => {
+  // cross-spawn and `which` read the platform once, when they load: the real
+  // module is loaded here as it is on Windows. What the wrappers give it is
+  // pinned above — `npx` and literal arguments — so the two together say
+  // what reaches the OS.
+  // cross-spawn is a CommonJS module whose export is the function itself.
+  const winSpawn = withPlatform('win32', () =>
+    jest.requireActual<typeof spawn>('cross-spawn'),
+  );
+  const spawnSyncMock = child_process.spawnSync as unknown as jest.Mock;
+
+  // `npx` is `npx.cmd` on Windows: a batch file, which only cmd.exe runs.
+  let bin: string;
+
+  beforeAll(() => {
+    bin = fs.mkdtempSync(path.join(os.tmpdir(), 'crossnote-npx-'));
+    const npx = path.join(bin, 'npx.CMD');
+    fs.writeFileSync(npx, '@ECHO off\r\n');
+    fs.chmodSync(npx, 0o755);
+  });
+
+  afterAll(() => {
+    fs.rmSync(bin, { recursive: true, force: true });
+  });
+
+  beforeEach(() => {
+    spawnSyncMock.mockClear();
+  });
+
+  /** Run a command where nothing but `npx` is on the PATH. */
+  function run(command: string, args: string[]): void {
+    // `ComSpec` is unset because cross-spawn runs cmd.exe from it where it is
+    // set, as it is on Windows, and the tests name `cmd.exe`.
+    withEnv(
+      { PATH: bin, PATHEXT: '.COM;.EXE;.BAT;.CMD', ComSpec: undefined },
+      () => {
+        winSpawn.sync(command, args, {
+          cwd: PROJECT_DIR,
+          windowsHide: true,
+        });
+      },
+    );
+  }
+
+  /** The command line of the one spawn, and the options it was given. */
+  function commandLine(): [string, Record<string, unknown>] {
+    expect(spawnSyncMock).toHaveBeenCalledTimes(1);
+    const [command, args, options] = spawnSyncMock.mock.calls[0] as [
+      string,
+      string[],
+      Record<string, unknown>,
+    ];
+    expect(command).toBe('cmd.exe');
+    expect(args.slice(0, -1)).toEqual(['/d', '/e:on', '/v:off', '/s', '/c']);
+    return [args[args.length - 1], options];
+  }
+
+  it('runs npx by the batch file it found, every argument quoted and whole', () => {
+    const input =
+      'C:\\Users\\Li Ming\\AppData\\Local\\Temp\\crossnote-mermaid-abc123.mmd';
+    const output = 'C:\\notes\\R&D (drafts)\\images\\diagram-1.png';
+    run('npx', [
+      '-p',
+      '@mermaid-js/mermaid-cli',
+      'mmdc',
+      '--theme',
+      'null',
+      '--input',
+      input,
+      '--output',
+      output,
+    ]);
+
+    const [line, options] = commandLine();
+    // No `^` escapes: a batch file has cmd.exe read its arguments once more,
+    // so each is a double-quoted string that stays whole through both reads.
+    expect(line).toBe(
+      `""${path.join(bin, 'npx.CMD')}" "-p" "@mermaid-js/mermaid-cli" "mmdc" "--theme" "null" "--input" "${input}" "--output" "${output}""`,
+    );
+    expect(options).toMatchObject({
+      windowsVerbatimArguments: true,
+      windowsHide: true,
+      cwd: PROJECT_DIR,
+    });
+  });
+
+  it('keeps a path with % and ! as it is written', () => {
+    run('npx', [
+      'wavedrom-cli',
+      '-i',
+      'C:\\notes\\100%\\crossnote-wavedrom-abc123!.js',
+    ]);
+
+    const [line] = commandLine();
+    // `%%cd:~,%` is an empty part of a variable cmd.exe always has, so no
+    // `%VAR%` in a path is expanded; delayed expansion is off, so no `!VAR!`.
+    expect(line).toBe(
+      `""${path.join(bin, 'npx.CMD')}" "wavedrom-cli" "-i" "C:\\notes\\100%%cd:~,%\\crossnote-wavedrom-abc123!.js""`,
+    );
+  });
+
+  it('keeps the backslashes before a double quote of an argument, and those at its end', () => {
+    // Two or more backslashes before a double quote, or at the end of an
+    // argument, came out one too few, which split the argument there. The
+    // strings are raw: what is written is what cmd.exe gets.
+    run('npx', [
+      'mmdc',
+      '--output',
+      String.raw`C:\notes\a\\"b&calc`,
+      String.raw`\\server\share\\`,
+    ]);
+
+    const [line] = commandLine();
+    expect(line).toBe(
+      String.raw`""${path.join(bin, 'npx.CMD')}" "mmdc" "--output" "C:\notes\a\\\\""b&calc" "\\server\share\\\\""`,
+    );
+  });
+
+  it('refuses an argument with a line break, so cmd.exe reads no second command', () => {
+    expect(() =>
+      run('npx', ['mmdc', '--output', 'C:\\notes\\a.png\r\ncalc.exe']),
+    ).toThrow('cannot contain line breaks');
+    expect(spawnSyncMock).not.toHaveBeenCalled();
   });
 });
