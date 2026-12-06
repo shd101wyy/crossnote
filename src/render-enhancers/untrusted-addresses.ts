@@ -4,12 +4,12 @@ import { mapSrcsetUrls } from './resolved-image-paths';
 
 /**
  * The attributes an element loads by itself, or that a script of the page
- * loads for it, besides those of an image: the document of an iframe, a
- * video, the image a video shows before it is played, a stylesheet, an
- * image of an SVG — whose `xlink:href` is `href` in the tree —, the
- * background of a table, what reveal.js loads for a slide late, and the
- * markdown of another file it is given. What the sanitizer takes out whole,
- * an `object` or a `script`, is not looked at.
+ * loads for it, besides those of an image: a video, the image a video shows
+ * before it is played, an image of an SVG — whose `xlink:href` is `href` in
+ * the tree —, the background of a table, what reveal.js loads for a slide
+ * late, and the markdown of another file it is given. What the sanitizer
+ * takes out whole, an `object` or a `script`, is not looked at; a frame and
+ * a stylesheet are of their own, below.
  */
 const ADDRESS_ATTRIBUTES = new Set([
   'src',
@@ -28,12 +28,21 @@ const URLS_OF_A_STYLE = /\burl\(\s*(?:(["'])(.*?)\1|([^"'\s()]*))\s*\)/gi;
 
 /**
  * What takes an address in a style by a bare word, not as the `url()` it is
- * written in: the stylesheet an `@import` names, the font a `@font-face`
- * loads, and an image that `image-set(…)`, `image(…)`, `cross-fade(…)` or
- * `src(…)` takes.
+ * written in: the font a `@font-face` loads, and an image that
+ * `image-set(…)`, `image(…)`, `cross-fade(…)` or `src(…)` takes.
  */
 const ADDRESS_BY_A_WORD =
-  /@import|@font-face|\b(?:image-set|-webkit-image-set|cross-fade|image|src)\(/i;
+  /@font-face|\b(?:image-set|-webkit-image-set|cross-fade|image|src)\(/i;
+
+/** An `@import` of a style, as it is read below: the stylesheet it names. */
+const IMPORTS_OF_A_STYLE =
+  /@import\s+(?:url\(\s*(?:(["'])(.*?)\1|([^"'\s()]*))\s*\)|(["'])(.*?)\4)/gi;
+
+/** An element that shows a document of its own. */
+const FRAMES = new Set(['iframe', 'frame']);
+
+/** A `link` whose stylesheet the page applies. */
+const STYLESHEET_LINK = /(?:^|\s)stylesheet(?:\s|$)/i;
 
 /**
  * A backslash at the end of a line of a string: what follows the line
@@ -44,18 +53,33 @@ const LINE_CONTINUATION = /^\\(?:\r\n|[\n\r\f])/;
 /** `\\66` and `\\2e `: the character it writes, and the space that ends it. */
 const HEX_ESCAPE = /^\\([0-9a-fA-F]{1,6})(?:\r\n|[\t\n\r\f ])?/;
 
-/** What ends a string and an address in a style, and what begins a string. */
-const DELIMITERS = '\'"()';
-
 /**
- * An escaped quote or parenthesis is read as a character of its own, one no
- * style writes: it neither ends a string nor an address, as the escaped one
- * does not for a browser.
+ * What an escape writes is read as a character of its own when it would end
+ * or break what is read here — a quote, a parenthesis, a space or a control
+ * character —: it neither ends a string nor an address then, as the escaped
+ * one does not for a browser. An address is given these back before it is
+ * judged.
  */
-const AS_ESCAPED = (char: string) =>
-  DELIMITERS.includes(char)
-    ? String.fromCodePoint(0xe000 + DELIMITERS.indexOf(char))
-    : char;
+const AS_ESCAPED = new Map(
+  Array.from({ length: 0x80 }, (_, code) => code)
+    .filter(
+      (code) =>
+        code <= 0x20 ||
+        code === 0x7f ||
+        '\'"()'.includes(String.fromCodePoint(code)),
+    )
+    .map((code, index) => [
+      String.fromCodePoint(code),
+      String.fromCodePoint(0xe000 + index),
+    ]),
+);
+const AS_WRITTEN = new Map(
+  [...AS_ESCAPED].map(([written, escaped]) => [escaped, written]),
+);
+
+/** The address with the characters back that were read as escaped. */
+const asWritten = (address: string) =>
+  [...address].map((char) => AS_WRITTEN.get(char) ?? char).join('');
 
 /**
  * The CSS as a browser reads it: `\\66` and `\\(` are the characters they
@@ -96,55 +120,98 @@ function cssAsBrowserReads(css: string): string {
       code > 0x10ffff || Number.isNaN(code)
         ? '\uFFFD'
         : String.fromCodePoint(code);
-    read += AS_ESCAPED(written);
+    read += AS_ESCAPED.get(written) ?? written;
     i += (hex ? hex[0].length : 2) - 1;
   }
   return read;
 }
 
 /**
- * Take out of the page every address of a local file that `mayKeep` refuses.
+ * Take out of the page what a notebook that is not trusted may not keep.
  *
  * This runs on the page as it stands last, after every enhancer wrote into
  * it — a fragment of another note embedded in a line, the attributes of the
- * slides — and what it takes out is what a browser loads by itself: a link
+ * slides —, and what it takes out is what a browser loads by itself. A link
  * is left alone, as following it is the user's own doing, and an image and
- * a `srcset` are judged where they are resolved. An address is judged as the
- * page wrote it and as a browser reads it. A style that names one is taken
- * out whole: which of its declarations would bring the file into the page is
- * not told here.
+ * a `srcset` are judged where they are resolved.
+ *
+ * - An address left as it was written is judged as the page wrote it and as
+ *   a browser reads it (`mayKeep`); a style that names one `mayKeep` refuses
+ *   is taken out whole: which of its declarations would bring the file into
+ *   the page is not told here.
+ * - No file is given to the browser to read on in, as what it names inside
+ *   is judged nowhere: a frame shows no file, only a page of the web, and a
+ *   stylesheet is applied from the web alone — a file or a `data:` address
+ *   is not, as a browser reads the addresses of the second against the page.
+ *   A resource points no further, and is left alone.
  */
 export default function enhance(
   $: CheerioAPI,
   mayKeep: (address: string) => boolean,
+  namesALocalFile: (address: string) => boolean,
 ): void {
   const refused = (address: string) => !mayKeep(address.trim());
+
+  /**
+   * Whether a stylesheet is read from this disk: a file, or a `data:`
+   * address, whose own addresses a browser reads against the page. What the
+   * sheet then names is judged nowhere. One of the web is left alone: it can
+   * name no file of this disk.
+   */
+  const ofTheDisk = (address: string) =>
+    /^data:/i.test(address) || namesALocalFile(address);
 
   /** Whether a style names a local file that may not be shown. */
   const styleRefused = (css: string): boolean => {
     let namesOne = false;
     const judge = (address: string) => {
       // Nothing is named by an empty word.
-      if (address.trim()) {
-        namesOne ||= !mayKeep(address.trim());
+      const written = asWritten(address.trim());
+      if (written) {
+        namesOne ||= !mayKeep(written);
       }
     };
-    const rest = cssAsBrowserReads(css).replace(
-      URLS_OF_A_STYLE,
-      (_url, _quote, quoted: string | undefined, bare: string | undefined) => {
-        judge(quoted ?? bare ?? '');
-        return '';
-      },
-    );
+    const rest = cssAsBrowserReads(css)
+      .replace(
+        IMPORTS_OF_A_STYLE,
+        (
+          _statement,
+          _quote,
+          quoted: string | undefined,
+          bare: string | undefined,
+          _quote2,
+          word: string | undefined,
+        ) => {
+          // What an imported sheet names is judged nowhere: a file is not
+          // imported, nor a `data:` address, whose addresses are read
+          // against the page.
+          namesOne ||= ofTheDisk(
+            asWritten((quoted ?? bare ?? word ?? '').trim()),
+          );
+          return '';
+        },
+      )
+      .replace(
+        URLS_OF_A_STYLE,
+        (
+          _url,
+          _quote,
+          quoted: string | undefined,
+          bare: string | undefined,
+        ) => {
+          judge(quoted ?? bare ?? '');
+          return '';
+        },
+      );
     if (ADDRESS_BY_A_WORD.test(rest)) {
       for (const word of rest.split(/[\s,;"'()]+/)) {
         judge(word);
       }
     }
     // An address read from an attribute, a `file:` one left in a form that
-    // is not read here, and a `url(` that is not read as one are refused
-    // whatever they are.
-    return namesOne || /attr\([^)]*\burl\b|\burl\(|file:/i.test(rest);
+    // is not read here, and an import or a `url(` that is not read as one
+    // are refused whatever they are.
+    return namesOne || /@import|attr\([^)]*\burl\b|\burl\(|file:/i.test(rest);
   };
 
   /**
@@ -156,7 +223,7 @@ export default function enhance(
   const markupKept = (markup: string): string => {
     const inner = cheerio.load(`<div>${markup}</div>`);
     const before = inner('div').html() ?? '';
-    enhance(inner, mayKeep);
+    enhance(inner, mayKeep, namesALocalFile);
     const after = inner('div').html() ?? '';
     return before === after ? markup : after;
   };
@@ -166,6 +233,7 @@ export default function enhance(
       return;
     }
     const link = element.name === 'a' || element.name === 'area';
+    const frame = FRAMES.has(element.name);
     for (const name of Object.keys(element.attribs)) {
       const value = element.attribs[name];
       if (link && name === 'href') {
@@ -173,6 +241,14 @@ export default function enhance(
       }
       // A background of a slide is several addresses, for a stack.
       const background = /^data-background($|-)/i.test(name);
+      // A frame shows a file as a document of its own, and a stylesheet is
+      // read as one: what either names inside is read with nothing judging
+      // it.
+      const readsOnInAFile =
+        (frame && name === 'src') ||
+        (element.name === 'link' &&
+          name === 'href' &&
+          STYLESHEET_LINK.test(element.attribs['rel'] ?? ''));
       if (name === 'style') {
         if (styleRefused(value)) {
           delete element.attribs[name];
@@ -181,6 +257,14 @@ export default function enhance(
         const kept = markupKept(value);
         if (kept !== value) {
           element.attribs[name] = kept;
+        }
+      } else if (readsOnInAFile) {
+        if (frame ? namesALocalFile(value.trim()) : ofTheDisk(value.trim())) {
+          if (frame) {
+            delete element.attribs[name];
+          } else {
+            $(element).remove();
+          }
         }
       } else if (ADDRESS_ATTRIBUTES.has(name) || background) {
         if ((background ? value.split(',') : [value]).some(refused)) {

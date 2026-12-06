@@ -20,7 +20,7 @@ import { markdownConvert } from '../converters/markdown-convert';
 import { pandocConvert } from '../converters/pandoc-convert';
 import { princeConvert } from '../converters/prince-convert';
 import { parseBlockAttributes } from '../lib/block-attributes/parseBlockAttributes';
-import { addressAsBrowserReads } from '../lib/dangerous-urls';
+import { addressAsAPath } from '../lib/dangerous-urls';
 import { normalizeBlockInfo } from '../lib/block-info/normalize-block-info';
 import { parseBlockInfo } from '../lib/block-info/parse-block-info';
 import { cssForStyle } from '../lib/css-for-style';
@@ -3112,16 +3112,71 @@ sidebarTOCBtn.addEventListener('click', function(event) {
   }
 
   /**
-   * Whether the page may load the local file an address names: a notebook
-   * that is not trusted shows none from outside it.
+   * The local file an address names, by its absolute path, or `null` when it
+   * names none — nothing, the web, a `data:` address, a fragment.
    *
    * `file://` is on the whitelist of the protocols — `localPathOf` hands it
-   * to the host as it is — so here it is the path that it is.
+   * to the host as it is — so here it is the path that it is; one that names
+   * no file of this disk, by a host of its own, is handed back as it is, for
+   * what refuses it.
    *
-   * The page is read once more by the browser, which reads an address with
-   * less in it than the page wrote (` ../a.png`, `fi\nle:///a.png`,
-   * `..\a.png` on a Mac): the address is judged as the page wrote it and as
-   * the browser reads it.
+   * An address left as written (`asWritten`) is read as a browser reads it
+   * against the page — `..` is followed from the directory of the note, and
+   * a leading `/` is the root of the file system, of a host when two of them
+   * are —; any other is read as the note resolves it, where a leading `/` is
+   * the root of the project.
+   */
+  private localFileOf(
+    address: string,
+    fileDirectoryPath: string,
+    asWritten: boolean,
+  ): string | null {
+    // Nothing is named by an empty address: the directory it would resolve
+    // to is not a file of it.
+    if (!address || /^data:/i.test(address)) {
+      return null;
+    }
+    if (/^file:/i.test(address)) {
+      try {
+        return fileURLToPath(address);
+      } catch {
+        return address;
+      }
+    }
+    const absolutePath = this.localPathOf(address, fileDirectoryPath);
+    if (absolutePath === null || !asWritten) {
+      return absolutePath;
+    }
+    const { path: linkPath } = utility.splitUrlReference(address);
+    return linkPath[0] === '/' ? path.resolve('/', linkPath) : absolutePath;
+  }
+
+  /**
+   * Whether `address` names no local file from outside a notebook that is
+   * not trusted. The page is read once more by the browser, which reads an
+   * address with less in it than the page wrote (` ../a.png`,
+   * `fi\nle:///a.png`, `..\a.png` on a Mac): it is judged as the page wrote
+   * it and as the browser reads it.
+   */
+  private namesNoFileFromOutside(
+    address: string,
+    fileDirectoryPath: string,
+    /** Read as the page keeps it: a leading `/` is the root of the file system. */
+    asWritten: boolean = false,
+  ): boolean {
+    return [address, addressAsAPath(address)].every((form) => {
+      const absolutePath = this.localFileOf(form, fileDirectoryPath, asWritten);
+      return (
+        absolutePath === null ||
+        !isOutsideUntrustedNotebook(this.notebook, absolutePath)
+      );
+    });
+  }
+
+  /**
+   * Whether the page may load the local file an image names: a notebook that
+   * is not trusted shows none from outside it. It is judged as the note
+   * resolves it.
    */
   private mayLoadFile(
     filePath: string = '',
@@ -3131,32 +3186,35 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     if (this.notebook.trusted) {
       return true;
     }
-    return [filePath, addressAsBrowserReads(filePath)].every((address) =>
-      this.namesNoFileFromOutside(address, fileDirectoryPath),
-    );
+    return this.namesNoFileFromOutside(filePath, fileDirectoryPath);
   }
 
   /**
    * Whether an address the page keeps as it was written — of an iframe, a
    * video, a style, a slide — may stay: it may not name a local file from
-   * outside a notebook that is not trusted. Such an address is read by the
-   * browser against the page: `..` is followed from the directory of the
-   * note, a leading `/` is the root of the file system, `//` names a host,
-   * and `file:` is the path it is.
+   * outside a notebook that is not trusted. It is read as a browser reads it
+   * against the page.
    */
   private mayKeepAddress(address: string, fileDirectoryPath: string): boolean {
-    return [address, addressAsBrowserReads(address)].every((form) =>
-      this.namesNoFileFromOutside(form, fileDirectoryPath, true),
+    return this.namesNoFileFromOutside(address, fileDirectoryPath, true);
+  }
+
+  /** Whether `address`, left as written, names a local file at all. */
+  private namesALocalFile(address: string, fileDirectoryPath: string): boolean {
+    return [address, addressAsAPath(address)].some(
+      (form) => this.localFileOf(form, fileDirectoryPath, true) !== null,
     );
   }
 
   /**
    * Take out of the page as it stands last what a notebook that is not
-   * trusted may not keep: an address, left as it was written, that names a
-   * file from outside it (`untrusted-addresses.ts`). It runs after every
-   * enhancer wrote into the page, and once more after the attributes of the
-   * slides were, as those are judged here and nowhere else. A notebook the
-   * user vouches for is left as it is.
+   * trusted may not keep (`untrusted-addresses.ts`): an address, left as it
+   * was written, that names a file from outside it, and a file of the
+   * notebook itself where a browser would read on in it — a stylesheet it
+   * applies, a frame it shows. It runs after every enhancer wrote into the
+   * page, and once more after the attributes of the slides were, as those
+   * are judged here and nowhere else. A notebook the user vouches for is
+   * left as it is.
    */
   private leaveNoAddressFromOutside(
     $: CheerioAPI,
@@ -3165,50 +3223,10 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     if (this.notebook.trusted) {
       return;
     }
-    sweepUntrustedAddresses($, (address: string) =>
-      this.mayKeepAddress(address, fileDirectoryPath),
-    );
-  }
-
-  /**
-   * Whether `address` names no local file from outside a notebook that is
-   * not trusted. It is read as the note resolves it — a leading `/` is the
-   * root of the project —, or as the page keeps it (`asWritten`).
-   */
-  private namesNoFileFromOutside(
-    address: string,
-    fileDirectoryPath: string,
-    /** Read as the page keeps it: a leading `/` is the root of the file system. */
-    asWritten: boolean = false,
-  ): boolean {
-    // Nothing is named by an empty address: the directory it would resolve
-    // to is not a file of it.
-    if (!address) {
-      return true;
-    }
-    let absolutePath: string | null;
-    if (/^file:/i.test(address)) {
-      try {
-        absolutePath = fileURLToPath(address);
-      } catch {
-        // A `file:` address that names no file of this disk, by a host of
-        // its own: it names none inside the notebook either.
-        return false;
-      }
-    } else {
-      absolutePath = this.localPathOf(address, fileDirectoryPath);
-      // A leading `/` is read from the root of the file system — the root
-      // of a host, when two of them are.
-      if (asWritten && absolutePath !== null) {
-        const { path: linkPath } = utility.splitUrlReference(address);
-        if (linkPath[0] === '/') {
-          absolutePath = path.resolve('/', linkPath);
-        }
-      }
-    }
-    return (
-      absolutePath === null ||
-      !isOutsideUntrustedNotebook(this.notebook, absolutePath)
+    sweepUntrustedAddresses(
+      $,
+      (address: string) => this.mayKeepAddress(address, fileDirectoryPath),
+      (address: string) => this.namesALocalFile(address, fileDirectoryPath),
     );
   }
 

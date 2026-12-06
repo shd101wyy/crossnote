@@ -364,6 +364,11 @@ export class Notebook {
         ...this.hostConfig,
       });
       this.updateConfig({});
+      // The parser is made anew: what the notebook's own configuration had a
+      // plugin registered when the notebook was opened is not undone by a
+      // change of the configuration alone.
+      this.md = this.initMarkdownIt();
+      this.fragmentMarkdownIt = null;
       this.clearAllNoteMarkdownEngineCaches();
     }
   }

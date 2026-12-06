@@ -2,7 +2,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 import { loader } from 'vega-loader';
 import * as YAML from 'yaml';
-import { addressAsBrowserReads } from '../lib/dangerous-urls';
+import { addressAsAPath } from '../lib/dangerous-urls';
 import { untrustedNotebookRefusal } from '../lib/paths';
 import * as utility from '../utility';
 
@@ -41,7 +41,7 @@ function leaveNoRefusedImage(
   mayReadFile: (absolutePath: string) => boolean,
 ): string {
   const refused = (value: string) =>
-    [value, addressAsBrowserReads(value)].some((form) => {
+    [value, addressAsAPath(value)].some((form) => {
       const file = localFileOf(form);
       return file !== null && !mayReadFile(file);
     });

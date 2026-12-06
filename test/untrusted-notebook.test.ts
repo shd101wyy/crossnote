@@ -158,10 +158,16 @@ const OUTSIDE = 'WRITTEN_OUTSIDE_THE_NOTEBOOK';
 async function makeRepositoryWithAFileOutside(
   trusted?: boolean,
   config: Record<string, unknown> = {},
+  /** What the notebook's own `.crossnote/config.js` says, read while the notebook is trusted. */
+  ownConfig: string = '',
 ) {
   const tmpDir = mkdirSync({ prefix: 'xnote-untrusted-' });
   const repository = path.join(tmpDir, 'repository');
   mkdirDirectory(repository);
+  if (ownConfig) {
+    mkdirDirectory(path.join(repository, '.crossnote'));
+    writeFileSync(path.join(repository, '.crossnote', 'config.js'), ownConfig);
+  }
   const outside = path.join(tmpDir, 'outside.txt');
   writeFileSync(outside, `${OUTSIDE}\nsecond line\n`);
   writeFileSync(path.join(repository, 'part.md'), 'A part of the notebook.\n');
@@ -562,18 +568,19 @@ describe('a notebook the user does not vouch for', () => {
       expect(html).toContain('<video poster="">');
     });
 
-    it('leaves what names a file of the notebook or the web alone', async () => {
+    it('leaves a resource of the notebook and the web alone', async () => {
       const { render } = await makeRepositoryWithAFileOutside(false);
 
       const html = await render(
-        '<iframe src="inside.html"></iframe>\n<video src="https://example.com/a.mp4" poster="inside.png"></video>\n<link rel="stylesheet" href="inside.css">\n',
+        '<video src="https://example.com/a.mp4" poster="inside.png"></video>\n<iframe src="https://example.com/"></iframe>\n<link rel="stylesheet" href="https://example.com/a.css">\n<link rel="preload" as="image" href="inside.png">\n',
       );
 
       expect(html.match(/(src|poster|href)="[^"]*"/g)).toEqual([
-        'src="inside.html"',
         'src="https://example.com/a.mp4"',
         'poster="inside.png"',
-        'href="inside.css"',
+        'src="https://example.com/"',
+        'href="https://example.com/a.css"',
+        'href="inside.png"',
       ]);
     });
 
@@ -643,21 +650,21 @@ describe('a notebook the user does not vouch for', () => {
       expect(html).toContain('.b { color: red; content: "a" }');
     });
 
-    it('keeps a style that imports a stylesheet, takes images by a string, or reads an attribute', async () => {
-      // Each names a file of the notebook or of the web, or no file at all.
+    it('keeps a style that imports a stylesheet of the web, takes images by a string, or reads an attribute', async () => {
+      // Each names an image of the notebook or the web, or no file at all.
       const { render } = await makeRepositoryWithAFileOutside(false);
 
       const html = await render(
         [
           // On one line: a line of its own is an import of crossnote.
-          '<style>@import url("https://fonts.googleapis.com/css2?family=A"); @import "inside.css"; .a { background: image-set(inside.png 1x, url("inside2.png") 2x type("image/png")) } .b { content: attr(data-tooltip) }</style>',
+          '<style>@import url("https://fonts.googleapis.com/css2?family=A"); .a { background: image-set(inside.png 1x, url("inside2.png") 2x type("image/png")) } .b { content: attr(data-tooltip) }</style>',
           `<div style="background: cross-fade(url(inside.png), 'inside2.png', 50%)">x</div>`,
           '',
         ].join('\n'),
       );
 
       expect(html).toContain(
-        '<style>@import url("https://fonts.googleapis.com/css2?family=A"); @import "inside.css"; .a { background: image-set(inside.png 1x, url("inside2.png") 2x type("image/png")) } .b { content: attr(data-tooltip) }</style>',
+        '<style>@import url("https://fonts.googleapis.com/css2?family=A"); .a { background: image-set(inside.png 1x, url("inside2.png") 2x type("image/png")) } .b { content: attr(data-tooltip) }</style>',
       );
       expect(html).toContain(
         `style="background: cross-fade(url(inside.png), 'inside2.png', 50%)"`,
@@ -1265,6 +1272,14 @@ describe('a notebook the user does not vouch for', () => {
         'a quote inside a url( that is not read as one',
         `<div style='background:url(a") ; content:"/*" ; background:url(../outside.png) ; content:"x"'>x</div>\n`,
       ],
+      [
+        'a line written as an escape inside an address',
+        `<div style="background:url(..\\A /outside.png)">x</div>\n`,
+      ],
+      [
+        'a return written as an escape inside a quoted address',
+        `<div style="background:url('..\\d /outside.png')">x</div>\n`,
+      ],
     ])('is not fooled by %s', async (_name, markdown) => {
       const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
       writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
@@ -1290,6 +1305,14 @@ describe('a notebook the user does not vouch for', () => {
       [
         'an address carried over to the next line',
         `<div style="background: url(&quot;in\\\nside.png&quot;)">x</div>\n`,
+      ],
+      [
+        'a space written as an escape inside an address',
+        `<div style="background: url(my\\ image.png)">x</div>\n`,
+      ],
+      [
+        'an address carried over a line that ends in Windows fashion',
+        `<div style="background: url(&quot;in\\&#13;&#10;side.png&quot;)">x</div>\n`,
       ],
     ])(
       'keeps the style of %s, which names no file from outside',
@@ -1335,6 +1358,91 @@ describe('a notebook the user does not vouch for', () => {
       expect(html).toContain(
         '<noscript><p>a note</p><img src="../outside.png"></noscript>',
       );
+    });
+
+    // A file of the notebook can point further: a stylesheet it links, a
+    // document it shows in a frame. Chrome, opening an export of a page that
+    // keeps them, reads an image from outside the notebook through each of
+    // them, as nothing judges what such a file names inside.
+    it.each([
+      [
+        'a stylesheet of the notebook',
+        '<link rel="stylesheet" href="style.css">\n',
+      ],
+      [
+        'a stylesheet of the notebook, as an alternate',
+        '<link rel="alternate stylesheet" title="a" href="style.css">\n',
+      ],
+      [
+        'a style that imports a stylesheet of the notebook',
+        '<style>@import "style.css"; .a { color: red }</style>\n',
+      ],
+      [
+        'the style of an element, importing a stylesheet of the notebook',
+        `<div style='@import url("style.css"); color: red'>x</div>\n`,
+      ],
+      [
+        'a frame of a page of the notebook',
+        '<iframe src="frame.html"></iframe>\n',
+      ],
+      [
+        'a frame of an SVG of the notebook',
+        '<iframe src="drawing.svg"></iframe>\n',
+      ],
+      // The addresses of a `data:` stylesheet are read against the page.
+      [
+        'a stylesheet written in a data: address',
+        '<link rel="stylesheet" href="data:text/css,.a{background:url(../outside.png)}">\n',
+      ],
+      [
+        'a style importing a data: address',
+        '<style>@import "data:text/css,.a{color:red}"; .b { color: blue }</style>\n',
+      ],
+    ])('gives the page none of %s to read', async (_name, markdown) => {
+      const { repository, render } =
+        await makeRepositoryWithAFileOutside(false);
+      for (const file of ['style.css', 'frame.html', 'drawing.svg']) {
+        writeFileSync(path.join(repository, file), 'of the notebook');
+      }
+
+      const html = await render(markdown);
+
+      expect(html).not.toContain('style.css');
+      expect(html).not.toContain('frame.html');
+      expect(html).not.toContain('drawing.svg');
+      expect(html).not.toContain('data:text/css');
+    });
+
+    it('leaves the stylesheets and frames of the web alone', async () => {
+      const { render } = await makeRepositoryWithAFileOutside(false);
+
+      const html = await render(
+        [
+          '<link rel="stylesheet" href="https://example.com/a.css">',
+          '<style>@import "https://example.com/b.css"; .a { color: red }</style>',
+          '<iframe src="https://example.com/"></iframe>',
+          // A document of a `data:` address has no page to read against.
+          '<iframe src="data:image/svg+xml,<svg xmlns=\'http://www.w3.org/2000/svg\'/>"></iframe>',
+          '',
+        ].join('\n'),
+      );
+
+      expect(html).toContain('href="https://example.com/a.css"');
+      expect(html).toContain('@import "https://example.com/b.css"');
+      expect(html).toContain('src="https://example.com/"');
+      expect(html).toContain('src="data:image/svg+xml,<svg');
+    });
+
+    it('gives the page the stylesheets and frames of the notebook to read while it is trusted', async () => {
+      const { render } = await makeRepositoryWithAFileOutside();
+
+      const html = await render(
+        '<link rel="stylesheet" href="style.css">\n<style>@import "style.css"</style>\n<iframe src="frame.html"></iframe>\n',
+      );
+
+      expect(html).toContain('href="style.css"');
+      expect(html).toContain('@import "style.css"');
+      expect(html).toContain('src="frame.html"');
     });
 
     describe('in the image of a Vega diagram', () => {
@@ -1552,6 +1660,22 @@ describe('a notebook the user does not vouch for', () => {
       const html = await render(vegaLiteWithText('../outside.csv'));
 
       expect(html).not.toContain(FROM_THE_DATA_FILE);
+    });
+
+    it('has the parser a notebook opened untrusted has', async () => {
+      // A plugin is registered when the notebook is opened, by what its own
+      // configuration says then; a change of the configuration does not undo
+      // that. This one shows a film in place of an image of it.
+      const { notebook, render } = await makeRepositoryWithAFileOutside(
+        true,
+        {},
+        '({ enableHTML5Embed: true, HTML5EmbedUseImageSyntax: true })',
+      );
+      expect(await render('See ![](a.mp4) here.\n')).toContain('<video');
+
+      notebook.trusted = false;
+
+      expect(await render('See ![](a.mp4) here.\n')).not.toContain('<video');
     });
 
     it('has the configuration the host handed over alone', async () => {

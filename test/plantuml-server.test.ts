@@ -6,21 +6,49 @@ import { mkdirSync, track } from '../src/lib/temp';
 import { Notebook } from '../src/notebook/index';
 import { render } from '../src/renderers/puml';
 
+/**
+ * A `java` stand-in of the tests: what a test can make it do after it was
+ * started — answer a diagram, fail, end.
+ */
+type MockProcess = {
+  write: (chunk: string) => void;
+  emit: (event: string, arg?: unknown) => void;
+  killed: jest.Mock;
+};
+
+/** Every `java` stand-in started, in order. */
+const mockProcesses: MockProcess[] = [];
+
+/** Whether the next diagram a stand-in is sent stays unanswered. */
+let mockHoldNext = false;
+
 // The plantuml.jar of these tests is not run: `java` is a stand-in that
-// answers every diagram it is sent.
+// answers every diagram it is sent, unless a test holds the answer back.
 jest.mock('child_process', () => ({
   spawn: jest.fn(() => {
-    let hear: (chunk: string) => void = () => {};
-    return {
-      stdin: { write: () => hear('<svg>FROM_THE_JAR</svg>\n') },
-      stdout: {
-        on: (_event: string, listener: (chunk: string) => void) => {
-          hear = listener;
+    const listeners: { [event: string]: (arg?: unknown) => void } = {};
+    const standIn = {
+      stdin: {
+        write: () => {
+          if (!mockHoldNext) {
+            listeners['data']?.('<svg>FROM_THE_JAR</svg>\n');
+          }
         },
       },
-      on: () => {},
+      stdout: {
+        on: (event: string, listener: (arg?: unknown) => void) =>
+          void (listeners[event] = listener),
+      },
+      on: (event: string, listener: (arg?: unknown) => void) =>
+        void (listeners[event] = listener),
       kill: jest.fn(),
     };
+    mockProcesses.push({
+      write: (chunk) => listeners['data']?.(chunk),
+      emit: (event, arg) => listeners[event]?.(arg),
+      killed: standIn.kill,
+    });
+    return standIn;
   }),
 }));
 
@@ -123,6 +151,8 @@ describe('the PlantUML task a directory keeps', () => {
     beforeEach(() => {
       ({ directory, plantumlJarPath } = makeJarDirectory());
       (spawn as jest.Mock).mockClear();
+      mockProcesses.length = 0;
+      mockHoldNext = false;
     });
 
     it('is run while the notebook is trusted', async () => {
@@ -143,6 +173,55 @@ describe('the PlantUML task a directory keeps', () => {
       expect(
         (spawn as jest.Mock).mock.results[0].value.kill,
       ).toHaveBeenCalled();
+    });
+
+    // A task stopped for another ends after the other began.
+    it('leaves the task that follows it its place when it ends', async () => {
+      expect(await renderFor('', true)).toBe('<svg>FROM_THE_JAR</svg>');
+      await expect(renderFor('', false)).rejects.toThrow(
+        'Not rendered with plantuml.jar',
+      );
+      expect(await renderFor('', true)).toBe('<svg>FROM_THE_JAR</svg>');
+
+      // The first `java` reports its end only now.
+      mockProcesses[0].emit('exit');
+      expect(await renderFor('', true)).toBe('<svg>FROM_THE_JAR</svg>');
+
+      // The task that follows is still the one of the directory: no third
+      // one was started, to leave the second running with nobody to stop it.
+      expect(spawn).toHaveBeenCalledTimes(2);
+    });
+
+    it('answers the renders that wait for it when it is stopped', async () => {
+      // A diagram of a trusted notebook is with the task, unanswered.
+      mockHoldNext = true;
+      const waiting = renderFor('', true);
+      await new Promise((resolve) => setImmediate(resolve));
+
+      await expect(renderFor('', false)).rejects.toThrow(
+        'Not rendered with plantuml.jar',
+      );
+
+      const answered = await Promise.race([
+        waiting,
+        new Promise<string>((resolve) =>
+          setTimeout(() => resolve('still waiting'), 1000),
+        ),
+      ]);
+      expect(answered).toContain('was stopped');
+    });
+
+    it('follows a change of the jar', async () => {
+      expect(await renderFor('', true)).toBe('<svg>FROM_THE_JAR</svg>');
+
+      const otherJarPath = path.join(directory, 'plantuml-other.jar');
+      writeFileSync(otherJarPath, 'not really a jar either');
+      plantumlJarPath = otherJarPath;
+      expect(await renderFor('', true)).toBe('<svg>FROM_THE_JAR</svg>');
+
+      expect(spawn).toHaveBeenCalledTimes(2);
+      expect((spawn as jest.Mock).mock.calls[1][1]).toContain(otherJarPath);
+      expect(mockProcesses[0].killed).toHaveBeenCalled();
     });
 
     it('gives way to the server the configuration names', async () => {

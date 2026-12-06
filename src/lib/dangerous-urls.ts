@@ -15,11 +15,21 @@
 const LEFT_OUT_OF_AN_ADDRESS = /[\u0000-\u0020\s]/g;
 
 /**
- * The address a browser reads in `value`: what it leaves out of it is gone,
- * and a backslash is a slash — `..\a.png` is `../a.png` on every platform.
+ * The address a browser reads in `value`: what it leaves out of it is gone —
+ * a tab or a newline in the middle of a scheme, a space at either end.
  */
 export function addressAsBrowserReads(value: string): string {
-  return value.replace(LEFT_OUT_OF_AN_ADDRESS, '').replace(/\\/g, '/');
+  return value.replace(LEFT_OUT_OF_AN_ADDRESS, '');
+}
+
+/**
+ * The address as the name of a file: there a backslash is a slash —
+ * `..\a.png` is `../a.png` on every platform. A scheme is no path: for one
+ * the backslash is a character of its own, and `data:text\html,` is not
+ * `data:text/html,`.
+ */
+export function addressAsAPath(value: string): string {
+  return addressAsBrowserReads(value).replace(/\\/g, '/');
 }
 
 /** URL schemes that must never survive sanitization. */

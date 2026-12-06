@@ -42,12 +42,22 @@ class PlantUMLTask {
     });
   }
 
+  /** The jar the task runs. */
+  public get jarPath() {
+    return this.plantumlJarPath;
+  }
+
   /**
    * Stop the process of the task. It is not used again: what it had of a
-   * diagram and of its callers is dropped with it.
+   * diagram is dropped with it, and its callers are answered, that they do
+   * not wait for a diagram that is not coming.
    */
   public stop() {
     this.chunks = '';
+    const stopped = JSON.stringify({
+      error: 'The PlantUML task of this directory was stopped',
+    });
+    this.callbacks.forEach((callback) => callback(stopped));
     this.callbacks = [];
     this.task?.kill();
   }
@@ -113,6 +123,11 @@ class PlantUMLTask {
    * stop this.task and store this.chunks and this.callbacks
    */
   private closeSelf() {
+    // A task stopped for another has handed its place over already, and
+    // ends after the other began: what it leaves is not the directory's.
+    if (TASKS[this.fileDirectoryPath] !== this) {
+      return;
+    }
     TASKS[this.fileDirectoryPath] = null;
     CHUNKS[this.fileDirectoryPath] = this.chunks;
     CALLBACKS[this.fileDirectoryPath] = this.callbacks;
@@ -168,7 +183,7 @@ ${content}
     const kept =
       task instanceof PlantUMLServerTask
         ? task.serverURL === serverURL
-        : !serverURL && trusted;
+        : !serverURL && trusted && task.jarPath === plantumlJarPath;
     if (!kept) {
       if (task instanceof PlantUMLTask) {
         task.stop();
