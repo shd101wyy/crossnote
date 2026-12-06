@@ -280,6 +280,52 @@ Trusted behaviour is unchanged: the sweep is not run for a trusted notebook.
 The guard is an economy alone — `isOutsideUntrustedNotebook` already answers
 "not outside" for a trusted notebook — so no mutant covers it.
 
+## The fourth pass
+
+A correctness pass looked at `477278f9` and asked for changes again; most
+of what it found is the delta review's, closed above. What it added, and
+what a look at the page as it stands last found afterwards:
+
+- **A page gave a browser files of the notebook to read on in**, whose own
+  content nothing judged: a stylesheet it linked, one a `<style>` imported,
+  an HTML or an SVG file shown in a frame. Each address was inside the
+  notebook, and each file named an image outside it. Chrome, opening an
+  export of such a page, read that image through every one of them. And a
+  `data:text/css` sheet is the same: Chrome reads the addresses of one
+  against the page, so it too loaded the image. A frame now shows no file,
+  only a page of the web, and a stylesheet — a `link` or an `@import` — is
+  applied from the web alone; a resource, which points no further, is left
+  alone. It costs nothing in the preview, where neither ever loaded, and
+  only a page of an untrusted notebook in an export.
+- **An escaped space or control character in a style** is a character of the
+  address for a browser, and ended it for the scan: a newline written `\A`
+  before a slash, a space written `\ ` in the name of a file. It is read as
+  a character of its own, and given back before the address is judged.
+- **A PlantUML task stopped for another** answered no render that waited for
+  it — a trusted notebook's diagram was never coming — and, when its process
+  ended after the other began, took the other's place from the directory's
+  table, leaving a `java` running with nobody to stop it. A changed jar path
+  was ignored as well. Its callers are answered now, it yields its place
+  only while the place is still its own, and the jar is compared with the
+  server.
+- **The parser was kept when trust was taken back**: a plugin the notebook's
+  own configuration had registered at opening, as `enableHTML5Embed` does,
+  stayed registered after the configuration said otherwise. The parser is
+  made anew.
+- **The sanitizer read a backslash as a slash in a scheme too**, which takes
+  `data:text\html,` for `data:text/html,` — a byte of a trusted page
+  changed. It reads what a browser leaves out of an address, as before this
+  pull request's second review, and a backslash is a slash only where a file
+  is named (`addressAsAPath`).
+
+Left as it is, and said here: `file:inside.png` is refused although a
+browser would read it as a file of the notebook — no browser is made to
+write it, and nothing is lost but an image by an address nobody writes; the
+`href` of every `link` is judged, a `canonical` one too, which loads nothing;
+and what the host hands over in `updateConfig` is the host's own, as the
+setter's comment says — a host that hands over what a `.crossnote` directory
+says and then takes trust back gets that configuration back.
+
 ## Found while implementing
 
 - The eight confinement tests were red before their fix, the trusted control
