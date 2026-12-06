@@ -93,7 +93,7 @@
     "classnames": "^2.3.2",
     "copy-anything": "^3.0.5",
     "cross-fetch": "^4.0.0",
-    "cross-spawn": "^7.0.6",
+    "cross-spawn": "^7.1.2",
     "crypto-js": "^4.1.1",
     "d3-color": "^3.1.0",
     "d3-dispatch": "^3.0.1",
