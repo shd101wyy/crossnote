@@ -947,6 +947,8 @@ describe('a notebook the user does not vouch for', () => {
           page = await readFile(pagePath, 'utf-8');
           config = ebookConfig ?? {};
         });
+      // A cover left out is said on the console only.
+      jest.spyOn(console, 'warn').mockImplementation(() => {});
       try {
         await notebook
           .getNoteMarkdownEngine(path.join(repository, 'note.md'))
