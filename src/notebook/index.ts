@@ -334,6 +334,10 @@ export class Notebook {
    * the host handed over alone — none of its own `.crossnote` directory is
    * loaded any more, and it runs no code chunk — and forgets what its
    * engines read and drew.
+   * What the host handed over while the notebook was trusted is the host's
+   * still: one that hands over what a `.crossnote` directory says, as the
+   * VS Code extension does once the workspace is trusted, hands its
+   * configuration over again without it, or opens the notebook again.
    *
    * A notebook that is not trusted runs no code chunk either, whatever the
    * configuration says, and no preview script whatever the host said.
