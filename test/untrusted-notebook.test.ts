@@ -12,6 +12,11 @@ import { mkdirSync, track } from '../src/lib/temp';
 import { processGraphs } from '../src/converters/process-graphs';
 import * as ebookConvertModule from '../src/converters/ebook-convert';
 import { Notebook } from '../src/notebook/index';
+import { isOutsideUntrustedNotebook } from '../src/lib/paths';
+import { toSVG as vegaToSvg } from '../src/renderers/vega';
+import { toSVG as vegaLiteToSvg } from '../src/renderers/vega-lite';
+import * as sharpModule from '../src/tools/sharp';
+import { useExternalAddFileProtocolFunction } from '../src/utility';
 import { WebviewConfig } from '../src/notebook/types';
 
 /**
@@ -511,6 +516,22 @@ describe('a notebook the user does not vouch for', () => {
       [
         'a file:// address of an iframe',
         (outside: string) => `<iframe src="file://${outside}"></iframe>\n`,
+      ],
+      [
+        'a scheme written across a newline, of an iframe',
+        (outside: string) => `<iframe src="fi\nle://${outside}"></iframe>\n`,
+      ],
+      [
+        'a path with a backslash, of an iframe',
+        () => `<iframe src="..\\outside.png"></iframe>\n`,
+      ],
+      [
+        'the markdown a slide is given',
+        '<section data-markdown="../outside.png"></section>\n',
+      ],
+      [
+        'a data attribute by a file:// address',
+        (outside: string) => `<div data-embed="file://${outside}"></div>\n`,
       ],
     ])(
       'gives %s no address of a file from outside the notebook',
@@ -1073,6 +1094,415 @@ describe('a notebook the user does not vouch for', () => {
         expect(html).toContain(Buffer.from(content).toString('base64'));
       },
     );
+  });
+
+  describe('leaves no address of a file from outside in the page it hands over', () => {
+    // The page is swept once more as it stands last: after a fragment of
+    // another note was embedded into it, and after the attributes of the
+    // slides were written. An address that stays as it was written — of an
+    // iframe, a style, a slide — is read by the browser against the page,
+    // from the root of the file system when it begins with a `/`.
+    const probe = '/tmp/outside-probe.png';
+
+    it.each([
+      [
+        'the style of a slide',
+        '<!-- slide style="background: url(../outside.png)" -->\n',
+      ],
+      [
+        'the style of an item of a slide',
+        '<!-- slide -->\n\n- an item <!-- .element: style="background: url(../outside.png)" -->\n',
+      ],
+      ['what a slide loads late', '<!-- slide data-src="../outside.png" -->\n'],
+      [
+        'the background a slide names shortly',
+        '<!-- slide data-background="../outside.png" -->\n',
+      ],
+      [
+        'the notes of a slide',
+        `<!-- slide data-notes="<img src='../outside.png'>" -->\n`,
+      ],
+      [
+        'an image a slide loads late',
+        '<!-- slide -->\n\n<img data-src="../outside.png">\n',
+      ],
+      [
+        'one of the backgrounds of a stack',
+        '<!-- slide data-background-image="https://example.com/a.png, ../outside.png" -->\n',
+      ],
+    ])(
+      'gives no address of a file from outside the notebook to %s',
+      async (_name, markdown) => {
+        const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+        writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+        const html = await render(markdown);
+
+        // The comment that carries the attributes of a list item stays in
+        // the page as a comment, which a browser loads nothing from.
+        expect(html.replace(/<!--[\s\S]*?-->/g, '')).not.toContain(
+          'outside.png',
+        );
+      },
+    );
+
+    it('judges the background of a slide before the host rewrites its address', async () => {
+      // A host resolves a file into a URI of its own for a preview, which
+      // says nothing of the file any more: the sweep of the page as it
+      // stands last cannot read it back.
+      const { tmpDir, repository, notebook } =
+        await makeRepositoryWithAFileOutside(false);
+      writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+      const restore = useExternalAddFileProtocolFunction(
+        (filePath: string) => `webview:${encodeURIComponent(filePath)}`,
+      );
+      try {
+        const { html } = await notebook
+          .getNoteMarkdownEngine(path.join(repository, 'note.md'))
+          .parseMD('<!-- slide data-background-image="../outside.png" -->\n', {
+            useRelativeFilePath: false,
+            isForPreview: true,
+            hideFrontMatter: false,
+            vscodePreviewPanel: {} as never,
+          });
+
+        expect(html).not.toContain('outside');
+      } finally {
+        restore();
+      }
+    });
+
+    it.each([
+      ['an iframe', `<iframe src="${probe}"></iframe>\n`],
+      ['a style element', `<style>.a { background: url(${probe}) }</style>\n`],
+      [
+        'the style of an element',
+        `<div style="background: url(${probe})">x</div>\n`,
+      ],
+      [
+        'the background of a table',
+        `<table background="${probe}"><tr><td>x</td></tr></table>\n`,
+      ],
+      // `//host/…` is a `file:` address of a host.
+      [
+        'an address of the localhost',
+        `<iframe src="//localhost${probe}"></iframe>\n`,
+      ],
+      [
+        'an address of another host',
+        '<iframe src="//example.com/outside-probe.png"></iframe>\n',
+      ],
+    ])(
+      'gives %s no address from the root of the file system',
+      async (_name, markdown) => {
+        const { render } = await makeRepositoryWithAFileOutside(false);
+
+        // As the preview writes it, and as an export does.
+        for (const useRelativeFilePath of [false, true]) {
+          const html = await render(markdown, false, useRelativeFilePath);
+
+          expect(html).not.toContain('outside-probe.png');
+        }
+      },
+    );
+
+    it('gives no address that a note embedded in a line wrote to its own directory', async () => {
+      // The frame is a file of the notebook seen from `sub/`, and one from
+      // outside it seen from the page the fragment lands in.
+      const { repository, render } =
+        await makeRepositoryWithAFileOutside(false);
+      mkdirDirectory(path.join(repository, 'sub'));
+      writeFileSync(
+        path.join(repository, 'sub', 'part.md'),
+        '## Part\n\n<iframe src="../outside.txt"></iframe>\n',
+      );
+      writeFileSync(path.join(repository, 'target.html'), 'of the notebook');
+
+      const html = await render('See ![[sub/part.md#Part]] here.\n');
+
+      expect(html).not.toContain('../outside.txt');
+    });
+
+    // A backslash at the end of a line of CSS carries the line on.
+    it.each([
+      [
+        'a style element',
+        '<style>.a { background: url("..\\\n/outside.png") }</style>\n',
+      ],
+      [
+        'the style of an element',
+        '<div style="background: url(&quot;..\\\n/outside.png&quot;)">x</div>\n',
+      ],
+    ])(
+      'is not fooled by a line continuation in %s',
+      async (_name, markdown) => {
+        const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+        writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+        const html = await render(markdown);
+
+        expect(html).not.toContain('outside.png');
+      },
+    );
+
+    // Each of these loads `../outside.png` in a browser, by a reading of the
+    // text around the address that is not the obvious one: verified in
+    // Chrome, which requests the file for each of them.
+    it.each([
+      [
+        'a comment opener inside a string',
+        `<div style="content:'/*'; background:url(../outside.png); content:'*/'">x</div>\n`,
+      ],
+      [
+        'a string that ends at its line',
+        `<div style="content:'a\nx'/*' ; background:url(../outside.png); content:'*/'">x</div>\n`,
+      ],
+      [
+        'an escaped parenthesis inside an address',
+        `<div style="background:url(x\\)y/../../outside.png)">x</div>\n`,
+      ],
+      [
+        'a quote inside a url( that is not read as one',
+        `<div style='background:url(a") ; content:"/*" ; background:url(../outside.png) ; content:"x"'>x</div>\n`,
+      ],
+    ])('is not fooled by %s', async (_name, markdown) => {
+      const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+      writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+      const html = await render(markdown);
+
+      expect(html).not.toContain('outside.png');
+    });
+
+    it.each([
+      [
+        'an address in quotes with a comment after it',
+        `<div style="background: url('a.png') /* a comment */ ; color: red">x</div>\n`,
+      ],
+      [
+        'an image written in the style',
+        `<div style="background: url(&quot;data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg'>(a)</svg>&quot;)">x</div>\n`,
+      ],
+      [
+        'an escape that writes a character of a name',
+        `<div style="content: '\\2014'; background: url(a\\2e png)">x</div>\n`,
+      ],
+      [
+        'an address carried over to the next line',
+        `<div style="background: url(&quot;in\\\nside.png&quot;)">x</div>\n`,
+      ],
+    ])(
+      'keeps the style of %s, which names no file from outside',
+      async (_name, markdown) => {
+        const { render } = await makeRepositoryWithAFileOutside(false);
+
+        const html = await render(markdown);
+
+        // Not the `style` of the last empty line, which crossnote writes.
+        expect(html).toContain('<div style="');
+      },
+    );
+
+    // A browser that runs scripts reads a `noscript` as text, and a reader
+    // that runs none as markup: calibre keeps the `img` written in one as an
+    // element of the eBook it makes.
+    it.each([
+      ['an image', '<noscript><img src="../outside.png"></noscript>\n'],
+      [
+        'a frame',
+        '<noscript><iframe src="../outside.txt"></iframe></noscript>\n',
+      ],
+    ])(
+      'gives a noscript no address of a file from outside: %s',
+      async (_name, markdown) => {
+        const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+        writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+        const html = await render(markdown);
+
+        expect(html).toContain('<noscript>');
+        expect(html).not.toContain('outside.');
+      },
+    );
+
+    it('leaves a noscript alone while the notebook is trusted', async () => {
+      const { render } = await makeRepositoryWithAFileOutside();
+
+      const html = await render(
+        '<noscript><p>a note</p><img src="../outside.png"></noscript>\n',
+      );
+
+      expect(html).toContain(
+        '<noscript><p>a note</p><img src="../outside.png"></noscript>',
+      );
+    });
+
+    describe('in the image of a Vega diagram', () => {
+      // Vega writes the address an image mark names into the SVG it draws,
+      // and whatever draws the SVG loads the file from there: the page, or
+      // the PNG an export makes of it — which goes by no enhancer of the
+      // page. So the address is taken out of the SVG itself.
+      const vegaImageOf = (url: string) =>
+        JSON.stringify({
+          data: { values: [{ url }] },
+          mark: { type: 'image' },
+          encoding: { url: { field: 'url' } },
+        });
+      const plainVegaImageOf = (url: string) =>
+        JSON.stringify({
+          data: [{ name: 'images', values: [{ url }] }],
+          marks: [
+            {
+              type: 'image',
+              from: { data: 'images' },
+              encode: { update: { url: { field: 'url' } } },
+            },
+          ],
+        });
+      /** The addresses of the images of an SVG, as Vega writes them. */
+      const addressesOf = (svg: string) =>
+        [...svg.matchAll(/\bxlink:href="([^"]*)"/g)].map((match) => match[1]);
+      /** The spec of one image mark, for each fence. */
+      const specsOf = (url: string) =>
+        [
+          [vegaLiteToSvg, vegaImageOf(url)],
+          [vegaToSvg, plainVegaImageOf(url)],
+        ] as const;
+
+      it('is not in the page', async () => {
+        const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+        writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+        const html = await render(
+          `\`\`\`vega-lite\n${vegaImageOf('../outside.png')}\n\`\`\`\n`,
+        );
+
+        expect(addressesOf(html)).toEqual([]);
+      });
+
+      it.each<[string, (tmpDir: string) => string]>([
+        ['relative', () => '../outside.png'],
+        ['with a directory in between', () => 'sub/../../outside.png'],
+        ['with a backslash', () => '..\\outside.png'],
+        ['with its dots escaped', () => '%2e%2e/outside.png'],
+        [
+          'a `file:` address',
+          (tmpDir) => `file://${path.join(tmpDir, 'outside.png')}`,
+        ],
+        [
+          'a `file:` address with a query',
+          (tmpDir) => `file://${path.join(tmpDir, 'outside.png')}?x=1`,
+        ],
+      ])('takes the address %s out of the SVG', async (_name, addressOf) => {
+        const { tmpDir, repository, notebook } =
+          await makeRepositoryWithAFileOutside(false);
+        const mayReadFile = (absolutePath: string) =>
+          !isOutsideUntrustedNotebook(notebook, absolutePath);
+        // Both fences draw it: `vega-lite` hands over to `vega`.
+        for (const [toSVG, spec] of specsOf(addressOf(tmpDir))) {
+          const svg = await toSVG(spec, repository, mayReadFile);
+
+          expect(addressesOf(svg)).toEqual([]);
+        }
+      });
+
+      it('keeps the address of what the notebook may read', async () => {
+        const { repository, notebook } =
+          await makeRepositoryWithAFileOutside(false);
+        const mayReadFile = (absolutePath: string) =>
+          !isOutsideUntrustedNotebook(notebook, absolutePath);
+
+        const kept = [
+          [
+            'a file of the notebook',
+            'inside.png',
+            path.join(repository, 'inside.png'),
+          ],
+          [
+            'an image of the web',
+            'https://example.com/a.png',
+            'https://example.com/a.png',
+          ],
+        ];
+        for (const [, url, address] of kept) {
+          for (const [toSVG, spec] of specsOf(url)) {
+            const svg = await toSVG(spec, repository, mayReadFile);
+
+            expect(addressesOf(svg)).toEqual([address]);
+          }
+        }
+
+        // Nothing is refused to a notebook the user vouches for.
+        for (const [toSVG, spec] of specsOf('../outside.png')) {
+          const svg = await toSVG(spec, repository);
+
+          expect(addressesOf(svg)).toEqual([`${repository}/../outside.png`]);
+        }
+      });
+
+      it('hands none of them to what an export draws', async () => {
+        const { repository, notebook } =
+          await makeRepositoryWithAFileOutside(false);
+        writeFileSync(path.join(repository, 'inside.png'), 'not really a png');
+        const rasterized: string[] = [];
+        const rasterize = jest
+          .spyOn(sharpModule, 'svgElementToPNGFile')
+          .mockImplementation(async (svg) => {
+            rasterized.push(svg);
+            return '';
+          });
+        try {
+          for (const url of ['../outside.png', 'inside.png']) {
+            const { outputString } = await processGraphs(
+              `\`\`\`vega-lite\n${vegaImageOf(url)}\n\`\`\`\n`,
+              {
+                fileDirectoryPath: repository,
+                projectDirectoryPath: repository,
+                imageDirectoryPath: path.join(repository, 'images'),
+                imageFilePrefix: '',
+                useRelativeFilePath: false,
+                codeChunksData: {},
+                graphsCache: {},
+                addOptionsStr: false,
+                notebook,
+              },
+            );
+
+            // The code block became the image the export made of it.
+            expect(outputString).toContain('](/images/');
+          }
+        } finally {
+          rasterize.mockRestore();
+        }
+
+        // The second is the control: the address of an image of the
+        // notebook is handed over.
+        expect(rasterized.map(addressesOf)).toEqual([
+          [],
+          [path.join(repository, 'inside.png')],
+        ]);
+      });
+    });
+
+    it('leaves all of them while the notebook is trusted', async () => {
+      const { tmpDir, render } = await makeRepositoryWithAFileOutside();
+      writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+      const html = await render(
+        [
+          '<!-- slide style="background: url(../outside.png)" data-src="../outside.png" -->',
+          '',
+          `<iframe src="${probe}"></iframe>`,
+          `<div style="background: url(${probe})">x</div>`,
+          '',
+        ].join('\n'),
+      );
+
+      expect(html).toContain('background: url(../outside.png)');
+      expect(html).toContain('data-src="../outside.png"');
+      expect(html).toContain(`<iframe src="${probe}"`);
+      expect(html).toContain(`background: url(${probe})`);
+    });
   });
 
   describe('from the moment the host takes trust back', () => {

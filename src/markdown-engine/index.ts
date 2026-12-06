@@ -51,6 +51,7 @@ import enhanceWithFencedCodeChunks, {
 import enhanceWithFencedDiagrams from '../render-enhancers/fenced-diagrams';
 import enhanceWithFencedMath from '../render-enhancers/fenced-math';
 import enhanceWithResolvedImagePaths from '../render-enhancers/resolved-image-paths';
+import sweepUntrustedAddresses from '../render-enhancers/untrusted-addresses';
 import * as utility from '../utility';
 import { removeFileProtocol } from '../utility';
 import HeadingIdGenerator from './heading-id-generator';
@@ -3135,10 +3136,50 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     );
   }
 
-  /** Whether `address` names no local file from outside a notebook that is not trusted. */
+  /**
+   * Whether an address the page keeps as it was written — of an iframe, a
+   * video, a style, a slide — may stay: it may not name a local file from
+   * outside a notebook that is not trusted. Such an address is read by the
+   * browser against the page: `..` is followed from the directory of the
+   * note, a leading `/` is the root of the file system, `//` names a host,
+   * and `file:` is the path it is.
+   */
+  private mayKeepAddress(address: string, fileDirectoryPath: string): boolean {
+    return [address, addressAsBrowserReads(address)].every((form) =>
+      this.namesNoFileFromOutside(form, fileDirectoryPath, true),
+    );
+  }
+
+  /**
+   * Take out of the page as it stands last what a notebook that is not
+   * trusted may not keep: an address, left as it was written, that names a
+   * file from outside it (`untrusted-addresses.ts`). It runs after every
+   * enhancer wrote into the page, and once more after the attributes of the
+   * slides were, as those are judged here and nowhere else. A notebook the
+   * user vouches for is left as it is.
+   */
+  private leaveNoAddressFromOutside(
+    $: CheerioAPI,
+    fileDirectoryPath: string,
+  ): void {
+    if (this.notebook.trusted) {
+      return;
+    }
+    sweepUntrustedAddresses($, (address: string) =>
+      this.mayKeepAddress(address, fileDirectoryPath),
+    );
+  }
+
+  /**
+   * Whether `address` names no local file from outside a notebook that is
+   * not trusted. It is read as the note resolves it — a leading `/` is the
+   * root of the project —, or as the page keeps it (`asWritten`).
+   */
   private namesNoFileFromOutside(
     address: string,
     fileDirectoryPath: string,
+    /** Read as the page keeps it: a leading `/` is the root of the file system. */
+    asWritten: boolean = false,
   ): boolean {
     // Nothing is named by an empty address: the directory it would resolve
     // to is not a file of it.
@@ -3156,6 +3197,14 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       }
     } else {
       absolutePath = this.localPathOf(address, fileDirectoryPath);
+      // A leading `/` is read from the root of the file system — the root
+      // of a host, when two of them are.
+      if (asWritten && absolutePath !== null) {
+        const { path: linkPath } = utility.splitUrlReference(address);
+        if (linkPath[0] === '/') {
+          absolutePath = path.resolve('/', linkPath);
+        }
+      }
     }
     return (
       absolutePath === null ||
@@ -3471,6 +3520,8 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     slideConfigs: JsonObject[],
     useRelativeFilePath: boolean,
     slideMarkerToken: string,
+    /** The directory an address of the page is read against. */
+    fileDirectoryPath: string,
   ): string | null {
     const configs = new Map<number, JsonObject>(
       slideConfigs.map((config) => [
@@ -3609,8 +3660,10 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       }
     });
 
-    // The page was sanitized before the attributes of the slides and of the
-    // list items were written: it is sanitized again.
+    // The attributes of the slides and of the list items were written into
+    // the page after it was judged and sanitized: an address they name is
+    // taken out, and the page is sanitized again.
+    this.leaveNoAddressFromOutside($, fileDirectoryPath);
     sanitizeRenderedHTML($);
 
     return settledHTML($, $('body').html() ?? '');
@@ -3983,10 +4036,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       usePreviewLinkPolicy
         ? this.notebook.securityPolicy.additionalLinkSchemes
         : [],
-      // Nothing is refused to a notebook the user vouches for.
-      this.notebook.trusted
-        ? undefined
-        : (src: string) => this.mayLoadFile(src, options.fileDirectoryPath),
+      (src: string) => this.mayLoadFile(src, options.fileDirectoryPath),
     );
 
     if (this.notebook.config.enableExtendedTableSyntax) {
@@ -4010,6 +4060,14 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     // if (options.emojiToSvg) {
     //   enhanceWithEmojiToSvg($);
     // }
+
+    // An address the page keeps as it was written — of an iframe, of a
+    // style, of a fragment of another note embedded in a line — is judged
+    // last, on the page as it stands now.
+    this.leaveNoAddressFromOutside(
+      $,
+      options.fileDirectoryPath || this.fileDirectoryPath,
+    );
 
     // Sanitize rendered HTML to prevent XSS (CVE-2025-65716)
     sanitizeRenderedHTML($);
@@ -4039,6 +4097,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         slideConfigs,
         options.useRelativeFilePath,
         slideMarkerToken,
+        options.fileDirectoryPath || this.fileDirectoryPath,
       );
       // No marker of a slide is in the page, as when an import that is a
       // code block brought their configurations along.
