@@ -14,6 +14,14 @@
 // eslint-disable-next-line no-control-regex -- the control characters are what is matched for
 const LEFT_OUT_OF_AN_ADDRESS = /[\u0000-\u0020\s]/g;
 
+/**
+ * The address a browser reads in `value`: what it leaves out of it is gone,
+ * and a backslash is a slash — `..\a.png` is `../a.png` on every platform.
+ */
+export function addressAsBrowserReads(value: string): string {
+  return value.replace(LEFT_OUT_OF_AN_ADDRESS, '').replace(/\\/g, '/');
+}
+
 /** URL schemes that must never survive sanitization. */
 const DANGEROUS_URL_PATTERN = /^(javascript|vbscript):|^data:text\/html/i;
 
@@ -47,7 +55,7 @@ const BETWEEN_ADDRESSES = /[\s,]+/;
 
 /** True if a URL value uses a scheme that can execute script. */
 export function isDangerousUrl(value: string): boolean {
-  return DANGEROUS_URL_PATTERN.test(value.replace(LEFT_OUT_OF_AN_ADDRESS, ''));
+  return DANGEROUS_URL_PATTERN.test(addressAsBrowserReads(value));
 }
 
 /**

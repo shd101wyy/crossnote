@@ -95,7 +95,9 @@ export default async function enhance({
   /**
    * Whether the user vouches for the files of the notebook. D2 and the
    * PlantUML jar read whatever a diagram names, and nothing checks where:
-   * they do not run otherwise.
+   * they do not run otherwise. An interactive Vega diagram is drawn by the
+   * page, which reads what the spec names the same way: it is drawn here
+   * instead, where what a spec names is checked.
    */
   notebookTrusted?: boolean;
   /** Whether a Vega spec may read the local file it names, by absolute path. */
@@ -328,7 +330,10 @@ async function renderDiagram({
         }
         case 'vega':
         case 'vega-lite': {
-          if (normalizedInfo.attributes['interactive'] === true) {
+          if (
+            normalizedInfo.attributes['interactive'] === true &&
+            notebookTrusted
+          ) {
             const rawSpec = code.trim();
             let spec;
             if (rawSpec[0] !== '{') {

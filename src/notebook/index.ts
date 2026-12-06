@@ -330,10 +330,10 @@ export class Notebook {
    * over in `updateConfig`.
    *
    * A host that learns that trust is gone while the notebook is open sets it
-   * to `false` again: from that moment the notebook runs no code chunk, and
-   * forgets what its engines read and drew. What the notebook's own
-   * `.crossnote` directory said is still in its configuration then; the host
-   * hands one over again, or opens the notebook again.
+   * to `false` again: from that moment the notebook has the configuration
+   * the host handed over alone — none of its own `.crossnote` directory is
+   * loaded any more, and it runs no code chunk — and forgets what its
+   * engines read and drew.
    *
    * A notebook that is not trusted runs no code chunk either, whatever the
    * configuration says, and no preview script whatever the host said.
@@ -352,10 +352,20 @@ export class Notebook {
     }
     this.hostTrusted = trusted;
     if (!trusted) {
-      this.config = this.normalizeConfig(this.config);
+      // The configuration is the host's alone again: what the notebook's own
+      // `.crossnote` directory said — a parser hook, a stylesheet, a header,
+      // a parser of its own — is taken out as if the notebook were opened.
+      this.config = this.normalizeConfig({
+        ...getDefaultNotebookConfig(),
+        ...this.hostConfig,
+      });
+      this.updateConfig({});
       this.clearAllNoteMarkdownEngineCaches();
     }
   }
+
+  /** What the host handed over: in `Notebook.init`, and in `updateConfig` since. */
+  private hostConfig: Partial<NotebookConfig> = {};
 
   private constructor() {}
 
@@ -393,6 +403,7 @@ export class Notebook {
   }
 
   private async initConfig(config: Partial<NotebookConfig>) {
+    this.hostConfig = { ...config };
     // What the notebook's own `.crossnote` directory says is read only when
     // the user vouches for the notebook's files: nothing of it is read, and
     // no template is written into it, otherwise.
@@ -693,6 +704,7 @@ export class Notebook {
   }
 
   public updateConfig(config: Partial<NotebookConfig>) {
+    this.hostConfig = { ...this.hostConfig, ...config };
     this.config = this.normalizeConfig({
       ...this.config,
       ...config,

@@ -42,6 +42,16 @@ class PlantUMLTask {
     });
   }
 
+  /**
+   * Stop the process of the task. It is not used again: what it had of a
+   * diagram and of its callers is dropped with it.
+   */
+  public stop() {
+    this.chunks = '';
+    this.callbacks = [];
+    this.task?.kill();
+  }
+
   private startTask() {
     // Hide the console window `java.exe` would flash on Windows.
     // `detached: false` keeps it owned by this process, so it still dies
@@ -124,7 +134,7 @@ export async function render({
   /**
    * Whether the user vouches for the files of the notebook. The jar reads
    * the files a diagram includes, wherever they are: a notebook that is not
-   * trusted does not run it.
+   * trusted does not run it, whoever made the task the directory keeps.
    */
   trusted?: boolean;
 }): Promise<string> {
@@ -147,13 +157,24 @@ ${content}
 @enduml`;
   }
 
-  // A server task is made for one server. When the configured server changes
-  // — a setting edited, or the configuration of a workspace applied once the
-  // user comes to trust it, with the preview open — a diagram is sent to the
-  // new one, without a reload.
+  // The task a directory keeps is used only while it is the one the
+  // configuration asks for now — a setting edited, or the configuration of a
+  // workspace applied once the user comes to trust it, with the preview open,
+  // is followed without a reload — and while the notebook is trusted, for
+  // the jar. The task is kept from one render to the next, by every notebook
+  // of the directory in the process.
   const task = TASKS[fileDirectoryPath];
-  if (task instanceof PlantUMLServerTask && task.serverURL !== serverURL) {
-    TASKS[fileDirectoryPath] = null;
+  if (task) {
+    const kept =
+      task instanceof PlantUMLServerTask
+        ? task.serverURL === serverURL
+        : !serverURL && trusted;
+    if (!kept) {
+      if (task instanceof PlantUMLTask) {
+        task.stop();
+      }
+      TASKS[fileDirectoryPath] = null;
+    }
   }
 
   if (!TASKS[fileDirectoryPath]) {

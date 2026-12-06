@@ -7,8 +7,10 @@ import {
   writeFileSync,
 } from 'fs';
 import * as path from 'path';
+import { readFile } from 'fs/promises';
 import { mkdirSync, track } from '../src/lib/temp';
 import { processGraphs } from '../src/converters/process-graphs';
+import * as ebookConvertModule from '../src/converters/ebook-convert';
 import { Notebook } from '../src/notebook/index';
 import { WebviewConfig } from '../src/notebook/types';
 
@@ -163,13 +165,20 @@ async function makeRepositoryWithAFileOutside(
     config,
     ...(trusted === undefined ? {} : { trusted }),
   });
-  /** Render `markdown`; `runAllCodeChunks` is what a save asks for. */
-  const render = async (markdown: string, runAllCodeChunks = false) =>
+  /**
+   * Render `markdown`; `runAllCodeChunks` is what a save asks for, and
+   * `useRelativeFilePath` is what an export writes.
+   */
+  const render = async (
+    markdown: string,
+    runAllCodeChunks = false,
+    useRelativeFilePath = false,
+  ) =>
     (
       await notebook
         .getNoteMarkdownEngine(path.join(repository, 'note.md'))
         .parseMD(markdown, {
-          useRelativeFilePath: false,
+          useRelativeFilePath,
           isForPreview: true,
           hideFrontMatter: false,
           runAllCodeChunks,
@@ -334,9 +343,9 @@ describe('a notebook the user does not vouch for', () => {
 /** What a data file next to the notebook holds. */
 const FROM_THE_DATA_FILE = 'A_VALUE_FROM_OUTSIDE';
 
-const vegaLiteWithText = (url: string) =>
+const vegaLiteWithText = (url: string, interactive = false) =>
   [
-    '```vega-lite',
+    '```vega-lite' + (interactive ? ' interactive=true' : ''),
     JSON.stringify({
       data: { url, format: { type: 'csv' } },
       mark: 'text',
@@ -406,6 +415,270 @@ describe('a notebook the user does not vouch for', () => {
       },
     );
 
+    // The page is read once more by the browser, which reads an address
+    // with less in it than the page wrote: nothing of a control character or
+    // a space in it, and a backslash for a slash. `file://` is on the
+    // whitelist of the protocols, so it was never taken for a path.
+    it.each([
+      [
+        'a file:// address',
+        (outside: string) => `<img src="file://${outside}">\n`,
+      ],
+      [
+        'a file: address of one slash',
+        (outside: string) => `<img src="file:/${outside}">\n`,
+      ],
+      [
+        'a file:// address of localhost',
+        (outside: string) => `<img src="file://localhost${outside}">\n`,
+      ],
+      [
+        'a file:// address in capitals',
+        (outside: string) => `<img src="FILE://${outside}">\n`,
+      ],
+      [
+        'a file:// address in a srcset',
+        (outside: string) => `<img srcset="file://${outside} 1x">\n`,
+      ],
+      [
+        'the file:// background of a slide',
+        (outside: string) =>
+          `<!-- slide data-background-image="file://${outside}" -->\n`,
+      ],
+      [
+        'an address written after a space',
+        (outside: string) => `<img src=" file://${outside}">\n`,
+      ],
+      [
+        'a scheme written across a newline',
+        (outside: string) => `<img src="fi\nle://${outside}">\n`,
+      ],
+      [
+        'a path that begins after a space',
+        () => `<img src=" ../outside.png">\n`,
+      ],
+      ['a path with a tab in it', () => `<img src=".\t./outside.png">\n`],
+      ['a path with a backslash', () => `<img src="..\\outside.png">\n`],
+    ])(
+      'shows no image from outside the notebook by %s',
+      async (_name, markdownOf) => {
+        const { tmpDir, repository, render } =
+          await makeRepositoryWithAFileOutside(false);
+        writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+        writeFileSync(path.join(repository, 'inside.png'), 'not really a png');
+
+        // As the preview writes it, and as an export does.
+        for (const useRelativeFilePath of [false, true]) {
+          const html = await render(
+            markdownOf(path.join(tmpDir, 'outside.png')),
+            false,
+            useRelativeFilePath,
+          );
+          expect(html).not.toContain('outside.png');
+        }
+      },
+    );
+
+    it('shows an image from outside the notebook by a file:// address while the notebook is trusted', async () => {
+      const { tmpDir, render } = await makeRepositoryWithAFileOutside();
+      writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+      const html = await render(
+        `<img src="file://${path.join(tmpDir, 'outside.png')}">\n`,
+      );
+
+      expect(html).toMatch(/src="file:[^"]*outside\.png/);
+    });
+
+    // What else in the page takes an address of its own.
+    it.each([
+      ['an iframe', '<iframe src="../outside.png"></iframe>\n'],
+      ['a video', '<video src="../outside.png"></video>\n'],
+      ['a poster', '<video poster="../outside.png"></video>\n'],
+      ['a stylesheet', '<link rel="stylesheet" href="../outside.png">\n'],
+      [
+        'an image of an SVG',
+        '<svg><image href="../outside.png"></image></svg>\n',
+      ],
+      [
+        'an image of an SVG by xlink',
+        '<svg><image xlink:href="../outside.png"></image></svg>\n',
+      ],
+      [
+        'the images a link preloads',
+        '<link rel="preload" as="image" imagesrcset="../outside.png 1x">\n',
+      ],
+      [
+        'a file:// address of an iframe',
+        (outside: string) => `<iframe src="file://${outside}"></iframe>\n`,
+      ],
+    ])(
+      'gives %s no address of a file from outside the notebook',
+      async (_name, markdownOf) => {
+        const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+        writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+        const html = await render(
+          typeof markdownOf === 'string'
+            ? markdownOf
+            : markdownOf(path.join(tmpDir, 'outside.png')),
+        );
+
+        expect(html).not.toContain('outside.png');
+      },
+    );
+
+    it('leaves an empty address alone', async () => {
+      // It names no file.
+      const { render } = await makeRepositoryWithAFileOutside(false);
+
+      const html = await render(
+        '<iframe src=""></iframe>\n<link rel="stylesheet" href="">\n<video poster="">\n',
+      );
+
+      expect(html).toContain('<iframe src=""');
+      expect(html).toContain('<link rel="stylesheet" href="">');
+      expect(html).toContain('<video poster="">');
+    });
+
+    it('leaves what names a file of the notebook or the web alone', async () => {
+      const { render } = await makeRepositoryWithAFileOutside(false);
+
+      const html = await render(
+        '<iframe src="inside.html"></iframe>\n<video src="https://example.com/a.mp4" poster="inside.png"></video>\n<link rel="stylesheet" href="inside.css">\n',
+      );
+
+      expect(html.match(/(src|poster|href)="[^"]*"/g)).toEqual([
+        'src="inside.html"',
+        'src="https://example.com/a.mp4"',
+        'poster="inside.png"',
+        'href="inside.css"',
+      ]);
+    });
+
+    // A style takes an address too, and reads it back after CSS escapes.
+    it.each([
+      [
+        'the style of an element',
+        '<div style="background: url(../outside.png)">x</div>\n',
+      ],
+      [
+        'a style element',
+        '<style>.a { background: url("../outside.png") }</style>\n',
+      ],
+      [
+        'a file:// address in a style',
+        (outside: string) =>
+          `<div style="background: url(file://${outside})">x</div>\n`,
+      ],
+      [
+        'an escaped address in a style',
+        '<div style="background: url(\\2e \\2e /outside.png)">x</div>\n',
+      ],
+      [
+        'a stylesheet a style imports',
+        '<style>@import "../outside.png";</style>\n',
+      ],
+      [
+        'a set of images in a style',
+        '<div style="background: image-set(../outside.png 1x)">x</div>\n',
+      ],
+    ])(
+      'gives no style the address of a file from outside the notebook, by %s',
+      async (_name, markdownOf) => {
+        const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+        writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+        const html = await render(
+          typeof markdownOf === 'string'
+            ? markdownOf
+            : markdownOf(path.join(tmpDir, 'outside.png')),
+        );
+
+        expect(html).not.toContain('outside.png');
+      },
+    );
+
+    it('keeps a style that names a file of the notebook, the web or nothing', async () => {
+      const { render } = await makeRepositoryWithAFileOutside(false);
+
+      const html = await render(
+        [
+          '<div style="background: url(inside.png)">x</div>',
+          '<div style="background: url(https://example.com/a.png)">y</div>',
+          '<div style="background: url(data:image/png;base64,AA); content: \'a\'">z</div>',
+          '<style>.b { color: red; content: "a" }</style>',
+          '',
+        ].join('\n'),
+      );
+
+      for (const style of [
+        'background: url(inside.png)',
+        'background: url(https://example.com/a.png)',
+        `background: url(data:image/png;base64,AA); content: 'a'`,
+      ]) {
+        expect(html).toContain(`style="${style}"`);
+      }
+      expect(html).toContain('.b { color: red; content: "a" }');
+    });
+
+    it('keeps a style that imports a stylesheet, takes images by a string, or reads an attribute', async () => {
+      // Each names a file of the notebook or of the web, or no file at all.
+      const { render } = await makeRepositoryWithAFileOutside(false);
+
+      const html = await render(
+        [
+          // On one line: a line of its own is an import of crossnote.
+          '<style>@import url("https://fonts.googleapis.com/css2?family=A"); @import "inside.css"; .a { background: image-set(inside.png 1x, url("inside2.png") 2x type("image/png")) } .b { content: attr(data-tooltip) }</style>',
+          `<div style="background: cross-fade(url(inside.png), 'inside2.png', 50%)">x</div>`,
+          '',
+        ].join('\n'),
+      );
+
+      expect(html).toContain(
+        '<style>@import url("https://fonts.googleapis.com/css2?family=A"); @import "inside.css"; .a { background: image-set(inside.png 1x, url("inside2.png") 2x type("image/png")) } .b { content: attr(data-tooltip) }</style>',
+      );
+      expect(html).toContain(
+        `style="background: cross-fade(url(inside.png), 'inside2.png', 50%)"`,
+      );
+    });
+
+    it('keeps a style that names a file from outside while the notebook is trusted', async () => {
+      const { tmpDir, render } = await makeRepositoryWithAFileOutside();
+      writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+      const html = await render(
+        [
+          '<div style="background: url(../outside.png)">x</div>',
+          '<style>@import "../outside.png";</style>',
+          '<div style="background: image-set(../outside.png 1x)">x</div>',
+          // Nothing is refused to a notebook the user vouches for: not even
+          // what is refused to another whatever it names.
+          `<div style="content: 'file:'; color: attr(data-color url)">y</div>`,
+          '',
+        ].join('\n'),
+      );
+
+      expect(html).toContain('url(../outside.png)');
+      expect(html).toContain('image-set(../outside.png 1x)');
+      expect(html).toContain(
+        `style="content: 'file:'; color: attr(data-color url)"`,
+      );
+      expect(html).toContain('@import "../outside.png";');
+      expect(html).toContain('image-set(../outside.png 1x)');
+    });
+
+    it('gives an element the address while the notebook is trusted', async () => {
+      const { render } = await makeRepositoryWithAFileOutside();
+
+      const html = await render(
+        '<iframe src="../outside.png"></iframe>\n<video poster="../outside.png"></video>\n',
+      );
+
+      expect(html).toMatch(/<iframe src="\.\.\/outside\.png"[^>]*>/);
+      expect(html).toContain('<video poster="../outside.png"></video>');
+    });
+
     it('shows an image of the notebook, however it is named', async () => {
       const { repository, render } =
         await makeRepositoryWithAFileOutside(false);
@@ -469,6 +742,30 @@ describe('a notebook the user does not vouch for', () => {
       const html = await render(vegaLiteWithText('inside.csv'));
 
       expect(html).toContain('INSIDE_VALUE');
+    });
+
+    // An interactive diagram is drawn by the page itself, which reads the
+    // data files the spec names with nothing to check them.
+    it('draws an interactive Vega diagram here, where the files it names are checked', async () => {
+      const { tmpDir, render } = await makeRepositoryWithAFileOutside(false);
+      writeFileSync(
+        path.join(tmpDir, 'outside.csv'),
+        `t\n${FROM_THE_DATA_FILE}\n`,
+      );
+
+      const html = await render(vegaLiteWithText('../outside.csv', true));
+
+      // Vega draws an empty chart where the file it names is not read.
+      expect(html).not.toContain('display: none');
+      expect(html).not.toContain(FROM_THE_DATA_FILE);
+    });
+
+    it('leaves an interactive Vega diagram to the page while the notebook is trusted', async () => {
+      const { render } = await makeRepositoryWithAFileOutside();
+
+      const html = await render(vegaLiteWithText('inside.csv', true));
+
+      expect(html).toContain('display: none');
     });
 
     it('does not run d2', async () => {
@@ -626,6 +923,156 @@ describe('a notebook the user does not vouch for', () => {
     });
   });
 
+  describe('reads no file of the user’s into an eBook', () => {
+    /**
+     * Export the note as an eBook, with calibre not run: the page it is
+     * given, and the configuration.
+     */
+    async function exportEBook(
+      repository: string,
+      markdown: string,
+      trusted: boolean = false,
+    ): Promise<{ page: string; cover: unknown }> {
+      const notebook = await Notebook.init({
+        notebookPath: repository,
+        config: {},
+        trusted,
+      });
+      writeFileSync(path.join(repository, 'note.md'), markdown);
+      let page = '';
+      let config: Record<string, unknown> = {};
+      jest
+        .spyOn(ebookConvertModule, 'ebookConvert')
+        .mockImplementation(async (pagePath: string, _dest, ebookConfig) => {
+          page = await readFile(pagePath, 'utf-8');
+          config = ebookConfig ?? {};
+        });
+      try {
+        await notebook
+          .getNoteMarkdownEngine(path.join(repository, 'note.md'))
+          .eBookExport({ fileType: 'epub' });
+      } finally {
+        jest.restoreAllMocks();
+      }
+      return { page, cover: config['cover'] };
+    }
+
+    // The eBook export reads the file every link of its table of contents
+    // names, and gives its cover to calibre to read.
+    const ebook = [
+      '---',
+      'ebook:',
+      '  title: A book',
+      '---',
+      '',
+      '<div><ul><li><a href="../outside.txt">A part</a></li></ul></div>',
+      '',
+    ].join('\n');
+    const ebookWithCover = ebook.replace(
+      '  title: A book',
+      '  title: A book\n  cover: ../outside.png',
+    );
+
+    it('follows no link of the table of contents out of the notebook', async () => {
+      const { repository } = await makeRepositoryWithAFileOutside(false);
+
+      const { page } = await exportEBook(repository, ebook);
+
+      expect(page).not.toContain(OUTSIDE);
+      expect(page).toContain('outside this notebook, which is not trusted');
+    });
+
+    it('follows one while the notebook is trusted', async () => {
+      const { repository } = await makeRepositoryWithAFileOutside();
+
+      const { page } = await exportEBook(repository, ebook, true);
+
+      expect(page).toContain(`<p>${OUTSIDE}`);
+    });
+
+    it('takes no cover from outside the notebook', async () => {
+      const { tmpDir, repository } =
+        await makeRepositoryWithAFileOutside(false);
+      writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+      const { cover } = await exportEBook(repository, ebookWithCover);
+
+      expect(cover).toBeUndefined();
+    });
+
+    it('takes one from outside the notebook while the notebook is trusted', async () => {
+      const { tmpDir, repository } = await makeRepositoryWithAFileOutside();
+      writeFileSync(path.join(tmpDir, 'outside.png'), 'not really a png');
+
+      const { cover } = await exportEBook(repository, ebookWithCover, true);
+
+      expect(cover).toBe(path.join(tmpDir, 'outside.png'));
+    });
+  });
+
+  describe('reads no image of the user’s into an export', () => {
+    /** Export `html` as the HTML export does, with its images read into it. */
+    async function exportWithImages(
+      notebook: Notebook,
+      html: string,
+      option: 'embedLocalImages' | 'embedSVG',
+    ) {
+      const engine = notebook.getNoteMarkdownEngine(
+        path.join(notebook.notebookPath.fsPath, 'note.md'),
+      );
+      return engine.generateHTMLTemplateForExport(
+        html,
+        {},
+        {
+          isForPrint: false,
+          isForPrince: false,
+          offline: false,
+          embedLocalImages: option === 'embedLocalImages',
+          embedSVG: option === 'embedSVG',
+        },
+      );
+    }
+
+    it.each<[option: 'embedLocalImages' | 'embedSVG', file: string]>([
+      ['embedLocalImages', 'outside.png'],
+      ['embedSVG', 'outside.svg'],
+    ])('reads none from outside the notebook (%s)', async (option, file) => {
+      const { tmpDir, notebook } = await makeRepositoryWithAFileOutside(false);
+      // No note of an untrusted notebook leaves such an address in a page;
+      // what reaches the export is not relied on to have come from one.
+      const content = 'NOT REALLY AN IMAGE';
+      writeFileSync(path.join(tmpDir, file), content);
+
+      const html = await exportWithImages(
+        notebook,
+        `<img src="file://${path.join(tmpDir, file)}">`,
+        option,
+      );
+
+      expect(html).not.toContain(Buffer.from(content).toString('base64'));
+    });
+
+    it.each<[option: 'embedLocalImages' | 'embedSVG', file: string]>([
+      ['embedLocalImages', 'outside.png'],
+      ['embedSVG', 'outside.svg'],
+    ])(
+      'reads one from outside the notebook while the notebook is trusted (%s)',
+      async (option, file) => {
+        const { tmpDir, notebook } = await makeRepositoryWithAFileOutside();
+        const content = 'NOT REALLY AN IMAGE';
+        writeFileSync(path.join(tmpDir, file), content);
+
+        const html = await exportWithImages(
+          notebook,
+          `<img src="file://${path.join(tmpDir, file)}">`,
+          option,
+        );
+
+        expect(html).toContain(Buffer.from(content).toString('base64'));
+      },
+    );
+  });
+
   describe('from the moment the host takes trust back', () => {
     // A host that keeps its notebooks open sets `trusted` to `false`: nothing
     // of the time the notebook was trusted stays on its own.
@@ -673,6 +1120,36 @@ describe('a notebook the user does not vouch for', () => {
       const html = await render(vegaLiteWithText('../outside.csv'));
 
       expect(html).not.toContain(FROM_THE_DATA_FILE);
+    });
+
+    it('has the configuration the host handed over alone', async () => {
+      // A parser hook, a stylesheet or a header of the notebook's own
+      // `.crossnote` directory would otherwise stay for as long as the
+      // notebook is open.
+      const tmpDir = makeRepository();
+      const { notebook } = await openNotebook(tmpDir);
+      // What the host hands over while the notebook is trusted stays.
+      notebook.updateConfig({ printBackground: false });
+
+      notebook.trusted = false;
+
+      expect(notebook.config.enableExtendedTableSyntax).toBe(false);
+      expect(notebook.config.globalCss).toBe('');
+      expect(notebook.config.includeInHeader).toBe('');
+      await expect(
+        notebook.config.parserConfig.onWillParseMarkdown('x'),
+      ).resolves.toBe('x');
+      expect(notebook.config.printBackground).toBe(false);
+      const html = (
+        await notebook
+          .getNoteMarkdownEngine(path.join(tmpDir, 'note.md'))
+          .parseMD('# Hello\n', {
+            useRelativeFilePath: false,
+            isForPreview: true,
+            hideFrontMatter: false,
+          })
+      ).html;
+      expect(html).not.toContain(FROM_THE_REPOSITORY);
     });
   });
 

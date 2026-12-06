@@ -12,6 +12,7 @@ import * as path from 'path';
 import { JsonObject } from 'type-fest';
 import * as vscode from 'vscode';
 import { URI } from 'vscode-uri';
+import { fileURLToPath } from 'url';
 import * as YAML from 'yaml';
 import { CodeChunkData } from '../code-chunk/code-chunk-data';
 import { ebookConvert } from '../converters/ebook-convert';
@@ -19,6 +20,7 @@ import { markdownConvert } from '../converters/markdown-convert';
 import { pandocConvert } from '../converters/pandoc-convert';
 import { princeConvert } from '../converters/prince-convert';
 import { parseBlockAttributes } from '../lib/block-attributes/parseBlockAttributes';
+import { addressAsBrowserReads } from '../lib/dangerous-urls';
 import { normalizeBlockInfo } from '../lib/block-info/normalize-block-info';
 import { parseBlockInfo } from '../lib/block-info/parse-block-info';
 import { cssForStyle } from '../lib/css-for-style';
@@ -27,6 +29,7 @@ import { jsonForScript } from '../lib/json-for-script';
 import {
   isOutsideUntrustedNotebook,
   isPathInsideDirectory,
+  untrustedNotebookRefusal,
 } from '../lib/paths';
 import { normalizeSecurityPolicy } from '../lib/security-policy';
 import {
@@ -2433,10 +2436,27 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     }
 
     if (ebookConfig['cover']) {
-      // change cover to absolute path if necessary
-      ebookConfig['cover'] = utility.removeFileProtocol(
-        this.resolveFilePath(String(ebookConfig['cover']), false),
-      );
+      // The cover is read by calibre: a notebook that is not trusted takes
+      // none from outside it.
+      if (
+        !this.mayLoadFile(
+          String(ebookConfig['cover']),
+          path.dirname(this.filePath),
+        )
+      ) {
+        console.warn(
+          untrustedNotebookRefusal(
+            'No cover for the eBook',
+            String(ebookConfig['cover']),
+          ),
+        );
+        delete ebookConfig['cover'];
+      } else {
+        // change cover to absolute path if necessary
+        ebookConfig['cover'] = utility.removeFileProtocol(
+          this.resolveFilePath(String(ebookConfig['cover']), false),
+        );
+      }
     }
 
     let $ = cheerio.load(`<div>${html}</div>`);
@@ -2445,7 +2465,13 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       filePath: string;
       heading: string;
       id: string;
+      /** Whether the file the link names may be read. */
+      followed: boolean;
     }[] = [];
+    // The eBook reads the file every link of its list of contents names: a
+    // notebook that is not trusted follows none from outside it.
+    const mayLoadFile = this.mayLoadFile.bind(this);
+    const directoryOfTheNote = path.dirname(this.filePath);
     const headingIdGenerator = new HeadingIdGenerator();
     const $toc = $('div > ul').last();
     if ($toc.length) {
@@ -2494,7 +2520,14 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         const heading = $a.text() || $a.find('img').first().attr('alt') || '';
         const id = headingIdGenerator.generateId(`ebook-heading-` + heading); // "ebook-heading-id-" + headingOffset;
 
-        tocStructure.push({ level, filePath, heading, id });
+        const href = $a.attr('href') ?? '';
+        tocStructure.push({
+          level,
+          filePath,
+          heading,
+          id,
+          followed: mayLoadFile(href, directoryOfTheNote),
+        });
 
         $a.attr('href', '#' + id); // change id
         if ($li.children().length > 1) {
@@ -2505,11 +2538,23 @@ sidebarTOCBtn.addEventListener('click', function(event) {
 
     // load each markdown files according to `tocStructure`
     const asyncFunctions = tocStructure.map(
-      ({ heading, id, level, filePath }, offset) => {
+      ({ heading, id, level, filePath, followed }, offset) => {
         return new Promise((resolve, reject) => {
           filePath = utility.removeFileProtocol(filePath);
           if (filePath.match(/^https?:\/\//)) {
             return resolve({ heading, id, level, filePath, html: '', offset });
+          }
+          if (!followed) {
+            return resolve({
+              heading,
+              id,
+              level,
+              filePath,
+              html: `<p>${escape(
+                untrustedNotebookRefusal('Not imported', filePath),
+              )}</p>`,
+              offset,
+            });
           }
           fs.readFile(filePath, { encoding: 'utf-8' }, (error, text) => {
             if (error) {
@@ -3066,14 +3111,52 @@ sidebarTOCBtn.addEventListener('click', function(event) {
   }
 
   /**
-   * Whether the page may load the local file a link names: a notebook that
-   * is not trusted shows none from outside it.
+   * Whether the page may load the local file an address names: a notebook
+   * that is not trusted shows none from outside it.
+   *
+   * `file://` is on the whitelist of the protocols — `localPathOf` hands it
+   * to the host as it is — so here it is the path that it is.
+   *
+   * The page is read once more by the browser, which reads an address with
+   * less in it than the page wrote (` ../a.png`, `fi\nle:///a.png`,
+   * `..\a.png` on a Mac): the address is judged as the page wrote it and as
+   * the browser reads it.
    */
   private mayLoadFile(
     filePath: string = '',
     fileDirectoryPath: string = '',
   ): boolean {
-    const absolutePath = this.localPathOf(filePath, fileDirectoryPath);
+    // Nothing is refused to a notebook the user vouches for.
+    if (this.notebook.trusted) {
+      return true;
+    }
+    return [filePath, addressAsBrowserReads(filePath)].every((address) =>
+      this.namesNoFileFromOutside(address, fileDirectoryPath),
+    );
+  }
+
+  /** Whether `address` names no local file from outside a notebook that is not trusted. */
+  private namesNoFileFromOutside(
+    address: string,
+    fileDirectoryPath: string,
+  ): boolean {
+    // Nothing is named by an empty address: the directory it would resolve
+    // to is not a file of it.
+    if (!address) {
+      return true;
+    }
+    let absolutePath: string | null;
+    if (/^file:/i.test(address)) {
+      try {
+        absolutePath = fileURLToPath(address);
+      } catch {
+        // A `file:` address that names no file of this disk, by a host of
+        // its own: it names none inside the notebook either.
+        return false;
+      }
+    } else {
+      absolutePath = this.localPathOf(address, fileDirectoryPath);
+    }
     return (
       absolutePath === null ||
       !isOutsideUntrustedNotebook(this.notebook, absolutePath)
@@ -3900,7 +3983,10 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       usePreviewLinkPolicy
         ? this.notebook.securityPolicy.additionalLinkSchemes
         : [],
-      (src: string) => this.mayLoadFile(src, options.fileDirectoryPath),
+      // Nothing is refused to a notebook the user vouches for.
+      this.notebook.trusted
+        ? undefined
+        : (src: string) => this.mayLoadFile(src, options.fileDirectoryPath),
     );
 
     if (this.notebook.config.enableExtendedTableSyntax) {

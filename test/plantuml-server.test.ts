@@ -1,7 +1,28 @@
 import { createServer } from 'http';
+import { writeFileSync } from 'fs';
 import * as path from 'path';
+import { spawn } from 'child_process';
 import { mkdirSync, track } from '../src/lib/temp';
 import { Notebook } from '../src/notebook/index';
+import { render } from '../src/renderers/puml';
+
+// The plantuml.jar of these tests is not run: `java` is a stand-in that
+// answers every diagram it is sent.
+jest.mock('child_process', () => ({
+  spawn: jest.fn(() => {
+    let hear: (chunk: string) => void = () => {};
+    return {
+      stdin: { write: () => hear('<svg>FROM_THE_JAR</svg>\n') },
+      stdout: {
+        on: (_event: string, listener: (chunk: string) => void) => {
+          hear = listener;
+        },
+      },
+      on: () => {},
+      kill: jest.fn(),
+    };
+  }),
+}));
 
 /**
  * A PlantUML diagram is sent to the server of the notebook's configuration.
@@ -9,8 +30,38 @@ import { Notebook } from '../src/notebook/index';
  * follow a change of the server: the configuration of a workspace is applied
  * when the user comes to trust it, with the preview open.
  */
-describe('the PlantUML server of a diagram', () => {
+describe('the PlantUML task a directory keeps', () => {
   track();
+
+  /** The server of the tests, and what it was asked. */
+  async function makeServer() {
+    const received: string[] = [];
+    const server = createServer((request, response) => {
+      let body = '';
+      request.on('data', (chunk) => (body += chunk));
+      request.on('end', () => {
+        received.push(request.url === '/first' ? body : '');
+        response
+          .writeHead(200, { 'content-type': 'image/svg+xml' })
+          .end('<svg xmlns="http://www.w3.org/2000/svg" />');
+      });
+    });
+    await new Promise<void>((resolve) =>
+      server.listen(0, '127.0.0.1', resolve),
+    );
+    const { port } = server.address() as { port: number };
+    return { server, received, url: `http://127.0.0.1:${port}/first` };
+  }
+
+  /** A directory with a file where the plantuml.jar is looked for. */
+  function makeJarDirectory() {
+    const directory = mkdirSync({ prefix: 'xnote-plantuml-' });
+    const plantumlJarPath = path.join(directory, 'plantuml.jar');
+    writeFileSync(plantumlJarPath, 'not really a jar');
+    return { directory, plantumlJarPath };
+  }
+
+  const diagram = '@startuml\nAlice -> Bob\n@enduml';
 
   it('follows the configuration without a reload', async () => {
     // One server, two addresses: each request says which one it was sent to.
@@ -55,5 +106,69 @@ describe('the PlantUML server of a diagram', () => {
     } finally {
       server.close();
     }
+  });
+
+  describe('the plantuml.jar', () => {
+    let directory: string;
+    let plantumlJarPath: string;
+    const renderFor = (serverURL: string, trusted = true) =>
+      render({
+        content: diagram,
+        fileDirectoryPath: directory,
+        serverURL,
+        plantumlJarPath,
+        trusted,
+      });
+
+    beforeEach(() => {
+      ({ directory, plantumlJarPath } = makeJarDirectory());
+      (spawn as jest.Mock).mockClear();
+    });
+
+    it('is run while the notebook is trusted', async () => {
+      expect(await renderFor('')).toBe('<svg>FROM_THE_JAR</svg>');
+    });
+
+    // The jar reads the files a diagram includes, wherever they are. The
+    // task of a directory is kept from one render to the next — by every
+    // notebook of the directory in the process.
+    it('is not run by a notebook that is not trusted, though a task is kept', async () => {
+      expect(await renderFor('', true)).toBe('<svg>FROM_THE_JAR</svg>');
+
+      await expect(renderFor('', false)).rejects.toThrow(
+        'Not rendered with plantuml.jar',
+      );
+      // No other task was started, and the one kept is stopped.
+      expect(spawn).toHaveBeenCalledTimes(1);
+      expect(
+        (spawn as jest.Mock).mock.results[0].value.kill,
+      ).toHaveBeenCalled();
+    });
+
+    it('gives way to the server the configuration names', async () => {
+      const { server, received, url } = await makeServer();
+      try {
+        expect(await renderFor('', true)).toBe('<svg>FROM_THE_JAR</svg>');
+
+        expect(await renderFor(url)).toContain('<svg');
+
+        expect(received).toEqual([diagram]);
+      } finally {
+        server.close();
+      }
+    });
+
+    it('gives way to the jar the configuration names', async () => {
+      const { server, received, url } = await makeServer();
+      try {
+        await renderFor(url);
+
+        expect(await renderFor('', true)).toBe('<svg>FROM_THE_JAR</svg>');
+
+        expect(received).toHaveLength(1);
+      } finally {
+        server.close();
+      }
+    });
   });
 });

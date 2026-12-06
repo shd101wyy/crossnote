@@ -161,6 +161,57 @@ closed by a test that fails without its fix:
   VS Code host loads the workspace's `.crossnote` itself: M5 makes it skip
   that while the workspace is not trusted.
 
+## The second review
+
+Two reviewers looked at `927fa87e` — one for correctness, one for security —
+and both asked for changes. Every finding is closed by a test that fails
+without its fix:
+
+- **`file://` was never taken for a path.** It is on the whitelist of the
+  protocols, so the engine handed it to the host as it was: an image, a
+  `srcset` candidate and a slide background by a `file://` address passed
+  every check, and the HTML export read the file and embedded its bytes —
+  from a save, with `export_on_save: html` and `html.embed_local_images`.
+  `mayLoadFile` reads a `file:` address as the path it is now.
+- **Wider than `file://`** (a probe of what the page keeps): a browser reads
+  an address with less in it than the page wrote. `file:/…` with one slash
+  and `file://localhost/…` stayed in the page as written; so did, in an
+  export that keeps relative paths, ` ../outside.png`, `fi\nle:///…` and
+  `..\outside.png` on a Mac. The address is judged as the page wrote it and
+  as a browser reads it (`addressAsBrowserReads`, which the sanitizer's
+  scheme check uses too).
+- **Nothing else in the page was looked at.** An iframe, a video, a poster, a
+  stylesheet link, an image of an SVG, what a link preloads and a style kept
+  any address. They are held to what an image is now: none names a local file
+  from outside the notebook. A style is judged by its `url()` addresses and,
+  where it takes one by a bare word (`@import`, `image-set(…)`), by every word
+  of it; one that names a file from outside is taken out whole. A link is
+  left alone, as before.
+- **The two readers of an export** (`embedded-local-images`,
+  `embedded-svgs`) read a file by its address with no check of their own.
+  They refuse one from outside the notebook themselves, whatever page reaches
+  them.
+- **The eBook read any file a link of its table of contents named**, and gave
+  calibre a cover from anywhere. The first is refused where it stands and the
+  second is left out, for a notebook that is not trusted.
+- **The PlantUML jar was used after trust was gone.** The task of a directory
+  is kept from one render to the next and was checked only when it was made:
+  a jar task made while trusted — or by another notebook of the same
+  directory in the process — drew every diagram after, `!include` and all. A
+  task is used only while it is the one the configuration asks for and the
+  notebook is trusted, and the one dropped is stopped. That closes a second
+  fault: a server configured after the jar was used was never used.
+- **An interactive Vega diagram** was handed to the page verbatim, and the
+  page reads what the spec names with nothing to check. It is drawn by
+  crossnote for a notebook that is not trusted, where the loader is guarded.
+- **The configuration of the time before stayed**: after `trusted = false` a
+  notebook kept the hooks of its `parser.js`, its stylesheet and its header.
+  The configuration is what the host handed over alone again now.
+
+Trusted behaviour is unchanged. The sweep runs only when the engine hands a
+predicate over, which it does not for a trusted notebook: a first version
+applied its rules to every notebook, which a control test caught.
+
 ## Found while implementing
 
 - The eight confinement tests were red before their fix, the trusted control
@@ -198,3 +249,13 @@ closed by a test that fails without its fix:
   going to the server the task of its directory had been made for. That task
   is made anew when the configured server changes now
   (`test/plantuml-server.test.ts`).
+- The first rule for a style dropped every style with an `@import`, an
+  `image-set(…)` or an `attr(…)`, whatever it named; a control test showed it
+  would take the stylesheet of a repository that imports a web font. Its
+  addresses are judged one by one now — only `attr(… url)`, and a `file:` left
+  in a form that is not read, are refused as they are.
+- An empty address resolved to the notebook's directory, which is not inside
+  it: `<iframe src="">` and a style ending in a newline were refused. Nothing
+  is named by an empty address.
+- A test that writes a stylesheet on several lines meets crossnote's own
+  import syntax: a line that begins with `@import "…"` is an import.
