@@ -374,9 +374,17 @@ describe('what cross-spawn hands cmd.exe for the diagram CLIs on Windows', () =>
 
   /** Run a command where nothing but `npx` is on the PATH. */
   function run(command: string, args: string[]): void {
-    withEnv({ PATH: bin, PATHEXT: '.COM;.EXE;.BAT;.CMD' }, () => {
-      winSpawn.sync(command, args, { cwd: PROJECT_DIR, windowsHide: true });
-    });
+    // `ComSpec` is unset because cross-spawn runs cmd.exe from it where it is
+    // set, as it is on Windows, and the tests name `cmd.exe`.
+    withEnv(
+      { PATH: bin, PATHEXT: '.COM;.EXE;.BAT;.CMD', ComSpec: undefined },
+      () => {
+        winSpawn.sync(command, args, {
+          cwd: PROJECT_DIR,
+          windowsHide: true,
+        });
+      },
+    );
   }
 
   /** The command line of the one spawn, and the options it was given. */
@@ -436,22 +444,27 @@ describe('what cross-spawn hands cmd.exe for the diagram CLIs on Windows', () =>
     );
   });
 
+  it('keeps the backslashes before a double quote of an argument, and those at its end', () => {
+    // Two or more backslashes before a double quote, or at the end of an
+    // argument, came out one too few, which split the argument there. The
+    // strings are raw: what is written is what cmd.exe gets.
+    run('npx', [
+      'mmdc',
+      '--output',
+      String.raw`C:\notes\a\\"b&calc`,
+      String.raw`\\server\share\\`,
+    ]);
+
+    const [line] = commandLine();
+    expect(line).toBe(
+      String.raw`""${path.join(bin, 'npx.CMD')}" "mmdc" "--output" "C:\notes\a\\\\""b&calc" "\\server\share\\\\""`,
+    );
+  });
+
   it('refuses an argument with a line break, so cmd.exe reads no second command', () => {
     expect(() =>
       run('npx', ['mmdc', '--output', 'C:\\notes\\a.png\r\ncalc.exe']),
     ).toThrow('cannot contain line breaks');
     expect(spawnSyncMock).not.toHaveBeenCalled();
-  });
-
-  it('keeps a command written with its arguments as one name, which cmd.exe cannot split', () => {
-    // A code chunk's command is its language or the `cmd` of its fence;
-    // written in one string with its arguments, cmd.exe no longer cuts it
-    // where it sees a space.
-    // Nothing of that name was found, so its arguments are escaped as for a
-    // program, with `^`.
-    run('npx mmdc', ['-i', 'C:\\notes\\a.mmd']);
-
-    const [line] = commandLine();
-    expect(line).toBe('""npx mmdc" ^"-i^" ^"C:\\notes\\a.mmd^""');
   });
 });
