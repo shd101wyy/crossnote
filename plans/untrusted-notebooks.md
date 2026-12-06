@@ -181,6 +181,14 @@ closed by a test that fails without its fix:
   `.crossnote` directory says is still read when the notebook is initialized,
   and not again — the extension loads that directory itself and hands it over
   in `updateConfig`, as it does for every other configuration change.
+- The setter only set the flag. A notebook opened while trusted kept the
+  configuration it was handed — `enableScriptExecution` on — and what its
+  engines had cached, so a code chunk still ran after the host took trust
+  back, and the output and the diagrams of the time before stayed on the
+  page. From the moment the host sets `trusted` to `false`, script execution
+  is off and the engines forget what they read and drew. Real VS Code hid
+  it: it stops and starts its extension hosts when trust is taken back, so
+  its notebooks start over.
 - Checked in real VS Code 1.149, with the extension installed and workspace
   trust enabled: a grant in place applies the workspace's configuration with
   no reload of the window and no restart of the extension hosts (VS Code's

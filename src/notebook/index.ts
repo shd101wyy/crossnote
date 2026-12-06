@@ -329,6 +329,12 @@ export class Notebook {
    * notebook is initialized, and not again then: the host hands what it says
    * over in `updateConfig`.
    *
+   * A host that learns that trust is gone while the notebook is open sets it
+   * to `false` again: from that moment the notebook runs no code chunk, and
+   * forgets what its engines read and drew. What the notebook's own
+   * `.crossnote` directory said is still in its configuration then; the host
+   * hands one over again, or opens the notebook again.
+   *
    * A notebook that is not trusted runs no code chunk either, whatever the
    * configuration says, and no preview script whatever the host said.
    *
@@ -341,7 +347,14 @@ export class Notebook {
   }
 
   public set trusted(trusted: boolean) {
+    if (this.hostTrusted === trusted) {
+      return;
+    }
     this.hostTrusted = trusted;
+    if (!trusted) {
+      this.config = this.normalizeConfig(this.config);
+      this.clearAllNoteMarkdownEngineCaches();
+    }
   }
 
   private constructor() {}

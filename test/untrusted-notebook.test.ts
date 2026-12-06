@@ -626,6 +626,56 @@ describe('a notebook the user does not vouch for', () => {
     });
   });
 
+  describe('from the moment the host takes trust back', () => {
+    // A host that keeps its notebooks open sets `trusted` to `false`: nothing
+    // of the time the notebook was trusted stays on its own.
+    const chunk = '```{cmd="sh"}\necho CHUNK_OUTPUT_VISIBLE\n```\n';
+
+    it('runs no code chunk, though the configuration it was handed says so', async () => {
+      const { notebook, render } = await makeRepositoryWithAFileOutside(
+        undefined,
+        { enableScriptExecution: true },
+      );
+      expect(
+        (await render(chunk, true)).split('CHUNK_OUTPUT_VISIBLE'),
+      ).toHaveLength(3);
+
+      notebook.trusted = false;
+      const html = await render(chunk, true);
+
+      expect(notebook.config.enableScriptExecution).toBe(false);
+      expect(html.split('CHUNK_OUTPUT_VISIBLE')).toHaveLength(2);
+    });
+
+    it('imports nothing from outside', async () => {
+      const { notebook, render } = await makeRepositoryWithAFileOutside();
+      expect(await render('@import "../outside.txt";\n')).toContain(OUTSIDE);
+
+      notebook.trusted = false;
+      const html = await render('@import "../outside.txt";\n');
+
+      expect(html).not.toContain(OUTSIDE);
+      expect(html).toContain('outside this notebook, which is not trusted');
+    });
+
+    it('a diagram drawn while trusted is not kept from a render before', async () => {
+      const { tmpDir, notebook, render } =
+        await makeRepositoryWithAFileOutside();
+      writeFileSync(
+        path.join(tmpDir, 'outside.csv'),
+        `t\n${FROM_THE_DATA_FILE}\n`,
+      );
+      expect(await render(vegaLiteWithText('../outside.csv'))).toContain(
+        FROM_THE_DATA_FILE,
+      );
+
+      notebook.trusted = false;
+      const html = await render(vegaLiteWithText('../outside.csv'));
+
+      expect(html).not.toContain(FROM_THE_DATA_FILE);
+    });
+  });
+
   describe('runs no code chunk of a note', () => {
     const chunk = '```{cmd="sh"}\necho CHUNK_OUTPUT_VISIBLE\n```\n';
 
