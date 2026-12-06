@@ -8,6 +8,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 - **cross-spawn updated from 7.0.6 to 7.1.2** — the manual update behind closing the Dependabot PR [#676](https://github.com/shd101wyy/crossnote/pull/676). crossnote runs `npx` through it for the mermaid-cli and wavedrom-cli exports, which on Windows is a batch file, and an argument of a batch file could start a second command in `cmd.exe`, or come out cut where backslashes met a double quote ([GHSA-ghv9-86vm-4v8m](https://github.com/advisories/GHSA-ghv9-86vm-4v8m), [GHSA-m6qr-m48x-3xhh](https://github.com/advisories/GHSA-m6qr-m48x-3xhh), [GHSA-w3gc-668g-rf8f](https://github.com/advisories/GHSA-w3gc-668g-rf8f)): the new version runs `npx` by the batch file it found, quotes every argument, and refuses a line break instead of running anything. Nothing else in crossnote goes through cross-spawn, so nothing else changes ([#677](https://github.com/shd101wyy/crossnote/pull/677) by @shd101wyy).
 
+### Bug fixes
+
+- **crossnote can be loaded in VS Code for the Web again, and a `.less` file runs no plugin there** — 0.9.46 made a Less of crossnote's own with `less.createFromEnvironment`, which only the module of Node has, so an extension bundling it for the web could not be activated. Less is compiled by the bundle's own Less now, with crossnote's loader of plugins in place for the moment a parse begins and the bundle's again once the compile has begun; `@plugin` is refused in VS Code for the Web as well, where none was refused before ([#678](https://github.com/shd101wyy/crossnote/pull/678) by @shd101wyy; found before pinning 0.9.46 for the extension half of [#672](https://github.com/shd101wyy/crossnote/pull/672)).
+
 ## [0.9.46] - 2026-12-06
 
 ### Features
