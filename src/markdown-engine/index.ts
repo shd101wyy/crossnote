@@ -12,6 +12,7 @@ import * as path from 'path';
 import { JsonObject } from 'type-fest';
 import * as vscode from 'vscode';
 import { URI } from 'vscode-uri';
+import { fileURLToPath } from 'url';
 import * as YAML from 'yaml';
 import { CodeChunkData } from '../code-chunk/code-chunk-data';
 import { ebookConvert } from '../converters/ebook-convert';
@@ -19,11 +20,17 @@ import { markdownConvert } from '../converters/markdown-convert';
 import { pandocConvert } from '../converters/pandoc-convert';
 import { princeConvert } from '../converters/prince-convert';
 import { parseBlockAttributes } from '../lib/block-attributes/parseBlockAttributes';
+import { addressAsAPath } from '../lib/dangerous-urls';
 import { normalizeBlockInfo } from '../lib/block-info/normalize-block-info';
 import { parseBlockInfo } from '../lib/block-info/parse-block-info';
 import { cssForStyle } from '../lib/css-for-style';
 import { mapAbsoluteCssUrls } from '../lib/css-urls';
 import { jsonForScript } from '../lib/json-for-script';
+import {
+  isOutsideUntrustedNotebook,
+  isPathInsideDirectory,
+  untrustedNotebookRefusal,
+} from '../lib/paths';
 import { normalizeSecurityPolicy } from '../lib/security-policy';
 import {
   FileSystemApi,
@@ -44,6 +51,7 @@ import enhanceWithFencedCodeChunks, {
 import enhanceWithFencedDiagrams from '../render-enhancers/fenced-diagrams';
 import enhanceWithFencedMath from '../render-enhancers/fenced-math';
 import enhanceWithResolvedImagePaths from '../render-enhancers/resolved-image-paths';
+import sweepUntrustedAddresses from '../render-enhancers/untrusted-addresses';
 import * as utility from '../utility';
 import { removeFileProtocol } from '../utility';
 import HeadingIdGenerator from './heading-id-generator';
@@ -313,32 +321,6 @@ function pandocSupportsMathMethod(pandocPath: string): Promise<boolean> {
     PANDOC_MATH_METHOD_SUPPORT.set(pandocPath, support);
   }
   return support;
-}
-
-/**
- * Whether an absolute filesystem path stays inside `parentDirectoryPath`.
- * Symlinks are resolved on both sides, so a link inside a directory
- * cannot pull in a file from outside it. The parent directory itself
- * doesn't count — it is a directory, not a loadable file.
- */
-function isPathInsideDirectory(
-  parentDirectoryPath: string,
-  filePath: string,
-): boolean {
-  const realpath = (p: string) => {
-    try {
-      return fs.realpathSync(p);
-    } catch {
-      return p;
-    }
-  };
-  const relative = path.relative(
-    realpath(parentDirectoryPath),
-    realpath(filePath),
-  );
-  return (
-    relative !== '' && !relative.startsWith('..') && !path.isAbsolute(relative)
-  );
 }
 
 /**
@@ -2455,10 +2437,27 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     }
 
     if (ebookConfig['cover']) {
-      // change cover to absolute path if necessary
-      ebookConfig['cover'] = utility.removeFileProtocol(
-        this.resolveFilePath(String(ebookConfig['cover']), false),
-      );
+      // The cover is read by calibre: a notebook that is not trusted takes
+      // none from outside it.
+      if (
+        !this.mayLoadFile(
+          String(ebookConfig['cover']),
+          path.dirname(this.filePath),
+        )
+      ) {
+        console.warn(
+          untrustedNotebookRefusal(
+            'No cover for the eBook',
+            String(ebookConfig['cover']),
+          ),
+        );
+        delete ebookConfig['cover'];
+      } else {
+        // change cover to absolute path if necessary
+        ebookConfig['cover'] = utility.removeFileProtocol(
+          this.resolveFilePath(String(ebookConfig['cover']), false),
+        );
+      }
     }
 
     let $ = cheerio.load(`<div>${html}</div>`);
@@ -2467,7 +2466,13 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       filePath: string;
       heading: string;
       id: string;
+      /** Whether the file the link names may be read. */
+      followed: boolean;
     }[] = [];
+    // The eBook reads the file every link of its list of contents names: a
+    // notebook that is not trusted follows none from outside it.
+    const mayLoadFile = this.mayLoadFile.bind(this);
+    const directoryOfTheNote = path.dirname(this.filePath);
     const headingIdGenerator = new HeadingIdGenerator();
     const $toc = $('div > ul').last();
     if ($toc.length) {
@@ -2516,7 +2521,14 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         const heading = $a.text() || $a.find('img').first().attr('alt') || '';
         const id = headingIdGenerator.generateId(`ebook-heading-` + heading); // "ebook-heading-id-" + headingOffset;
 
-        tocStructure.push({ level, filePath, heading, id });
+        const href = $a.attr('href') ?? '';
+        tocStructure.push({
+          level,
+          filePath,
+          heading,
+          id,
+          followed: mayLoadFile(href, directoryOfTheNote),
+        });
 
         $a.attr('href', '#' + id); // change id
         if ($li.children().length > 1) {
@@ -2527,11 +2539,23 @@ sidebarTOCBtn.addEventListener('click', function(event) {
 
     // load each markdown files according to `tocStructure`
     const asyncFunctions = tocStructure.map(
-      ({ heading, id, level, filePath }, offset) => {
+      ({ heading, id, level, filePath, followed }, offset) => {
         return new Promise((resolve, reject) => {
           filePath = utility.removeFileProtocol(filePath);
           if (filePath.match(/^https?:\/\//)) {
             return resolve({ heading, id, level, filePath, html: '', offset });
+          }
+          if (!followed) {
+            return resolve({
+              heading,
+              id,
+              level,
+              filePath,
+              html: `<p>${escape(
+                untrustedNotebookRefusal('Not imported', filePath),
+              )}</p>`,
+              offset,
+            });
           }
           fs.readFile(filePath, { encoding: 'utf-8' }, (error, text) => {
             if (error) {
@@ -3063,13 +3087,154 @@ sidebarTOCBtn.addEventListener('click', function(event) {
   }
 
   /**
-   * Resolve a link from the rendered HTML (`src`, `href`, …) to a URL.
+   * The absolute path of the local file a link names, or `null` when the
+   * link names none: a URL, another scheme, a fragment, `data:`. The link is
+   * a URL, not a filesystem path: markdown-it has already percent-encoded
+   * it (`图.png` → `%E5%9B%BE.png`), and the path part is decoded before it
+   * is resolved.
+   */
+  private localPathOf(
+    filePath: string = '',
+    fileDirectoryPath: string = '',
+  ): string | null {
+    if (
+      filePath.match(this.protocolsWhiteListRegExp) ||
+      filePath.startsWith('data:image/') ||
+      filePath.startsWith('tag://') ||
+      filePath[0] === '#'
+    ) {
+      return null;
+    }
+    const { path: linkPath } = utility.splitUrlReference(filePath);
+    return linkPath[0] === '/'
+      ? path.resolve(this.projectDirectoryPath.fsPath, '.' + linkPath)
+      : path.resolve(fileDirectoryPath || this.fileDirectoryPath, linkPath);
+  }
+
+  /**
+   * The local file an address names, by its absolute path, or `null` when it
+   * names none — nothing, the web, a `data:` address, a fragment.
    *
-   * The link is a URL, not a filesystem path: markdown-it has already
-   * percent-encoded it (`图.png` → `%E5%9B%BE.png`), and it may carry a
-   * `?cache-buster` or `#fragment`. The path part is decoded before it is
-   * resolved and the suffix is re-attached afterwards, so the host builds its
-   * URL from a real file path (issues vscode-mpe#2441, vscode-mpe#2328).
+   * `file://` is on the whitelist of the protocols — `localPathOf` hands it
+   * to the host as it is — so here it is the path that it is; one that names
+   * no file of this disk, by a host of its own, is handed back as it is, for
+   * what refuses it.
+   *
+   * An address left as written (`asWritten`) is read as a browser reads it
+   * against the page — `..` is followed from the directory of the note, and
+   * a leading `/` is the root of the file system, of a host when two of them
+   * are —; any other is read as the note resolves it, where a leading `/` is
+   * the root of the project.
+   */
+  private localFileOf(
+    address: string,
+    fileDirectoryPath: string,
+    asWritten: boolean,
+  ): string | null {
+    // Nothing is named by an empty address: the directory it would resolve
+    // to is not a file of it.
+    if (!address || /^data:/i.test(address)) {
+      return null;
+    }
+    if (/^file:/i.test(address)) {
+      try {
+        return fileURLToPath(address);
+      } catch {
+        return address;
+      }
+    }
+    const absolutePath = this.localPathOf(address, fileDirectoryPath);
+    if (absolutePath === null || !asWritten) {
+      return absolutePath;
+    }
+    const { path: linkPath } = utility.splitUrlReference(address);
+    return linkPath[0] === '/' ? path.resolve('/', linkPath) : absolutePath;
+  }
+
+  /**
+   * Whether `address` names no local file from outside a notebook that is
+   * not trusted. The page is read once more by the browser, which reads an
+   * address with less in it than the page wrote (` ../a.png`,
+   * `fi\nle:///a.png`, `..\a.png` on a Mac): it is judged as the page wrote
+   * it and as the browser reads it.
+   */
+  private namesNoFileFromOutside(
+    address: string,
+    fileDirectoryPath: string,
+    /** Read as the page keeps it: a leading `/` is the root of the file system. */
+    asWritten: boolean = false,
+  ): boolean {
+    return [address, addressAsAPath(address)].every((form) => {
+      const absolutePath = this.localFileOf(form, fileDirectoryPath, asWritten);
+      return (
+        absolutePath === null ||
+        !isOutsideUntrustedNotebook(this.notebook, absolutePath)
+      );
+    });
+  }
+
+  /**
+   * Whether the page may load the local file an image names: a notebook that
+   * is not trusted shows none from outside it. It is judged as the note
+   * resolves it.
+   */
+  private mayLoadFile(
+    filePath: string = '',
+    fileDirectoryPath: string = '',
+  ): boolean {
+    // Nothing is refused to a notebook the user vouches for.
+    if (this.notebook.trusted) {
+      return true;
+    }
+    return this.namesNoFileFromOutside(filePath, fileDirectoryPath);
+  }
+
+  /**
+   * Whether an address the page keeps as it was written — of an iframe, a
+   * video, a style, a slide — may stay: it may not name a local file from
+   * outside a notebook that is not trusted. It is read as a browser reads it
+   * against the page.
+   */
+  private mayKeepAddress(address: string, fileDirectoryPath: string): boolean {
+    return this.namesNoFileFromOutside(address, fileDirectoryPath, true);
+  }
+
+  /** Whether `address`, left as written, names a local file at all. */
+  private namesALocalFile(address: string, fileDirectoryPath: string): boolean {
+    return [address, addressAsAPath(address)].some(
+      (form) => this.localFileOf(form, fileDirectoryPath, true) !== null,
+    );
+  }
+
+  /**
+   * Take out of the page as it stands last what a notebook that is not
+   * trusted may not keep (`untrusted-addresses.ts`): an address, left as it
+   * was written, that names a file from outside it, and a file of the
+   * notebook itself where a browser would read on in it — a stylesheet it
+   * applies, a frame it shows. It runs after every enhancer wrote into the
+   * page, and once more after the attributes of the slides were, as those
+   * are judged here and nowhere else. A notebook the user vouches for is
+   * left as it is.
+   */
+  private leaveNoAddressFromOutside(
+    $: CheerioAPI,
+    fileDirectoryPath: string,
+  ): void {
+    if (this.notebook.trusted) {
+      return;
+    }
+    sweepUntrustedAddresses(
+      $,
+      (address: string) => this.mayKeepAddress(address, fileDirectoryPath),
+      (address: string) => this.namesALocalFile(address, fileDirectoryPath),
+    );
+  }
+
+  /**
+   * Resolve a link from the rendered HTML (`src`, `href`, …) to a URL. A
+   * link may carry a `?cache-buster` or `#fragment`: the suffix is
+   * re-attached afterwards, so the host builds its URL from a real file
+   * path (issues vscode-mpe#2441, vscode-mpe#2328).
    *
    * @param filePath
    * @param relative: whether to use the path relative to filePath or not.
@@ -3079,22 +3244,11 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     relative: boolean,
     fileDirectoryPath: string = '',
   ) {
-    if (
-      filePath.match(this.protocolsWhiteListRegExp) ||
-      filePath.startsWith('data:image/') ||
-      filePath.startsWith('tag://') ||
-      filePath[0] === '#'
-    ) {
+    const absolutePath = this.localPathOf(filePath, fileDirectoryPath);
+    if (absolutePath === null || (relative && filePath[0] !== '/')) {
       return filePath;
     }
-    if (relative && filePath[0] !== '/') {
-      return filePath;
-    }
-    const { path: linkPath, suffix } = utility.splitUrlReference(filePath);
-    const absolutePath =
-      linkPath[0] === '/'
-        ? path.resolve(this.projectDirectoryPath.fsPath, '.' + linkPath)
-        : path.resolve(fileDirectoryPath || this.fileDirectoryPath, linkPath);
+    const { suffix } = utility.splitUrlReference(filePath);
     if (relative) {
       return (
         utility.escapeUrlPath(
@@ -3384,6 +3538,8 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     slideConfigs: JsonObject[],
     useRelativeFilePath: boolean,
     slideMarkerToken: string,
+    /** The directory an address of the page is read against. */
+    fileDirectoryPath: string,
   ): string | null {
     const configs = new Map<number, JsonObject>(
       slideConfigs.map((config) => [
@@ -3443,8 +3599,12 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         if (!SLIDE_BACKGROUNDS.includes(name.toLowerCase())) {
           continue;
         }
-        // A background that is not written as an address names none.
-        if (typeof slideConfig[name] === 'string') {
+        // A background that is not written as an address names none, and a
+        // notebook that is not trusted shows none from outside it.
+        if (
+          typeof slideConfig[name] === 'string' &&
+          this.mayLoadFile(slideConfig[name])
+        ) {
           slideConfig[name] = this.resolveFilePath(
             slideConfig[name],
             useRelativeFilePath,
@@ -3518,8 +3678,10 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       }
     });
 
-    // The page was sanitized before the attributes of the slides and of the
-    // list items were written: it is sanitized again.
+    // The attributes of the slides and of the list items were written into
+    // the page after it was judged and sanitized: an address they name is
+    // taken out, and the page is sanitized again.
+    this.leaveNoAddressFromOutside($, fileDirectoryPath);
     sanitizeRenderedHTML($);
 
     return settledHTML($, $('body').html() ?? '');
@@ -3872,6 +4034,9 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       d2Layout: this.notebook.config.d2Layout,
       d2Theme: this.notebook.config.d2Theme,
       d2Sketch: this.notebook.config.d2Sketch,
+      notebookTrusted: this.notebook.trusted,
+      mayReadFile: (absolutePath: string) =>
+        !isOutsideUntrustedNotebook(this.notebook, absolutePath),
     });
     await enhanceWithFencedCodeChunks(
       $,
@@ -3889,6 +4054,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       usePreviewLinkPolicy
         ? this.notebook.securityPolicy.additionalLinkSchemes
         : [],
+      (src: string) => this.mayLoadFile(src, options.fileDirectoryPath),
     );
 
     if (this.notebook.config.enableExtendedTableSyntax) {
@@ -3912,6 +4078,14 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     // if (options.emojiToSvg) {
     //   enhanceWithEmojiToSvg($);
     // }
+
+    // An address the page keeps as it was written — of an iframe, of a
+    // style, of a fragment of another note embedded in a line — is judged
+    // last, on the page as it stands now.
+    this.leaveNoAddressFromOutside(
+      $,
+      options.fileDirectoryPath || this.fileDirectoryPath,
+    );
 
     // Sanitize rendered HTML to prevent XSS (CVE-2025-65716)
     sanitizeRenderedHTML($);
@@ -3941,6 +4115,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         slideConfigs,
         options.useRelativeFilePath,
         slideMarkerToken,
+        options.fileDirectoryPath || this.fileDirectoryPath,
       );
       // No marker of a slide is in the page, as when an import that is a
       // code block brought their configurations along.

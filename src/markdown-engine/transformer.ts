@@ -4,6 +4,10 @@ import * as Papa from 'papaparse';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
 
+import {
+  isOutsideUntrustedNotebook,
+  untrustedNotebookRefusal,
+} from '../lib/paths';
 import * as temp from '../lib/temp';
 import {
   BlockAttributes,
@@ -352,6 +356,14 @@ async function loadFile(
 ): Promise<string> {
   if (filesCache[filePath]) {
     return filesCache[filePath];
+  }
+
+  // Less follows the `@import`s of the file itself, wherever they lead, and
+  // reads what they name: a notebook that is not trusted compiles none.
+  if (!notebook.trusted && filePath.endsWith('.less')) {
+    throw new Error(
+      `Not imported: "${filePath}" is not compiled: Less follows the imports of a .less file itself, and this notebook is not trusted`,
+    );
   }
 
   if (filePath.endsWith('.less')) {
@@ -1325,6 +1337,12 @@ export async function transformMarkdown(
           absoluteFilePath = path.resolve(projectDirectoryPath, resolved);
         }
 
+        // A notebook the user does not vouch for imports nothing from outside
+        // it: a `..` or a `file://` in a note would otherwise read any file of
+        // the user's. What is fetched from the web is not on the user's disk.
+        const outsideNotebook =
+          !/^https?:\/\//i.test(absoluteFilePath) &&
+          isOutsideUntrustedNotebook(notebook, absoluteFilePath);
         const extname = path.extname(absoluteFilePath).toLocaleLowerCase();
         let output = '';
         if (filePath === '[TOC]') {
@@ -1354,12 +1372,13 @@ export async function transformMarkdown(
         }
         // https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Image_types#common_image_file_types
         else if (
-          extname.match(/^\.(apng|avif|gif|jpeg|jpg|png|svg|bmp|webp|emf)/) ||
-          // NOTE: For example, for github image like: ![Screenshot from 2023-10-15 15-34-27](https://github.com/shd101wyy/crossnote/assets/1908863/ede91390-3cca-4b83-8e30-33027bf0a363)
-          // A local file without an extension is an image only when written
-          // as `![](...)`; `@import "Caddyfile"` is shown as a code block below.
-          (extname === '' &&
-            (absoluteFilePath === filePath || !!imageImportMatch))
+          !outsideNotebook &&
+          (extname.match(/^\.(apng|avif|gif|jpeg|jpg|png|svg|bmp|webp|emf)/) ||
+            // NOTE: For example, for github image like: ![Screenshot from 2023-10-15 15-34-27](https://github.com/shd101wyy/crossnote/assets/1908863/ede91390-3cca-4b83-8e30-33027bf0a363)
+            // A local file without an extension is an image only when written
+            // as `![](...)`; `@import "Caddyfile"` is shown as a code block below.
+            (extname === '' &&
+              (absoluteFilePath === filePath || !!imageImportMatch)))
         ) {
           if (importMatch || wikilinkImportMatch) {
             // image
@@ -1420,6 +1439,13 @@ export async function transformMarkdown(
           continue;
         } else {
           try {
+            // Throws into the `catch` below, which writes the error where the
+            // import stands — before anything is read.
+            if (outsideNotebook) {
+              throw new Error(
+                untrustedNotebookRefusal('Not imported', filePath),
+              );
+            }
             let fileContent = await loadFile(
               absoluteFilePath,
               {
@@ -1730,7 +1756,9 @@ export async function transformMarkdown(
             const { text, link, blockRef } = notebook.processWikilink(content);
             const extname = path.extname(link).toLowerCase();
 
-            // Image files: convert to standard markdown image syntax
+            // Image files: convert to standard markdown image syntax. For a
+            // notebook that is not trusted, the image then goes the way of
+            // every image: one from outside the notebook is not shown.
             if (
               extname.match(/^\.(apng|avif|gif|jpeg|jpg|png|svg|bmp|webp|emf)/)
             ) {

@@ -4,7 +4,8 @@ import { MarkdownEngineRenderOption } from '../markdown-engine';
 
 /**
  * Apply `mapUrl` to every image candidate URL in a `srcset` value, keeping
- * each candidate's width/density descriptor (`480w`, `2x`) as it was.
+ * each candidate's width/density descriptor (`480w`, `2x`) as it was. A
+ * candidate that `keepUrl` refuses is left out.
  *
  * Follows the candidate splitting of the HTML srcset parser: a URL is a run of
  * non-whitespace, so commas inside it (`data:` URLs) are kept, and trailing
@@ -13,6 +14,7 @@ import { MarkdownEngineRenderOption } from '../markdown-engine';
 export function mapSrcsetUrls(
   srcset: string,
   mapUrl: (url: string) => string,
+  keepUrl: (url: string) => boolean = () => true,
 ): string {
   const candidates: string[] = [];
   let i = 0;
@@ -39,6 +41,9 @@ export function mapSrcsetUrls(
       j = end;
     }
     i = j;
+    if (!keepUrl(url)) {
+      continue;
+    }
     const mapped = mapUrl(url);
     candidates.push(descriptor ? `${mapped} ${descriptor}` : mapped);
   }
@@ -59,6 +64,14 @@ export default async function enhance(
     fileDirectoryPath?: string,
   ) => string,
   additionalLinkSchemes: readonly string[] = [],
+  /**
+   * Whether the page may load the local file an image names, as the page
+   * wrote it and as a browser reads it. One it may not is left without its
+   * source. A link is left alone whatever it names: following it is the
+   * user's own doing. What else takes an address of its own is judged where
+   * the page stands last (`untrusted-addresses.ts`).
+   */
+  mayLoadFile: (src: string) => boolean = () => true,
 ): Promise<void> {
   const resolve = (src: string) =>
     resolveFilePath(
@@ -91,6 +104,10 @@ export default async function enhance(
     ) {
       return;
     }
+    if (imgElement.name === 'img' && !mayLoadFile(src)) {
+      img.removeAttr(srcTag);
+      return;
+    }
     img.attr(srcTag, resolve(src));
   });
 
@@ -104,6 +121,11 @@ export default async function enhance(
     if (!srcset) {
       return;
     }
-    $element.attr('srcset', mapSrcsetUrls(srcset, resolve));
+    const kept = mapSrcsetUrls(srcset, resolve, mayLoadFile);
+    if (kept) {
+      $element.attr('srcset', kept);
+    } else {
+      $element.removeAttr('srcset');
+    }
   });
 }

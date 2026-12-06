@@ -1,5 +1,6 @@
 import { extname } from 'path';
 import type { CheerioAPI } from 'cheerio';
+import { isOutsideUntrustedNotebook } from '../lib/paths';
 import { Notebook } from '../notebook';
 import { removeFileProtocol } from '../utility';
 
@@ -21,6 +22,11 @@ export default async function enhance(
     if (fileProtocolMatch) {
       src = removeFileProtocol(src);
       src = src.replace(/\?(\.|\d)+$/, ''); // remove cache
+      // A notebook that is not trusted reads no file from outside it,
+      // whatever page reached the export.
+      if (isOutsideUntrustedNotebook(notebook, src)) {
+        return;
+      }
       const imageType = extname(src).slice(1);
       if (imageType !== 'svg') {
         return;

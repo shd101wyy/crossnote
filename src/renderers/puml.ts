@@ -42,6 +42,26 @@ class PlantUMLTask {
     });
   }
 
+  /** The jar the task runs. */
+  public get jarPath() {
+    return this.plantumlJarPath;
+  }
+
+  /**
+   * Stop the process of the task. It is not used again: what it had of a
+   * diagram is dropped with it, and its callers are answered, that they do
+   * not wait for a diagram that is not coming.
+   */
+  public stop() {
+    this.chunks = '';
+    const stopped = JSON.stringify({
+      error: 'The PlantUML task of this directory was stopped',
+    });
+    this.callbacks.forEach((callback) => callback(stopped));
+    this.callbacks = [];
+    this.task?.kill();
+  }
+
   private startTask() {
     // Hide the console window `java.exe` would flash on Windows.
     // `detached: false` keeps it owned by this process, so it still dies
@@ -103,6 +123,11 @@ class PlantUMLTask {
    * stop this.task and store this.chunks and this.callbacks
    */
   private closeSelf() {
+    // A task stopped for another has handed its place over already, and
+    // ends after the other began: what it leaves is not the directory's.
+    if (TASKS[this.fileDirectoryPath] !== this) {
+      return;
+    }
     TASKS[this.fileDirectoryPath] = null;
     CHUNKS[this.fileDirectoryPath] = this.chunks;
     CALLBACKS[this.fileDirectoryPath] = this.callbacks;
@@ -115,11 +140,18 @@ export async function render({
   fileDirectoryPath,
   serverURL,
   plantumlJarPath,
+  trusted = true,
 }: {
   content: string;
   fileDirectoryPath: string;
   serverURL: string;
   plantumlJarPath: string;
+  /**
+   * Whether the user vouches for the files of the notebook. The jar reads
+   * the files a diagram includes, wherever they are: a notebook that is not
+   * trusted does not run it, whoever made the task the directory keeps.
+   */
+  trusted?: boolean;
 }): Promise<string> {
   content = content.trim();
   // ' @crossnote_file_directory_path:/fileDirectoryPath
@@ -140,10 +172,36 @@ ${content}
 @enduml`;
   }
 
+  // The task a directory keeps is used only while it is the one the
+  // configuration asks for now — a setting edited, or the configuration of a
+  // workspace applied once the user comes to trust it, with the preview open,
+  // is followed without a reload — and while the notebook is trusted, for
+  // the jar. The task is kept from one render to the next, by every notebook
+  // of the directory in the process.
+  const task = TASKS[fileDirectoryPath];
+  if (task) {
+    const kept =
+      task instanceof PlantUMLServerTask
+        ? task.serverURL === serverURL
+        : !serverURL && trusted && task.jarPath === plantumlJarPath;
+    if (!kept) {
+      if (task instanceof PlantUMLTask) {
+        task.stop();
+      }
+      TASKS[fileDirectoryPath] = null;
+    }
+  }
+
   if (!TASKS[fileDirectoryPath]) {
     if (serverURL) {
       TASKS[fileDirectoryPath] = new PlantUMLServerTask(serverURL);
     } else {
+      if (!trusted) {
+        throw new Error(
+          `Not rendered with plantuml.jar: PlantUML reads the files a diagram includes, and this notebook is not trusted.
+A PlantUML server can be used instead: the setting "markdown-preview-enhanced.plantumlServer" names one.`,
+        );
+      }
       if (!existsSync(plantumlJarPath)) {
         throw new Error(`plantuml.jar file not found: "${plantumlJarPath}"
 

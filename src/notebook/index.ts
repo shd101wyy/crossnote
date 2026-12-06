@@ -102,6 +102,14 @@ interface NotebookConstructorArgs {
   /** Host-only link policy, independent of .crossnote configuration. */
   securityPolicy?: SecurityPolicy;
   /**
+   * Whether the user vouches for the files of the notebook directory: `false`
+   * for a workspace its user has not trusted (in VS Code:
+   * `workspace.isTrusted`). None of the notebook's `.crossnote` directory is
+   * loaded then, and a note imports nothing from outside the notebook.
+   * Host-only. Defaults to `true`.
+   */
+  trusted?: boolean;
+  /**
    * Absolute path to the notebook directory
    * The path can include the scheme like `file`
    * If no scheme is passed, then `file` is used.
@@ -182,9 +190,17 @@ export class Notebook {
    * are merged from the repository's `.crossnote/config.js`, which is
    * untrusted content. Only the host application may set this flag
    * (e.g. from a user-scoped, application-scope setting); repository
-   * files must never be able to turn it on.
+   * files must never be able to turn it on. And nothing turns it on
+   * while the notebook is not trusted: the scripts would be the
+   * repository's own.
    */
-  public previewScriptsEnabled: boolean = false;
+  private hostPreviewScriptsEnabled: boolean = false;
+  public get previewScriptsEnabled(): boolean {
+    return this.hostPreviewScriptsEnabled && this.hostTrusted;
+  }
+  public set previewScriptsEnabled(enabled: boolean) {
+    this.hostPreviewScriptsEnabled = enabled;
+  }
   /**
    * Extra absolute directories that `<script src>` tags in head.html may
    * resolve into when `previewScriptsEnabled` is on, in addition to the
@@ -297,15 +313,80 @@ export class Notebook {
     return this.hostSecurityPolicy;
   }
 
+  private hostTrusted: boolean = true;
+
+  /**
+   * Whether the user vouches for the files of the notebook directory: `false`
+   * for a workspace its user has not trusted, as the host said when it
+   * initialized the notebook. None of the notebook's own `.crossnote`
+   * directory is loaded then, and a note of it imports nothing from outside
+   * the notebook — a repository nobody vouched for would decide both
+   * otherwise.
+   *
+   * A host that learns of trust while the notebook is open (VS Code grants
+   * trust to a workspace without restarting its extensions) sets it to `true`
+   * again. The notebook's own `.crossnote` directory is read when the
+   * notebook is initialized, and not again then: the host hands what it says
+   * over in `updateConfig`.
+   *
+   * A host that learns that trust is gone while the notebook is open sets it
+   * to `false` again: from that moment the notebook has the configuration
+   * the host handed over alone — none of its own `.crossnote` directory is
+   * loaded any more, and it runs no code chunk — and forgets what its
+   * engines read and drew.
+   * What the host handed over while the notebook was trusted is the host's
+   * still: one that hands over what a `.crossnote` directory says, as the
+   * VS Code extension does once the workspace is trusted, hands its
+   * configuration over again without it, or opens the notebook again.
+   *
+   * A notebook that is not trusted runs no code chunk either, whatever the
+   * configuration says, and no preview script whatever the host said.
+   *
+   * SECURITY: host-only, like `securityPolicy`, and deliberately NOT part of
+   * `NotebookConfig`, which the repository's `.crossnote/config.js` is merged
+   * into.
+   */
+  public get trusted(): boolean {
+    return this.hostTrusted;
+  }
+
+  public set trusted(trusted: boolean) {
+    if (this.hostTrusted === trusted) {
+      return;
+    }
+    this.hostTrusted = trusted;
+    if (!trusted) {
+      // The configuration is the host's alone again: what the notebook's own
+      // `.crossnote` directory said — a parser hook, a stylesheet, a header,
+      // a parser of its own — is taken out as if the notebook were opened.
+      this.config = this.normalizeConfig({
+        ...getDefaultNotebookConfig(),
+        ...this.hostConfig,
+      });
+      this.updateConfig({});
+      // The parser is made anew: what the notebook's own configuration had a
+      // plugin registered when the notebook was opened is not undone by a
+      // change of the configuration alone.
+      this.md = this.initMarkdownIt();
+      this.fragmentMarkdownIt = null;
+      this.clearAllNoteMarkdownEngineCaches();
+    }
+  }
+
+  /** What the host handed over: in `Notebook.init`, and in `updateConfig` since. */
+  private hostConfig: Partial<NotebookConfig> = {};
+
   private constructor() {}
 
   private async init({
     notebookPath,
     config = {},
     securityPolicy,
+    trusted = true,
     fs,
   }: NotebookConstructorArgs) {
     this.hostSecurityPolicy = normalizeSecurityPolicy(securityPolicy);
+    this.hostTrusted = trusted;
     const uri = parseNotebookPath(notebookPath);
 
     // Check if workspaceFolder is absolute path
@@ -331,15 +412,34 @@ export class Notebook {
   }
 
   private async initConfig(config: Partial<NotebookConfig>) {
-    const extraConfig = await loadConfigsInDirectory(
-      path.join(this.notebookPath.fsPath, './.crossnote'),
-      this.fs,
-    );
-    this.config = normalizeNotebookConfig({
+    this.hostConfig = { ...config };
+    // What the notebook's own `.crossnote` directory says is read only when
+    // the user vouches for the notebook's files: nothing of it is read, and
+    // no template is written into it, otherwise.
+    const extraConfig = this.trusted
+      ? await loadConfigsInDirectory(
+          path.join(this.notebookPath.fsPath, './.crossnote'),
+          this.fs,
+        )
+      : {};
+    this.config = this.normalizeConfig({
       ...getDefaultNotebookConfig(),
       ...extraConfig,
       ...config,
     });
+  }
+
+  /**
+   * The configuration as the notebook keeps it. A notebook that is not
+   * trusted runs no code chunk, whatever the configuration says — a host
+   * that passes `trusted: false` is not relied on to turn that off itself.
+   * Once trust is granted the host hands its configuration over again.
+   */
+  private normalizeConfig(config: NotebookConfig): NotebookConfig {
+    const normalized = normalizeNotebookConfig(config);
+    normalized.enableScriptExecution =
+      !!normalized.enableScriptExecution && this.hostTrusted;
+    return normalized;
   }
 
   public initMarkdownIt(options?: ExtendedMarkdownItOptions) {
@@ -613,7 +713,8 @@ export class Notebook {
   }
 
   public updateConfig(config: Partial<NotebookConfig>) {
-    this.config = normalizeNotebookConfig({
+    this.hostConfig = { ...this.hostConfig, ...config };
+    this.config = this.normalizeConfig({
       ...this.config,
       ...config,
     });

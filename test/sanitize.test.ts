@@ -141,6 +141,8 @@ describe('sanitizeRenderedHTML (CVE-2025-65716)', () => {
       ['#java script'],
       ['javascript-tips.html'],
       ['data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg"/>'],
+      // A backslash is a slash in the name of a file, not in a scheme.
+      ['data:text\\html,<b>x</b>'],
     ])('keeps the address %s', (address) => {
       const result = sanitize(`<a href="${address}">Click</a>`);
       expect(result).toContain('href=');
