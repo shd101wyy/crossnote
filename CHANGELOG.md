@@ -4,6 +4,8 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+## [0.9.46] - 2026-12-06
+
 ### Features
 
 - **Host-approved links in previews** — links to desktop apps such as Zotero and Obsidian could be treated as file paths or lose their `href`. Hosts can now preserve them in the preview body, outline, and backlinks with `securityPolicy.additionalLinkSchemes` in `Notebook.init`, which throws `TypeError` for invalid or reserved scheme names ([#658](https://github.com/shd101wyy/crossnote/pull/658) by @mirinae3145).
