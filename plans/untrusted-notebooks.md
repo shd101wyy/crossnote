@@ -212,6 +212,74 @@ Trusted behaviour is unchanged. The sweep runs only when the engine hands a
 predicate over, which it does not for a trusted notebook: a first version
 applied its rules to every notebook, which a control test caught.
 
+## The delta review
+
+A security pass looked at what the second review changed (`477278f9`) and
+asked for changes again. Each finding was reproduced — in Chromium, for what
+a page loads — and each is closed by a test that fails without its fix:
+
+- **The page was judged too early.** The sweep ran inside the image enhancer:
+  before a note embedded in a line was inserted, and before `parseSlides`
+  wrote the attributes of the slides and of list items. A slide kept
+  `style="background: url(file:///…)"`, a `data-src`, a `data-background`,
+  one address of the comma list of a `data-background-image`, and an `<img>`
+  inside its `data-notes`; an `![[sub/part.md#H]]` left the relative
+  addresses of `sub/` in the page, where a browser reads them against the
+  outer directory. The sweep is its own enhancer now
+  (`src/render-enhancers/untrusted-addresses.ts`): it runs on the page as it
+  stands last — before the sanitizer in `parseMD`, and again in `parseSlides`.
+  Images are still judged where they are resolved, the one place that knows
+  the path before the host rewrites it to a URI of its own, and slide
+  backgrounds keep their early check for the same reason.
+- **A leading `/` was read as the root of the project.** `localPathOf`
+  resolves an address for the page; one left as written — `src="/tmp/x"` on
+  an iframe, `url(/tmp/x)` in a style — is read by a browser from the root of
+  the file system, and `//host/…` as a `file:` address of a host. An address
+  left as written is read that way as well (`mayKeepAddress`).
+- **A line continuation of CSS hid an address**: `url("..⏎/outside.png")` is
+  `url("../outside.png")` for a browser.
+- **`background` on a table or a body**, and `@font-face { src: … }`, were
+  not looked at.
+
+Found while rewriting the scan, and confirmed in Chrome, which requests the
+file for each of them — they went by the scan as it was pushed, and by the
+one before it:
+
+- **A comment opener inside a string**: `content:'/*'; background:url(…)`;
+  `content:'*/'`. The comment stripper took everything between the two for a
+  comment.
+- **A string that ends at its line**: a newline makes a bad string, so the
+  quote after it closed a string for the scan and opened one for Chrome.
+- **An escaped parenthesis in an unquoted address**
+  (`url(x\)y/../../outside.png)`), which ended the address early for the
+  scan.
+- **A quote inside a `url(` that is not read as one**, which left the scan in
+  a string where Chrome was not.
+
+The CSS is read in one pass now that follows strings, comments and escapes
+as a tokenizer does. An escaped quote or parenthesis is read as a character
+of its own — one that neither ends a string nor an address — and a `url(`
+that is not read as one is refused, as the recovery from a bad one swallows
+text the scan would read differently.
+
+- **The address of an image of a Vega diagram** stayed in its SVG, and an
+  export draws the SVG into a PNG by no enhancer of a page. It is taken out
+  of the SVG itself (`renderVega`), for both fences, before a page or a
+  rasterizer sees it. The rasterizer of a default configuration — sharp, whose
+  librsvg loads no external image of an SVG handed to it as a buffer; measured
+  — did not draw it, but ImageMagick is a setting, and the page loads it in
+  every reader of the HTML that can read files.
+
+And one more of the same kind, found while looking at what else is text for
+one reader and markup for another: a `<noscript>` is raw text for a browser
+that runs scripts and markup for one that does not — calibre keeps an
+`<img>` written in one as an element of the eBook it makes. Its text is
+judged as markup.
+
+Trusted behaviour is unchanged: the sweep is not run for a trusted notebook.
+The guard is an economy alone — `isOutsideUntrustedNotebook` already answers
+"not outside" for a trusted notebook — so no mutant covers it.
+
 ## Found while implementing
 
 - The eight confinement tests were red before their fix, the trusted control
@@ -259,3 +327,13 @@ applied its rules to every notebook, which a control test caught.
   is named by an empty address.
 - A test that writes a stylesheet on several lines meets crossnote's own
   import syntax: a line that begins with `@import "…"` is an import.
+- A test of the Vega export that looked for the address in the output was
+  vacuous twice: the code block becomes a PNG of the export, and a plain
+  `vega` spec with an `encoding` draws nothing — an image mark is
+  `marks: [{type: 'image', encode: {update: {url: {field: …}}}}]` there. The
+  tests read the SVG handed over now, from `toSVG` and from what
+  `processGraphs` gives the rasterizer, with an image of the notebook as the
+  control.
+- The comment that carries the attributes of a list item stays in the page
+  after they are written: a test that looks for an address in the page leaves
+  comments out.
