@@ -173,9 +173,8 @@ describe('Less runs no code', () => {
   });
 
   it('compiles as the Less that `less` exports does', async () => {
-    // The Less that compiles is one of crossnote's own making. A Less made
-    // alone has neither the options nor the file managers that are added to
-    // the exported one: it refused a division outside parentheses.
+    // The sheet is compiled by the Less that `less` exports, with its
+    // options and its file managers, so what it gives is that Less's own.
     const { directory } = makeDirectory();
     writeFileSync(
       path.join(directory, 'dot.png'),
@@ -247,5 +246,33 @@ describe('Less runs no code', () => {
     const text = await importNotebookFile(directory, 'main.less');
 
     expect(text).toContain('color: tomato');
+  });
+
+  it('the Less that `less` exports is as it was after a compile', async () => {
+    // The loader of plugins is crossnote's for the moment a parse begins
+    // and the module's again when `render` has returned.
+    const { directory, marker } = makeDirectory();
+    const loaderOfTheModule = () =>
+      (less as unknown as { PluginLoader: unknown }).PluginLoader;
+    const loader = loaderOfTheModule();
+
+    // Begun, not finished: the missing sheet is looked for after `render`
+    // has returned.
+    const begun = new Promise<string>((resolve) =>
+      renderLess(
+        '@plugin "plugin.js";\n@import "missing.less";\n',
+        [directory],
+        (error) => resolve(error?.message ?? ''),
+      ),
+    );
+    expect(loaderOfTheModule()).toBe(loader);
+    await begun;
+    expect(loaderOfTheModule()).toBe(loader);
+
+    // On its own, that Less still loads a plugin.
+    expect(
+      await cssOrErrorOfExportedLess('@plugin "plugin.js";\n', directory),
+    ).toBe('');
+    expect(existsSync(marker)).toBe(true);
   });
 });
