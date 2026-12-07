@@ -1,0 +1,232 @@
+import * as cheerio from 'cheerio';
+import * as fs from 'fs';
+import * as path from 'path';
+import { mkdirSync, track } from '../src/lib/temp';
+import { MarkdownEngine } from '../src/markdown-engine';
+import { diffRenderedHtml } from '../src/markdown-engine/diff-html';
+import { Notebook } from '../src/notebook';
+
+track();
+
+describe('diffRenderedHtml', () => {
+  test('handles empty and identical inputs', () => {
+    expect(diffRenderedHtml('', '')).toBe('');
+
+    const sample = '<p data-source-line="1">Hello world</p>';
+    expect(diffRenderedHtml(sample, sample)).toBe(sample);
+
+    const addedOnly = cheerio.load(diffRenderedHtml('', sample), null, false);
+    const addedP = addedOnly('p');
+    expect(addedP.hasClass('mpe-diff-added')).toBe(true);
+    expect(addedP.attr('data-diff-side')).toBe('modified');
+    expect(addedP.attr('data-source-line')).toBe('1');
+
+    const removedOnly = cheerio.load(diffRenderedHtml(sample, ''), null, false);
+    const removedP = removedOnly('p');
+    expect(removedP.hasClass('mpe-diff-removed')).toBe(true);
+    expect(removedP.attr('data-diff-side')).toBe('original');
+    expect(removedP.attr('data-original-line')).toBe('1');
+    expect(removedP.attr('data-source-line')).toBeUndefined();
+  });
+
+  test('ignores shifted data-source-line on unchanged blocks below an insertion', () => {
+    const oldHtml = [
+      '<h1 data-source-line="1">Title</h1>',
+      '<p data-source-line="3">Unchanged paragraph</p>',
+    ].join('\n');
+
+    const newHtml = [
+      '<h1 data-source-line="1">Title</h1>',
+      '<p data-source-line="3">Inserted paragraph</p>',
+      '<p data-source-line="5">Unchanged paragraph</p>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    const paragraphs = $('p');
+    expect(paragraphs).toHaveLength(2);
+
+    expect(paragraphs.eq(0).text()).toBe('Inserted paragraph');
+    expect(paragraphs.eq(0).hasClass('mpe-diff-added')).toBe(true);
+    expect(paragraphs.eq(0).attr('data-source-line')).toBe('3');
+
+    expect(paragraphs.eq(1).text()).toBe('Unchanged paragraph');
+    expect(paragraphs.eq(1).hasClass('mpe-diff-block')).toBe(false);
+    expect(paragraphs.eq(1).attr('data-source-line')).toBe('5');
+  });
+
+  test('relocates nested data-source-line to data-original-line on removed blocks', () => {
+    const oldHtml = [
+      '<div data-source-line="1"><p data-source-line="2">Deleted block</p></div>',
+      '<p data-source-line="4">Kept</p>',
+    ].join('\n');
+    const newHtml = '<p data-source-line="1">Kept</p>';
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    const removedDiv = $('.mpe-diff-removed');
+    expect(removedDiv).toHaveLength(1);
+    expect(removedDiv.attr('data-diff-side')).toBe('original');
+    expect(removedDiv.attr('data-original-line')).toBe('1');
+    expect(removedDiv.attr('data-source-line')).toBeUndefined();
+    expect(removedDiv.find('p').attr('data-original-line')).toBe('2');
+    expect(removedDiv.find('[data-source-line]')).toHaveLength(0);
+  });
+
+  test('renders inline word diffs inside modified prose while keeping inline tags valid', () => {
+    const oldHtml =
+      '<p data-source-line="1">Hello <code>oldName</code> world today</p>';
+    const newHtml =
+      '<p data-source-line="1">Hello <code>newName</code> world tomorrow</p>';
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    const p = $('p');
+    expect(p.hasClass('mpe-diff-modified')).toBe(true);
+    expect(p.attr('data-diff-side')).toBe('modified');
+    expect(p.attr('data-source-line')).toBe('1');
+
+    expect(p.find('del.mpe-diff-del').text()).toContain('oldName');
+    expect(p.find('ins.mpe-diff-ins').text()).toContain('newName');
+    expect(p.find('del.mpe-diff-del').text()).toContain('today');
+    expect(p.find('ins.mpe-diff-ins').text()).toContain('tomorrow');
+    expect(p.find('code').text()).toBe('newName');
+  });
+
+  test('diffs list items inside matching ul containers', () => {
+    const oldHtml = [
+      '<ul data-source-line="1">',
+      '<li data-source-line="1">First item</li>',
+      '<li data-source-line="2">Removed item</li>',
+      '<li data-source-line="3">Third item old</li>',
+      '</ul>',
+    ].join('\n');
+
+    const newHtml = [
+      '<ul data-source-line="1">',
+      '<li data-source-line="1">First item</li>',
+      '<li data-source-line="2">Third item new</li>',
+      '<li data-source-line="3">Added item</li>',
+      '</ul>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    expect($('ul')).toHaveLength(1);
+    const items = $('ul > li');
+    expect(items).toHaveLength(4);
+
+    expect(items.eq(0).hasClass('mpe-diff-block')).toBe(false);
+    expect(items.eq(1).hasClass('mpe-diff-removed')).toBe(true);
+    expect(items.eq(1).attr('data-original-line')).toBe('2');
+    expect(items.eq(1).attr('data-source-line')).toBeUndefined();
+
+    expect(items.eq(2).hasClass('mpe-diff-modified')).toBe(true);
+    expect(items.eq(2).find('del.mpe-diff-del').text()).toContain('old');
+    expect(items.eq(2).find('ins.mpe-diff-ins').text()).toContain('new');
+
+    expect(items.eq(3).hasClass('mpe-diff-added')).toBe(true);
+    expect(items.eq(3).attr('data-source-line')).toBe('3');
+  });
+
+  test('keeps atomic blocks and tag changes paired without corrupting markup', () => {
+    const oldAtomic = [
+      '<pre data-source-line="1"><code>const a = 1;</code></pre>',
+      '<h2 data-source-line="5">Old Heading</h2>',
+    ].join('\n');
+    const newAtomic = [
+      '<pre data-source-line="1"><code>const a = 2;</code></pre>',
+      '<p data-source-line="5">Converted paragraph</p>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldAtomic, newAtomic), null, false);
+    const pres = $('pre');
+    expect(pres).toHaveLength(2);
+    expect(pres.eq(0).hasClass('mpe-diff-removed')).toBe(true);
+    expect(pres.eq(0).attr('data-original-line')).toBe('1');
+    expect(pres.eq(1).hasClass('mpe-diff-added')).toBe(true);
+    expect(pres.eq(1).attr('data-source-line')).toBe('1');
+
+    expect($('h2.mpe-diff-removed').text()).toBe('Old Heading');
+    expect($('p.mpe-diff-added').text()).toBe('Converted paragraph');
+  });
+
+  test('works with real HTML rendered by MarkdownEngine.parseMD', async () => {
+    const tmpDir = mkdirSync({ prefix: 'xnote-diff-html-' });
+    const filePath = path.join(tmpDir, 'note.md');
+
+    const oldMd = [
+      '# Project Notes',
+      '',
+      'Initial summary with old wording.',
+      '',
+      '- Keep item',
+      '- Drop item',
+      '',
+      '```ts',
+      'const x = 1;',
+      '```',
+      '',
+      '$$a^2 + b^2 = c^2$$',
+      '',
+    ].join('\n');
+
+    const newMd = [
+      '# Project Notes',
+      '',
+      'Initial summary with updated wording.',
+      '',
+      'A newly added paragraph.',
+      '',
+      '- Keep item',
+      '- Added item',
+      '',
+      '```ts',
+      'const x = 2;',
+      '```',
+      '',
+      '$$a^2 + b^2 = c^2$$',
+      '',
+    ].join('\n');
+
+    fs.writeFileSync(filePath, newMd);
+    const notebook = await Notebook.init({
+      notebookPath: tmpDir,
+      config: {
+        markdownParser: 'markdown-it',
+        markdownYoBinaryPath: '',
+      },
+    });
+    const engine = new MarkdownEngine({ notebook, filePath });
+
+    const oldParsed = await engine.parseMD(oldMd, {
+      isForPreview: true,
+      useRelativeFilePath: false,
+      hideFrontMatter: false,
+    });
+    const newParsed = await engine.parseMD(newMd, {
+      isForPreview: true,
+      useRelativeFilePath: false,
+      hideFrontMatter: false,
+    });
+
+    const diffHtml = diffRenderedHtml(oldParsed.html, newParsed.html);
+    const $ = cheerio.load(diffHtml, null, false);
+
+    // Heading and trailing math remained equal (math shifted down in lines).
+    expect($('h1').hasClass('mpe-diff-block')).toBe(false);
+    expect($('.katex-display').length).toBeGreaterThanOrEqual(1);
+    expect($('.mpe-diff-removed .katex-display')).toHaveLength(0);
+
+    // Modified summary paragraph has inline del/ins.
+    expect($('p.mpe-diff-modified del.mpe-diff-del').text()).toContain('old');
+    expect($('p.mpe-diff-modified ins.mpe-diff-ins').text()).toContain(
+      'updated',
+    );
+
+    // Added paragraph and list changes are marked.
+    expect($('p.mpe-diff-added').text()).toContain('A newly added paragraph.');
+    expect($('li.mpe-diff-removed').text()).toContain('Drop item');
+    expect($('li.mpe-diff-added').text()).toContain('Added item');
+
+    // Changed code block stays atomic (paired removed + added).
+    expect($('.mpe-diff-removed')).toHaveLength(2); // Drop item + old code block
+    expect($('.mpe-diff-added').length).toBeGreaterThanOrEqual(3); // new paragraph + Added item + new code block
+  });
+});

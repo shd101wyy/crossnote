@@ -1,0 +1,796 @@
+import {
+  cleanupSemantic,
+  DIFF_DELETE,
+  DIFF_EQUAL,
+  DIFF_INSERT,
+  makeDiff,
+} from '@sanity/diff-match-patch';
+import * as cheerio from 'cheerio';
+import type { CheerioAPI } from 'cheerio';
+import type { AnyNode, Element, Text } from 'domhandler';
+
+const ATOMIC_BLOCK_TAGS = new Set([
+  'pre',
+  'table',
+  'hr',
+  'img',
+  'figure',
+  'svg',
+  'math',
+  'iframe',
+  'script',
+  'style',
+]);
+
+const ATOMIC_DESCENDANT_SELECTOR = [
+  'pre',
+  'table',
+  'svg',
+  'math',
+  'iframe',
+  'img',
+  'script',
+  'style',
+  '.katex',
+  '.katex-display',
+  '.mermaid',
+  '.pele',
+  '.code-chunk',
+].join(', ');
+
+const LIST_TAGS = new Set(['ul', 'ol']);
+const PROSE_TAGS = new Set([
+  'p',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'blockquote',
+]);
+
+const LINE_ATTR = 'data-source-line';
+const LINES_ATTR = 'data-source-lines';
+const ORIGINAL_LINE_ATTR = 'data-original-line';
+const ORIGINAL_LINES_ATTR = 'data-original-lines';
+
+const MIN_PROSE_SIMILARITY = 0.45;
+const MIN_MULTIWORD_PROSE_SIMILARITY = 0.3;
+
+type DiffOpType = 'equal' | 'delete' | 'insert';
+
+interface DiffRun<T> {
+  type: DiffOpType;
+  items: T[];
+}
+
+interface TopLevelEntry {
+  node: AnyNode;
+  tagName: string;
+  signature: string;
+  html: string;
+}
+
+/**
+ * Encode unique keys into distinct non-surrogate BMP characters for
+ * `@sanity/diff-match-patch`. Returns `null` if the alphabet overflows.
+ */
+function encodeKeys(
+  keysA: string[],
+  keysB: string[],
+): {
+  encodedA: string;
+  encodedB: string;
+  reverseMap: Map<string, string>;
+} | null {
+  const keyToChar = new Map<string, string>();
+  const reverseMap = new Map<string, string>();
+  let nextCode = 0x0100;
+
+  const allocChar = (key: string): string | null => {
+    const existing = keyToChar.get(key);
+    if (existing !== undefined) {
+      return existing;
+    }
+    if (nextCode === 0xd800) {
+      nextCode = 0xe000;
+    }
+    if (nextCode > 0xfffd) {
+      return null;
+    }
+    const ch = String.fromCharCode(nextCode);
+    nextCode += 1;
+    keyToChar.set(key, ch);
+    reverseMap.set(ch, key);
+    return ch;
+  };
+
+  let encodedA = '';
+  for (const key of keysA) {
+    const ch = allocChar(key);
+    if (ch === null) {
+      return null;
+    }
+    encodedA += ch;
+  }
+
+  let encodedB = '';
+  for (const key of keysB) {
+    const ch = allocChar(key);
+    if (ch === null) {
+      return null;
+    }
+    encodedB += ch;
+  }
+
+  return { encodedA, encodedB, reverseMap };
+}
+
+/**
+ * Diff two item sequences using `@sanity/diff-match-patch` over token keys.
+ */
+function diffSequence<T>(
+  itemsA: T[],
+  itemsB: T[],
+  getKey: (item: T) => string,
+): DiffRun<T>[] {
+  if (itemsA.length === 0 && itemsB.length === 0) {
+    return [];
+  }
+  if (itemsA.length === 0) {
+    return [{ type: 'insert', items: [...itemsB] }];
+  }
+  if (itemsB.length === 0) {
+    return [{ type: 'delete', items: [...itemsA] }];
+  }
+
+  const keysA = itemsA.map(getKey);
+  const keysB = itemsB.map(getKey);
+  const encoded = encodeKeys(keysA, keysB);
+
+  if (!encoded) {
+    // Fallback for extraordinarily huge documents (> 63k unique items):
+    // emit deleted sequence followed by inserted sequence safely.
+    return [
+      { type: 'delete', items: [...itemsA] },
+      { type: 'insert', items: [...itemsB] },
+    ];
+  }
+
+  const rawDiffs = cleanupSemantic(
+    makeDiff(encoded.encodedA, encoded.encodedB, { checkLines: false }),
+  );
+
+  const runs: DiffRun<T>[] = [];
+  let indexA = 0;
+  let indexB = 0;
+
+  for (const [op, chunk] of rawDiffs) {
+    const count = chunk.length;
+    if (count === 0) {
+      continue;
+    }
+    if (op === DIFF_EQUAL) {
+      const items = itemsB.slice(indexB, indexB + count);
+      indexA += count;
+      indexB += count;
+      runs.push({ type: 'equal', items });
+    } else if (op === DIFF_DELETE) {
+      const items = itemsA.slice(indexA, indexA + count);
+      indexA += count;
+      runs.push({ type: 'delete', items });
+    } else if (op === DIFF_INSERT) {
+      const items = itemsB.slice(indexB, indexB + count);
+      indexB += count;
+      runs.push({ type: 'insert', items });
+    }
+  }
+
+  return runs;
+}
+
+function isElementNode(node: AnyNode): node is Element {
+  return node.type === 'tag' || node.type === 'script' || node.type === 'style';
+}
+
+function isTextNode(node: AnyNode): node is Text {
+  return node.type === 'text';
+}
+
+function addClassToElement(
+  $el: cheerio.Cheerio<Element>,
+  classNames: string,
+): void {
+  $el.addClass(classNames);
+}
+
+/**
+ * Move `data-source-line` / `data-source-lines` to `data-original-line` /
+ * `data-original-lines` recursively so removed blocks never interfere with
+ * modified-side scroll/line mapping.
+ */
+function relocateSourceLineAttributes(
+  $: CheerioAPI,
+  $root: cheerio.Cheerio<Element>,
+): void {
+  const relocateOn = (el: Element): void => {
+    const $el = $(el);
+    const line = $el.attr(LINE_ATTR);
+    if (line !== undefined) {
+      $el.attr(ORIGINAL_LINE_ATTR, line);
+      $el.removeAttr(LINE_ATTR);
+    }
+    const lines = $el.attr(LINES_ATTR);
+    if (lines !== undefined) {
+      $el.attr(ORIGINAL_LINES_ATTR, lines);
+      $el.removeAttr(LINES_ATTR);
+    }
+  };
+
+  $root.each((_, el: Element) => {
+    relocateOn(el);
+  });
+  $root.find(`[${LINE_ATTR}], [${LINES_ATTR}]`).each((_, el: Element) => {
+    relocateOn(el);
+  });
+}
+
+function markAsRemovedHtml(html: string): string {
+  const $ = cheerio.load(html, null, false);
+  const $roots = $.root().children();
+  if ($roots.length > 0) {
+    $roots.each((_, el: Element) => {
+      const $el = $(el);
+      addClassToElement($el, 'mpe-diff-block mpe-diff-removed');
+      $el.attr('data-diff-side', 'original');
+      relocateSourceLineAttributes($, $el);
+    });
+    return $.html();
+  }
+  const $wrapper = $(
+    '<span class="mpe-diff-block mpe-diff-removed" data-diff-side="original"></span>',
+  );
+  $wrapper.text($.root().text());
+  return $.html($wrapper);
+}
+
+function markAsAddedHtml(html: string): string {
+  const $ = cheerio.load(html, null, false);
+  const $roots = $.root().children();
+  if ($roots.length > 0) {
+    $roots.each((_, el: Element) => {
+      const $el = $(el);
+      addClassToElement($el, 'mpe-diff-block mpe-diff-added');
+      $el.attr('data-diff-side', 'modified');
+    });
+    return $.html();
+  }
+  const $wrapper = $(
+    '<span class="mpe-diff-block mpe-diff-added" data-diff-side="modified"></span>',
+  );
+  $wrapper.text($.root().text());
+  return $.html($wrapper);
+}
+
+/**
+ * Strip `data-source-line*` from a cloned element so unchanged blocks whose
+ * line numbers shifted below an insertion still compare equal.
+ */
+function computeSignature($: CheerioAPI, node: AnyNode): string {
+  const $clone = $(node).clone();
+  if (isElementNode(node)) {
+    const $el = $clone as cheerio.Cheerio<Element>;
+    $el.removeAttr(LINE_ATTR);
+    $el.removeAttr(LINES_ATTR);
+    $el.find(`[${LINE_ATTR}], [${LINES_ATTR}]`).each((_, desc: Element) => {
+      $(desc).removeAttr(LINE_ATTR);
+      $(desc).removeAttr(LINES_ATTR);
+    });
+  }
+  return $.html($clone);
+}
+
+function extractEntries(html: string): TopLevelEntry[] {
+  if (!html) {
+    return [];
+  }
+  const $ = cheerio.load(html, null, false);
+  const entries: TopLevelEntry[] = [];
+
+  for (const node of $.root().contents().toArray()) {
+    if (isTextNode(node)) {
+      if (!node.data.trim()) {
+        continue;
+      }
+      const wrapped = cheerio.load('<span></span>', null, false);
+      wrapped('span').text(node.data);
+      const spanHtml = wrapped.html();
+      entries.push({
+        node,
+        tagName: 'span',
+        signature: spanHtml,
+        html: spanHtml,
+      });
+      continue;
+    }
+
+    if (!isElementNode(node)) {
+      continue;
+    }
+
+    entries.push({
+      node,
+      tagName: node.tagName.toLowerCase(),
+      signature: computeSignature($, node),
+      html: $.html(node),
+    });
+  }
+
+  return entries;
+}
+
+function isAtomicBlock(entry: TopLevelEntry): boolean {
+  if (ATOMIC_BLOCK_TAGS.has(entry.tagName)) {
+    return true;
+  }
+  const $ = cheerio.load(entry.html, null, false);
+  const $root = $.root().children().first();
+  if (
+    $root.hasClass('mermaid') ||
+    $root.hasClass('pele') ||
+    $root.hasClass('code-chunk')
+  ) {
+    return true;
+  }
+  if ($root.hasClass('katex-display')) {
+    return true;
+  }
+  return $root.find(ATOMIC_DESCENDANT_SELECTOR).length > 0;
+}
+
+function tokenizeWords(text: string): string[] {
+  return text.match(/\s+|\S+/g) ?? [];
+}
+
+function computeWordStats(
+  textA: string,
+  textB: string,
+): { similarity: number; intersection: number } {
+  const wordsA = new Set(
+    tokenizeWords(textA)
+      .map((w: string) => w.trim().toLowerCase())
+      .filter((w: string) => w.length > 0),
+  );
+  const wordsB = new Set(
+    tokenizeWords(textB)
+      .map((w: string) => w.trim().toLowerCase())
+      .filter((w: string) => w.length > 0),
+  );
+  if (wordsA.size === 0 && wordsB.size === 0) {
+    return { similarity: 1, intersection: 0 };
+  }
+  if (wordsA.size === 0 || wordsB.size === 0) {
+    return { similarity: 0, intersection: 0 };
+  }
+  let intersection = 0;
+  for (const w of wordsA) {
+    if (wordsB.has(w)) {
+      intersection += 1;
+    }
+  }
+  const union = wordsA.size + wordsB.size - intersection;
+  return {
+    similarity: union === 0 ? 0 : intersection / union,
+    intersection,
+  };
+}
+
+function collectTextNodes(root: Element): Text[] {
+  const result: Text[] = [];
+  const visit = (node: AnyNode): void => {
+    if (isTextNode(node)) {
+      result.push(node);
+      return;
+    }
+    if (isElementNode(node)) {
+      for (const child of node.children) {
+        visit(child);
+      }
+    }
+  };
+  visit(root);
+  return result;
+}
+
+interface TextSegment {
+  type: DiffOpType;
+  text: string;
+}
+
+function diffWordsToSegments(
+  originalText: string,
+  modifiedText: string,
+): TextSegment[] {
+  const tokensA = tokenizeWords(originalText);
+  const tokensB = tokenizeWords(modifiedText);
+  const runs = diffSequence(tokensA, tokensB, (token: string) => token);
+
+  const segments: TextSegment[] = [];
+  for (const run of runs) {
+    const joined = run.items.join('');
+    if (!joined) {
+      continue;
+    }
+    const prev = segments[segments.length - 1];
+    if (prev && prev.type === run.type) {
+      prev.text += joined;
+    } else {
+      segments.push({ type: run.type, text: joined });
+    }
+  }
+  return segments;
+}
+
+/**
+ * Project word-level `DELETE` / `INSERT` / `EQUAL` segments onto the `modified`
+ * element's DOM text nodes so existing inline tags (`<strong>`, `<a>`, `<code>`)
+ * stay balanced and valid.
+ */
+function applyInlineDiffToModifiedElement(
+  originalHtml: string,
+  modifiedHtml: string,
+): string {
+  const $orig = cheerio.load(originalHtml, null, false);
+  const $mod = cheerio.load(modifiedHtml, null, false);
+  const origRoot = $orig.root().children().first();
+  const modRoot = $mod.root().children().first();
+
+  const origEl = origRoot.get(0);
+  const modEl = modRoot.get(0);
+  if (!origEl || !modEl) {
+    return `${markAsRemovedHtml(originalHtml)}\n${markAsAddedHtml(modifiedHtml)}`;
+  }
+
+  const origText = origRoot.text();
+  const modTextNodes = collectTextNodes(modEl);
+  const modText = modTextNodes.map((n: Text) => n.data).join('');
+
+  // If the block has no text at all, fall back to removed + added.
+  if (!origText && !modText) {
+    return `${markAsRemovedHtml(originalHtml)}\n${markAsAddedHtml(modifiedHtml)}`;
+  }
+
+  const segments = diffWordsToSegments(origText, modText);
+  let segIndex = 0;
+  let segOffset = 0;
+
+  const createDelHtml = (text: string): string => {
+    const $del = $mod('<del class="mpe-diff-del"></del>');
+    $del.text(text);
+    return $mod.html($del);
+  };
+
+  const createInsHtml = (text: string): string => {
+    const $ins = $mod('<ins class="mpe-diff-ins"></ins>');
+    $ins.text(text);
+    return $mod.html($ins);
+  };
+
+  const findLeadingInlineWrapper = (node: AnyNode): Element | null => {
+    let cur: AnyNode | null = node;
+    while (cur && cur.parent && cur.parent !== modEl && !cur.prev) {
+      cur = cur.parent;
+    }
+    if (cur && cur !== node && cur.parent === modEl && isElementNode(cur)) {
+      return cur;
+    }
+    return null;
+  };
+
+  for (const textNode of modTextNodes) {
+    const nodeLen = textNode.data.length;
+    let consumed = 0;
+    let replacementHtml = '';
+
+    // Flush any leading deletes that precede this node. If the text node sits
+    // at the start of an inline wrapper (e.g. `<code>`), place `<del>` before
+    // the wrapper instead of inside it.
+    const leadingWrapper = findLeadingInlineWrapper(textNode);
+    while (segIndex < segments.length && segments[segIndex].type === 'delete') {
+      const delHtml = createDelHtml(segments[segIndex].text);
+      if (leadingWrapper) {
+        $mod(leadingWrapper).before(delHtml);
+      } else {
+        replacementHtml += delHtml;
+      }
+      segIndex += 1;
+      segOffset = 0;
+    }
+
+    while (consumed < nodeLen && segIndex < segments.length) {
+      const seg = segments[segIndex];
+      if (seg.type === 'delete') {
+        replacementHtml += createDelHtml(seg.text);
+        segIndex += 1;
+        segOffset = 0;
+        continue;
+      }
+
+      const remainingInNode = nodeLen - consumed;
+      const remainingInSeg = seg.text.length - segOffset;
+      const take = Math.min(remainingInNode, remainingInSeg);
+      const slice = seg.text.slice(segOffset, segOffset + take);
+
+      if (seg.type === 'equal') {
+        replacementHtml += $mod('<span></span>').text(slice).html() ?? '';
+      } else {
+        replacementHtml += createInsHtml(slice);
+      }
+
+      consumed += take;
+      segOffset += take;
+      if (segOffset >= seg.text.length) {
+        segIndex += 1;
+        segOffset = 0;
+      }
+    }
+
+    $mod(textNode).replaceWith(replacementHtml);
+  }
+
+  // Append any trailing deletes after the last text node.
+  let trailingDel = '';
+  while (segIndex < segments.length) {
+    const seg = segments[segIndex];
+    if (seg.type === 'delete') {
+      trailingDel += createDelHtml(seg.text);
+    }
+    segIndex += 1;
+  }
+  if (trailingDel) {
+    modRoot.append(trailingDel);
+  }
+
+  addClassToElement(modRoot, 'mpe-diff-block mpe-diff-modified');
+  modRoot.attr('data-diff-side', 'modified');
+  return $mod.html();
+}
+
+function extractTextFromHtml(html: string): string {
+  return cheerio.load(html, null, false).root().text();
+}
+
+function getPairScore(orig: TopLevelEntry, mod: TopLevelEntry): number {
+  if (LIST_TAGS.has(orig.tagName) && orig.tagName === mod.tagName) {
+    const { similarity } = computeWordStats(
+      extractTextFromHtml(orig.html),
+      extractTextFromHtml(mod.html),
+    );
+    return 0.5 + similarity * 0.5;
+  }
+  if (!areEntriesPairableForInlineDiff(orig, mod)) {
+    return 0;
+  }
+  const { similarity } = computeWordStats(
+    extractTextFromHtml(orig.html),
+    extractTextFromHtml(mod.html),
+  );
+  return Math.max(similarity, 0.01);
+}
+
+function areEntriesPairableForInlineDiff(
+  orig: TopLevelEntry,
+  mod: TopLevelEntry,
+): boolean {
+  if (isAtomicBlock(orig) || isAtomicBlock(mod)) {
+    return false;
+  }
+  if (orig.tagName !== mod.tagName) {
+    return false;
+  }
+  if (!PROSE_TAGS.has(orig.tagName) && orig.tagName !== 'li') {
+    return false;
+  }
+  // For `blockquote`, only inline-diff if it doesn't contain multiple nested blocks.
+  if (orig.tagName === 'blockquote') {
+    const $o = cheerio.load(orig.html, null, false);
+    const $m = cheerio.load(mod.html, null, false);
+    if (
+      $o('blockquote').children().length > 1 ||
+      $m('blockquote').children().length > 1
+    ) {
+      return false;
+    }
+  }
+  const { similarity, intersection } = computeWordStats(
+    extractTextFromHtml(orig.html),
+    extractTextFromHtml(mod.html),
+  );
+  return (
+    similarity >= MIN_PROSE_SIMILARITY ||
+    (intersection >= 2 && similarity >= MIN_MULTIWORD_PROSE_SIMILARITY)
+  );
+}
+
+function diffListContainers(
+  originalHtml: string,
+  modifiedHtml: string,
+): string {
+  const $orig = cheerio.load(originalHtml, null, false);
+  const $mod = cheerio.load(modifiedHtml, null, false);
+  const origList = $orig.root().children().first();
+  const modList = $mod.root().children().first();
+
+  const origItems = extractEntries(origList.html() ?? '');
+  const modItems = extractEntries(modList.html() ?? '');
+
+  // Only align item-by-item if both containers consist of `<li>` entries.
+  const allLi =
+    origItems.every((item: TopLevelEntry) => item.tagName === 'li') &&
+    modItems.every((item: TopLevelEntry) => item.tagName === 'li');
+
+  if (!allLi) {
+    return `${markAsRemovedHtml(originalHtml)}\n${markAsAddedHtml(modifiedHtml)}`;
+  }
+
+  const innerHtml = diffEntrySequences(origItems, modItems);
+  modList.html(innerHtml);
+  addClassToElement(modList, 'mpe-diff-block mpe-diff-modified');
+  modList.attr('data-diff-side', 'modified');
+  return $mod.html();
+}
+
+function emitModifiedPair(orig: TopLevelEntry, mod: TopLevelEntry): string {
+  if (LIST_TAGS.has(orig.tagName) && orig.tagName === mod.tagName) {
+    return diffListContainers(orig.html, mod.html);
+  }
+  if (areEntriesPairableForInlineDiff(orig, mod)) {
+    return applyInlineDiffToModifiedElement(orig.html, mod.html);
+  }
+  return `${markAsRemovedHtml(orig.html)}\n${markAsAddedHtml(mod.html)}`;
+}
+
+function emitDeleteInsertPair(
+  deleted: TopLevelEntry[],
+  inserted: TopLevelEntry[],
+): string[] {
+  const dLen = deleted.length;
+  const iLen = inserted.length;
+
+  if (dLen === 1 && iLen === 1) {
+    return [emitModifiedPair(deleted[0], inserted[0])];
+  }
+
+  // Optimal order-preserving alignment maximizing total similarity over
+  // pairable blocks (bounded to avoid quadratic blowup on giant runs).
+  if (dLen * iLen <= 4000) {
+    const scores: number[][] = Array.from({ length: dLen }, () =>
+      new Array<number>(iLen).fill(0),
+    );
+    for (let d = 0; d < dLen; d += 1) {
+      for (let i = 0; i < iLen; i += 1) {
+        scores[d][i] = getPairScore(deleted[d], inserted[i]);
+      }
+    }
+
+    const dp: number[][] = Array.from({ length: dLen + 1 }, () =>
+      new Array<number>(iLen + 1).fill(0),
+    );
+    for (let d = dLen - 1; d >= 0; d -= 1) {
+      for (let i = iLen - 1; i >= 0; i -= 1) {
+        let best = Math.max(dp[d + 1][i], dp[d][i + 1]);
+        if (scores[d][i] > 0) {
+          best = Math.max(best, scores[d][i] + dp[d + 1][i + 1]);
+        }
+        dp[d][i] = best;
+      }
+    }
+
+    const output: string[] = [];
+    let d = 0;
+    let i = 0;
+    while (d < dLen && i < iLen) {
+      const score = scores[d][i];
+      if (score > 0 && dp[d][i] === score + dp[d + 1][i + 1]) {
+        output.push(emitModifiedPair(deleted[d], inserted[i]));
+        d += 1;
+        i += 1;
+      } else if (dp[d + 1][i] >= dp[d][i + 1]) {
+        output.push(markAsRemovedHtml(deleted[d].html));
+        d += 1;
+      } else {
+        output.push(markAsAddedHtml(inserted[i].html));
+        i += 1;
+      }
+    }
+    while (d < dLen) {
+      output.push(markAsRemovedHtml(deleted[d].html));
+      d += 1;
+    }
+    while (i < iLen) {
+      output.push(markAsAddedHtml(inserted[i].html));
+      i += 1;
+    }
+    return output;
+  }
+
+  return [
+    ...deleted.map((item: TopLevelEntry) => markAsRemovedHtml(item.html)),
+    ...inserted.map((item: TopLevelEntry) => markAsAddedHtml(item.html)),
+  ];
+}
+
+function diffEntrySequences(
+  originalEntries: TopLevelEntry[],
+  modifiedEntries: TopLevelEntry[],
+): string {
+  const runs = diffSequence(
+    originalEntries,
+    modifiedEntries,
+    (entry: TopLevelEntry) => entry.signature,
+  );
+
+  const chunks: string[] = [];
+  for (let idx = 0; idx < runs.length; idx += 1) {
+    const run = runs[idx];
+    if (run.type === 'equal') {
+      for (const item of run.items) {
+        chunks.push(item.html);
+      }
+      continue;
+    }
+
+    if (run.type === 'delete') {
+      const next = runs[idx + 1];
+      if (next && next.type === 'insert') {
+        chunks.push(...emitDeleteInsertPair(run.items, next.items));
+        idx += 1;
+      } else {
+        for (const item of run.items) {
+          chunks.push(markAsRemovedHtml(item.html));
+        }
+      }
+      continue;
+    }
+
+    for (const item of run.items) {
+      chunks.push(markAsAddedHtml(item.html));
+    }
+  }
+
+  return chunks.join('\n');
+}
+
+/**
+ * Diff two rendered HTML fragments at the block and inline prose level,
+ * preserving `modified` `data-source-line` attributes and relocating
+ * `data-source-line` on removed `original` blocks to `data-original-line`.
+ */
+export function diffRenderedHtml(
+  originalHtml: string,
+  modifiedHtml: string,
+): string {
+  if (originalHtml === modifiedHtml) {
+    return modifiedHtml;
+  }
+
+  const originalEntries = extractEntries(originalHtml);
+  const modifiedEntries = extractEntries(modifiedHtml);
+
+  if (originalEntries.length === 0 && modifiedEntries.length === 0) {
+    return '';
+  }
+  if (originalEntries.length === 0) {
+    return modifiedEntries
+      .map((entry: TopLevelEntry) => markAsAddedHtml(entry.html))
+      .join('\n');
+  }
+  if (modifiedEntries.length === 0) {
+    return originalEntries
+      .map((entry: TopLevelEntry) => markAsRemovedHtml(entry.html))
+      .join('\n');
+  }
+
+  return diffEntrySequences(originalEntries, modifiedEntries);
+}
