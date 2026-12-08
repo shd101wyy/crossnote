@@ -147,6 +147,56 @@ describe('diffRenderedHtml', () => {
     expect($('p.mpe-diff-added').text()).toBe('Converted paragraph');
   });
 
+  test('preserves an unchanged atomic block sandwiched between edited blocks', () => {
+    const oldHtml = [
+      '<p>Alpha one</p>',
+      '<p>Alpha two</p>',
+      '<pre><code>UNCHANGED CODE</code></pre>',
+      '<p>Beta one</p>',
+      '<p>Beta two</p>',
+    ].join('\n');
+    const newHtml = [
+      '<p>Gamma one</p>',
+      '<p>Gamma two</p>',
+      '<pre><code>UNCHANGED CODE</code></pre>',
+      '<p>Delta one</p>',
+      '<p>Delta two</p>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    const pres = $('pre');
+    expect(pres).toHaveLength(1);
+    expect(pres.text()).toBe('UNCHANGED CODE');
+    expect(pres.hasClass('mpe-diff-block')).toBe(false);
+    expect(pres.hasClass('mpe-diff-removed')).toBe(false);
+    expect(pres.hasClass('mpe-diff-added')).toBe(false);
+  });
+
+  test('preserves an unchanged paragraph sandwiched between edited blocks', () => {
+    const oldHtml = [
+      '<p>Alpha one</p>',
+      '<p>Alpha two</p>',
+      '<p>Unchanged middle paragraph</p>',
+      '<p>Beta one</p>',
+      '<p>Beta two</p>',
+    ].join('\n');
+    const newHtml = [
+      '<p>Gamma one</p>',
+      '<p>Gamma two</p>',
+      '<p>Unchanged middle paragraph</p>',
+      '<p>Delta one</p>',
+      '<p>Delta two</p>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    const middle = $('p').filter(
+      (_, el) => $(el).text() === 'Unchanged middle paragraph',
+    );
+    expect(middle).toHaveLength(1);
+    expect(middle.hasClass('mpe-diff-block')).toBe(false);
+    expect(middle.hasClass('mpe-diff-modified')).toBe(false);
+  });
+
   test('works with real HTML rendered by MarkdownEngine.parseMD', async () => {
     const tmpDir = mkdirSync({ prefix: 'xnote-diff-html-' });
     const filePath = path.join(tmpDir, 'note.md');

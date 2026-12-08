@@ -130,6 +130,7 @@ function diffSequence<T>(
   itemsA: T[],
   itemsB: T[],
   getKey: (item: T) => string,
+  semanticCleanup: boolean = false,
 ): DiffRun<T>[] {
   if (itemsA.length === 0 && itemsB.length === 0) {
     return [];
@@ -154,9 +155,10 @@ function diffSequence<T>(
     ];
   }
 
-  const rawDiffs = cleanupSemantic(
-    makeDiff(encoded.encodedA, encoded.encodedB, { checkLines: false }),
-  );
+  const diffs = makeDiff(encoded.encodedA, encoded.encodedB, {
+    checkLines: false,
+  });
+  const rawDiffs = semanticCleanup ? cleanupSemantic(diffs) : diffs;
 
   const runs: DiffRun<T>[] = [];
   let indexA = 0;
@@ -389,7 +391,7 @@ function diffWordsToSegments(
 ): TextSegment[] {
   const tokensA = tokenizeWords(originalText);
   const tokensB = tokenizeWords(modifiedText);
-  const runs = diffSequence(tokensA, tokensB, (token: string) => token);
+  const runs = diffSequence(tokensA, tokensB, (token: string) => token, true);
 
   const segments: TextSegment[] = [];
   for (const run of runs) {
