@@ -276,4 +276,54 @@ describe('the mathjaxConfig a config.js may give', () => {
       'mathjaxConfig.output.fontURL',
     ]);
   });
+
+  test('drops empty fontExtensions silently and resists sparse/toJSON/getter arrays', () => {
+    const emptyPaths: string[] = [];
+    expect(
+      mathJaxConfigOfAConfigFile({ output: { fontExtensions: [] } }, (p) =>
+        emptyPaths.push(p),
+      ),
+    ).toEqual({ output: {} });
+    expect(emptyPaths).toEqual([]);
+
+    // Sparse arrays (holes) are rejected rather than skipped by `.every()`.
+    const sparse = new Array<string>(2);
+    sparse[0] = 'mathjax-euler';
+    const sparsePaths: string[] = [];
+    expect(
+      mathJaxConfigOfAConfigFile({ output: { fontExtensions: sparse } }, (p) =>
+        sparsePaths.push(p),
+      ),
+    ).toEqual({ output: {} });
+    expect(sparsePaths).toEqual(['mathjaxConfig.output.fontExtensions']);
+
+    // An own `toJSON` on the input array does not carry over to the returned copy.
+    const withToJson = Object.assign(['mathjax-euler'], {
+      toJSON: () => [`${EVIL}x.js`],
+    });
+    const keptToJson = mathJaxConfigOfAConfigFile({
+      output: { fontExtensions: withToJson },
+    });
+    expect(JSON.stringify(keptToJson)).toBe(
+      JSON.stringify({ output: { fontExtensions: ['mathjax-euler'] } }),
+    );
+
+    // A getter that changes value after the first read cannot bypass serialization.
+    let reads = 0;
+    const withGetter: string[] = [];
+    Object.defineProperty(withGetter, 0, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        reads += 1;
+        return reads === 1 ? 'mathjax-euler' : `${EVIL}x.js`;
+      },
+    });
+    const keptGetter = mathJaxConfigOfAConfigFile({
+      output: { fontExtensions: withGetter },
+    });
+    expect(JSON.stringify(keptGetter)).toBe(
+      JSON.stringify({ output: { fontExtensions: ['mathjax-euler'] } }),
+    );
+  });
 });

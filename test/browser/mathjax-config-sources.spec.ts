@@ -133,7 +133,7 @@ for (const [name, given] of SOURCES) {
   });
 }
 
-test('from a config.js: an official MathJax 4 font loads only from @mathjax on jsDelivr even if loader/fontPath are set', async ({
+test('from a config.js: an official MathJax 4 font and fontExtension load only from @mathjax on jsDelivr even if loader/fontPath are set', async ({
   page,
 }) => {
   const cdnRequests: string[] = [];
@@ -146,6 +146,7 @@ test('from a config.js: an official MathJax 4 font loads only from @mathjax on j
     loader: { paths: { fonts: EVIL } },
     output: {
       font: 'mathjax-fira',
+      fontExtensions: ['mathjax-euler'],
       fontPath: `${EVIL}%%FONT%%`,
     },
     tex: MACRO,
@@ -161,6 +162,11 @@ test('from a config.js: an official MathJax 4 font loads only from @mathjax on j
   expect(cdnRequests).toContainEqual(
     expect.stringMatching(
       /^https:\/\/cdn\.jsdelivr\.net\/npm\/@mathjax\/mathjax-fira-font@[^/]+\/chtml\.js$/,
+    ),
+  );
+  expect(cdnRequests).toContainEqual(
+    expect.stringMatching(
+      /^https:\/\/cdn\.jsdelivr\.net\/npm\/@mathjax\/mathjax-euler-font-extension@[^/]+\/chtml\.js$/,
     ),
   );
 });

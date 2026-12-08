@@ -207,22 +207,35 @@ function isEmpty(value: unknown): boolean {
   );
 }
 
-function isAllowedFontOption(name: string, value: unknown): boolean {
+function sanitizedFontOption(
+  name: string,
+  value: unknown,
+): string | string[] | undefined {
   if (name === 'font') {
-    return typeof value === 'string' && MATHJAX_OFFICIAL_FONTS.has(value);
+    return typeof value === 'string' && MATHJAX_OFFICIAL_FONTS.has(value)
+      ? value
+      : undefined;
   }
-  if (name === 'fontExtensions') {
-    return (
-      Array.isArray(value) &&
-      value.length > 0 &&
-      value.every(
-        (entry) =>
-          typeof entry === 'string' &&
-          MATHJAX_OFFICIAL_FONT_EXTENSIONS.has(entry),
-      )
-    );
+  if (name === 'fontExtensions' && Array.isArray(value) && value.length > 0) {
+    // Read each index once into a fresh plain array so sparse holes, getters,
+    // or an own `toJSON` on the caller's array cannot survive validation.
+    const kept: string[] = [];
+    for (let i = 0; i < value.length; i += 1) {
+      if (!Object.prototype.hasOwnProperty.call(value, i)) {
+        return undefined;
+      }
+      const entry: unknown = value[i];
+      if (
+        typeof entry !== 'string' ||
+        !MATHJAX_OFFICIAL_FONT_EXTENSIONS.has(entry)
+      ) {
+        return undefined;
+      }
+      kept.push(entry);
+    }
+    return kept;
   }
-  return false;
+  return undefined;
 }
 
 function withoutKeysOfASource(
@@ -233,11 +246,15 @@ function withoutKeysOfASource(
 ): Record<string, unknown> {
   const kept: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(object)) {
-    if (
-      MATHJAX_KEYS_OF_A_SOURCE.has(name) &&
-      !(allowOfficialFonts && isAllowedFontOption(name, value))
-    ) {
-      drop(value, `${at}.${name}`, onDrop);
+    if (MATHJAX_KEYS_OF_A_SOURCE.has(name)) {
+      const allowed = allowOfficialFonts
+        ? sanitizedFontOption(name, value)
+        : undefined;
+      if (allowed !== undefined) {
+        kept[name] = allowed;
+      } else {
+        drop(value, `${at}.${name}`, onDrop);
+      }
     } else {
       kept[name] = value;
     }
