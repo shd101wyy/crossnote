@@ -161,6 +161,37 @@ const MATHJAX_KEYS_OF_A_SOURCE = new Set([
   'dynamicPrefix',
 ]);
 
+/** Sections whose top-level `font` / `fontExtensions` select an output font. */
+const MATHJAX_FONT_SECTIONS = new Set(['output', 'chtml', 'svg']);
+
+/**
+ * Official MathJax 4 fonts published under the `@mathjax` scope.
+ * With `loader` and `fontPath` stripped, MathJax resolves each bare name
+ * strictly under its built-in `@mathjax/<name>-font` CDN path.
+ */
+const MATHJAX_OFFICIAL_FONTS = new Set([
+  'mathjax-newcm',
+  'mathjax-asana',
+  'mathjax-bonum',
+  'mathjax-dejavu',
+  'mathjax-fira',
+  'mathjax-modern',
+  'mathjax-pagella',
+  'mathjax-schola',
+  'mathjax-stix2',
+  'mathjax-termes',
+  'mathjax-tex',
+]);
+
+/** Official MathJax 4 font extensions published under `@mathjax`. */
+const MATHJAX_OFFICIAL_FONT_EXTENSIONS = new Set([
+  'mathjax-euler',
+  'mathjax-bbm',
+  'mathjax-bboldx',
+  'mathjax-dsfont',
+  'mathjax-mhchem',
+]);
+
 /** The keys of `tex` whose own keys are names the user gives: of macros, of environments. */
 const MATHJAX_NAME_MAPS = new Set(['macros', 'environments', 'textMacros']);
 
@@ -176,15 +207,54 @@ function isEmpty(value: unknown): boolean {
   );
 }
 
+function sanitizedFontOption(
+  name: string,
+  value: unknown,
+): string | string[] | undefined {
+  if (name === 'font') {
+    return typeof value === 'string' && MATHJAX_OFFICIAL_FONTS.has(value)
+      ? value
+      : undefined;
+  }
+  if (name === 'fontExtensions' && Array.isArray(value) && value.length > 0) {
+    // Read each index once into a fresh plain array so sparse holes, getters,
+    // or an own `toJSON` on the caller's array cannot survive validation.
+    const kept: string[] = [];
+    for (let i = 0; i < value.length; i += 1) {
+      if (!Object.prototype.hasOwnProperty.call(value, i)) {
+        return undefined;
+      }
+      const entry: unknown = value[i];
+      if (
+        typeof entry !== 'string' ||
+        !MATHJAX_OFFICIAL_FONT_EXTENSIONS.has(entry)
+      ) {
+        return undefined;
+      }
+      kept.push(entry);
+    }
+    return kept;
+  }
+  return undefined;
+}
+
 function withoutKeysOfASource(
   object: Record<string, unknown>,
   at: string,
   onDrop: (path: string) => void,
+  allowOfficialFonts: boolean = false,
 ): Record<string, unknown> {
   const kept: Record<string, unknown> = {};
   for (const [name, value] of Object.entries(object)) {
     if (MATHJAX_KEYS_OF_A_SOURCE.has(name)) {
-      drop(value, `${at}.${name}`, onDrop);
+      const allowed = allowOfficialFonts
+        ? sanitizedFontOption(name, value)
+        : undefined;
+      if (allowed !== undefined) {
+        kept[name] = allowed;
+      } else {
+        drop(value, `${at}.${name}`, onDrop);
+      }
     } else {
       kept[name] = value;
     }
@@ -208,7 +278,10 @@ function drop(
  * The configuration of MathJax as a `config.js` may give it: the sections
  * that choose how math is drawn, without a key that says where MathJax gets
  * something from — at the top of a section, and in what a section holds
- * (`tex.autoload.packages`, `chtml.fontURL`). The macros and the
+ * (`tex.autoload.packages`, `chtml.fontURL`). Bare official MathJax 4 font
+ * names on `output`/`chtml`/`svg` (`font`, `fontExtensions`) are permitted
+ * because, with `loader` and `fontPath` removed, MathJax resolves them
+ * strictly under its built-in `@mathjax/` scope. The macros and the
  * environments are looked into by no one: their keys are the names the user
  * gave them, and a macro may well be called `font`.
  *
@@ -233,14 +306,19 @@ export function mathJaxConfigOfAConfigFile(
     }
     kept[section] = isPlainObject(value)
       ? Object.fromEntries(
-          Object.entries(withoutKeysOfASource(value, at, onDrop)).map(
-            ([name, held]) => [
-              name,
-              isPlainObject(held) && !MATHJAX_NAME_MAPS.has(name)
-                ? withoutKeysOfASource(held, `${at}.${name}`, onDrop)
-                : held,
-            ],
-          ),
+          Object.entries(
+            withoutKeysOfASource(
+              value,
+              at,
+              onDrop,
+              MATHJAX_FONT_SECTIONS.has(section),
+            ),
+          ).map(([name, held]) => [
+            name,
+            isPlainObject(held) && !MATHJAX_NAME_MAPS.has(name)
+              ? withoutKeysOfASource(held, `${at}.${name}`, onDrop)
+              : held,
+          ]),
         )
       : value;
   }

@@ -165,4 +165,165 @@ describe('the mathjaxConfig a config.js may give', () => {
       output: 'svg',
     });
   });
+
+  test.each([
+    'mathjax-newcm',
+    'mathjax-asana',
+    'mathjax-bonum',
+    'mathjax-dejavu',
+    'mathjax-fira',
+    'mathjax-modern',
+    'mathjax-pagella',
+    'mathjax-schola',
+    'mathjax-stix2',
+    'mathjax-termes',
+    'mathjax-tex',
+  ])('keeps official MathJax 4 font %s on output/chtml/svg', (font) => {
+    const paths: string[] = [];
+    const given = {
+      output: { font },
+      chtml: { font },
+      svg: { font },
+    };
+
+    const kept = mathJaxConfigOfAConfigFile(given, (path) => paths.push(path));
+
+    expect(kept).toEqual(given);
+    expect(paths).toEqual([]);
+  });
+
+  test('keeps official MathJax 4 font extensions on output/chtml/svg', () => {
+    const paths: string[] = [];
+    const given = {
+      output: { fontExtensions: ['mathjax-euler', 'mathjax-bbm'] },
+      chtml: { fontExtensions: ['mathjax-bboldx', 'mathjax-dsfont'] },
+      svg: { fontExtensions: ['mathjax-mhchem'] },
+    };
+
+    const kept = mathJaxConfigOfAConfigFile(given, (path) => paths.push(path));
+
+    expect(kept).toEqual(given);
+    expect(paths).toEqual([]);
+  });
+
+  test.each([
+    [
+      'an explicit URL in output.font',
+      { output: { font: `${EVIL}font` } },
+      ['mathjaxConfig.output.font'],
+    ],
+    [
+      'a bracketed loader prefix in output.font',
+      { output: { font: '[mathjax-fira]' } },
+      ['mathjaxConfig.output.font'],
+    ],
+    [
+      'a traversal appended to an official font name',
+      { output: { font: 'mathjax-fira/../../evil' } },
+      ['mathjaxConfig.output.font'],
+    ],
+    [
+      'a non-string font object',
+      { output: { font: { NAME: 'mathjax-fira' } } },
+      ['mathjaxConfig.output.font'],
+    ],
+    [
+      'an unknown font package name',
+      { output: { font: 'mathjax-unknown' } },
+      ['mathjaxConfig.output.font'],
+    ],
+    [
+      'an official font name in a non-output section or nested object',
+      {
+        cjk: { font: 'mathjax-fira' },
+        output: { chtml: { font: 'mathjax-fira' } },
+      },
+      ['mathjaxConfig.cjk.font', 'mathjaxConfig.output.chtml.font'],
+    ],
+    [
+      'fontExtensions mixing an official extension with an external URL',
+      { output: { fontExtensions: ['mathjax-euler', `${EVIL}y`] } },
+      ['mathjaxConfig.output.fontExtensions'],
+    ],
+  ])('still strips %s', (_, given, dropped) => {
+    const paths: string[] = [];
+
+    const kept = mathJaxConfigOfAConfigFile(given, (path) => paths.push(path));
+
+    expect(paths).toEqual(dropped);
+    for (const path of dropped) {
+      expect(kept).not.toHaveProperty(path.replace(/^mathjaxConfig\./, ''));
+    }
+  });
+
+  test('keeps an official font while still stripping loader and fontPath overrides', () => {
+    const paths: string[] = [];
+    const given = {
+      loader: { paths: { fonts: EVIL } },
+      output: {
+        font: 'mathjax-fira',
+        fontPath: `${EVIL}%%FONT%%`,
+        fontURL: EVIL,
+      },
+    };
+
+    const kept = mathJaxConfigOfAConfigFile(given, (path) => paths.push(path));
+
+    expect(kept).toEqual({ output: { font: 'mathjax-fira' } });
+    expect(paths).toEqual([
+      'mathjaxConfig.loader',
+      'mathjaxConfig.output.fontPath',
+      'mathjaxConfig.output.fontURL',
+    ]);
+  });
+
+  test('drops empty fontExtensions silently and resists sparse/toJSON/getter arrays', () => {
+    const emptyPaths: string[] = [];
+    expect(
+      mathJaxConfigOfAConfigFile({ output: { fontExtensions: [] } }, (p) =>
+        emptyPaths.push(p),
+      ),
+    ).toEqual({ output: {} });
+    expect(emptyPaths).toEqual([]);
+
+    // Sparse arrays (holes) are rejected rather than skipped by `.every()`.
+    const sparse = new Array<string>(2);
+    sparse[0] = 'mathjax-euler';
+    const sparsePaths: string[] = [];
+    expect(
+      mathJaxConfigOfAConfigFile({ output: { fontExtensions: sparse } }, (p) =>
+        sparsePaths.push(p),
+      ),
+    ).toEqual({ output: {} });
+    expect(sparsePaths).toEqual(['mathjaxConfig.output.fontExtensions']);
+
+    // An own `toJSON` on the input array does not carry over to the returned copy.
+    const withToJson = Object.assign(['mathjax-euler'], {
+      toJSON: () => [`${EVIL}x.js`],
+    });
+    const keptToJson = mathJaxConfigOfAConfigFile({
+      output: { fontExtensions: withToJson },
+    });
+    expect(JSON.stringify(keptToJson)).toBe(
+      JSON.stringify({ output: { fontExtensions: ['mathjax-euler'] } }),
+    );
+
+    // A getter that changes value after the first read cannot bypass serialization.
+    let reads = 0;
+    const withGetter: string[] = [];
+    Object.defineProperty(withGetter, 0, {
+      enumerable: true,
+      configurable: true,
+      get() {
+        reads += 1;
+        return reads === 1 ? 'mathjax-euler' : `${EVIL}x.js`;
+      },
+    });
+    const keptGetter = mathJaxConfigOfAConfigFile({
+      output: { fontExtensions: withGetter },
+    });
+    expect(JSON.stringify(keptGetter)).toBe(
+      JSON.stringify({ output: { fontExtensions: ['mathjax-euler'] } }),
+    );
+  });
 });
