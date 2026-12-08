@@ -4,6 +4,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+### Features
+
+- **Chrome PDF export now includes document outline (bookmarks) by default** — Puppeteer PDF exports pass `outline: true` so headings are emitted as PDF bookmarks without per-file front matter; notes can still opt out via `puppeteer: { outline: false }` or `chrome: { outline: false }`, and notes that set `tagged: false` keep untagged output ([#682](https://github.com/shd101wyy/crossnote/pull/682) by @shd101wyy; [#681](https://github.com/shd101wyy/crossnote/issues/681) reported by @lengjingzju).
+
 ## [0.9.47] - 2026-12-06
 
 ### Security
