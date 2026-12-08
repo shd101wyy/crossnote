@@ -194,13 +194,6 @@ function isTextNode(node: AnyNode): node is Text {
   return node.type === 'text';
 }
 
-function addClassToElement(
-  $el: cheerio.Cheerio<Element>,
-  classNames: string,
-): void {
-  $el.addClass(classNames);
-}
-
 /**
  * Move `data-source-line` / `data-source-lines` to `data-original-line` /
  * `data-original-lines` recursively so removed blocks never interfere with
@@ -232,38 +225,26 @@ function relocateSourceLineAttributes(
   });
 }
 
-function markAsRemovedHtml(html: string): string {
+function markBlockHtml(html: string, side: 'original' | 'modified'): string {
+  const diffClass =
+    side === 'original'
+      ? 'mpe-diff-block mpe-diff-removed'
+      : 'mpe-diff-block mpe-diff-added';
   const $ = cheerio.load(html, null, false);
   const $roots = $.root().children();
   if ($roots.length > 0) {
     $roots.each((_, el: Element) => {
       const $el = $(el);
-      addClassToElement($el, 'mpe-diff-block mpe-diff-removed');
-      $el.attr('data-diff-side', 'original');
-      relocateSourceLineAttributes($, $el);
+      $el.addClass(diffClass);
+      $el.attr('data-diff-side', side);
+      if (side === 'original') {
+        relocateSourceLineAttributes($, $el);
+      }
     });
     return $.html();
   }
   const $wrapper = $(
-    '<span class="mpe-diff-block mpe-diff-removed" data-diff-side="original"></span>',
-  );
-  $wrapper.text($.root().text());
-  return $.html($wrapper);
-}
-
-function markAsAddedHtml(html: string): string {
-  const $ = cheerio.load(html, null, false);
-  const $roots = $.root().children();
-  if ($roots.length > 0) {
-    $roots.each((_, el: Element) => {
-      const $el = $(el);
-      addClassToElement($el, 'mpe-diff-block mpe-diff-added');
-      $el.attr('data-diff-side', 'modified');
-    });
-    return $.html();
-  }
-  const $wrapper = $(
-    '<span class="mpe-diff-block mpe-diff-added" data-diff-side="modified"></span>',
+    `<span class="${diffClass}" data-diff-side="${side}"></span>`,
   );
   $wrapper.text($.root().text());
   return $.html($wrapper);
@@ -443,7 +424,7 @@ function applyInlineDiffToModifiedElement(
   const origEl = origRoot.get(0);
   const modEl = modRoot.get(0);
   if (!origEl || !modEl) {
-    return `${markAsRemovedHtml(originalHtml)}\n${markAsAddedHtml(modifiedHtml)}`;
+    return `${markBlockHtml(originalHtml, 'original')}\n${markBlockHtml(modifiedHtml, 'modified')}`;
   }
 
   const origText = origRoot.text();
@@ -452,7 +433,7 @@ function applyInlineDiffToModifiedElement(
 
   // If the block has no text at all, fall back to removed + added.
   if (!origText && !modText) {
-    return `${markAsRemovedHtml(originalHtml)}\n${markAsAddedHtml(modifiedHtml)}`;
+    return `${markBlockHtml(originalHtml, 'original')}\n${markBlockHtml(modifiedHtml, 'modified')}`;
   }
 
   const segments = diffWordsToSegments(origText, modText);
@@ -546,7 +527,7 @@ function applyInlineDiffToModifiedElement(
     modRoot.append(trailingDel);
   }
 
-  addClassToElement(modRoot, 'mpe-diff-block mpe-diff-modified');
+  modRoot.addClass('mpe-diff-block mpe-diff-modified');
   modRoot.attr('data-diff-side', 'modified');
   return $mod.html();
 }
@@ -625,12 +606,12 @@ function diffListContainers(
     modItems.every((item: TopLevelEntry) => item.tagName === 'li');
 
   if (!allLi) {
-    return `${markAsRemovedHtml(originalHtml)}\n${markAsAddedHtml(modifiedHtml)}`;
+    return `${markBlockHtml(originalHtml, 'original')}\n${markBlockHtml(modifiedHtml, 'modified')}`;
   }
 
   const innerHtml = diffEntrySequences(origItems, modItems);
   modList.html(innerHtml);
-  addClassToElement(modList, 'mpe-diff-block mpe-diff-modified');
+  modList.addClass('mpe-diff-block mpe-diff-modified');
   modList.attr('data-diff-side', 'modified');
   return $mod.html();
 }
@@ -642,7 +623,7 @@ function emitModifiedPair(orig: TopLevelEntry, mod: TopLevelEntry): string {
   if (areEntriesPairableForInlineDiff(orig, mod)) {
     return applyInlineDiffToModifiedElement(orig.html, mod.html);
   }
-  return `${markAsRemovedHtml(orig.html)}\n${markAsAddedHtml(mod.html)}`;
+  return `${markBlockHtml(orig.html, 'original')}\n${markBlockHtml(mod.html, 'modified')}`;
 }
 
 function emitDeleteInsertPair(
@@ -691,27 +672,31 @@ function emitDeleteInsertPair(
         d += 1;
         i += 1;
       } else if (dp[d + 1][i] >= dp[d][i + 1]) {
-        output.push(markAsRemovedHtml(deleted[d].html));
+        output.push(markBlockHtml(deleted[d].html, 'original'));
         d += 1;
       } else {
-        output.push(markAsAddedHtml(inserted[i].html));
+        output.push(markBlockHtml(inserted[i].html, 'modified'));
         i += 1;
       }
     }
     while (d < dLen) {
-      output.push(markAsRemovedHtml(deleted[d].html));
+      output.push(markBlockHtml(deleted[d].html, 'original'));
       d += 1;
     }
     while (i < iLen) {
-      output.push(markAsAddedHtml(inserted[i].html));
+      output.push(markBlockHtml(inserted[i].html, 'modified'));
       i += 1;
     }
     return output;
   }
 
   return [
-    ...deleted.map((item: TopLevelEntry) => markAsRemovedHtml(item.html)),
-    ...inserted.map((item: TopLevelEntry) => markAsAddedHtml(item.html)),
+    ...deleted.map((item: TopLevelEntry) =>
+      markBlockHtml(item.html, 'original'),
+    ),
+    ...inserted.map((item: TopLevelEntry) =>
+      markBlockHtml(item.html, 'modified'),
+    ),
   ];
 }
 
@@ -742,14 +727,14 @@ function diffEntrySequences(
         idx += 1;
       } else {
         for (const item of run.items) {
-          chunks.push(markAsRemovedHtml(item.html));
+          chunks.push(markBlockHtml(item.html, 'original'));
         }
       }
       continue;
     }
 
     for (const item of run.items) {
-      chunks.push(markAsAddedHtml(item.html));
+      chunks.push(markBlockHtml(item.html, 'modified'));
     }
   }
 
@@ -777,12 +762,12 @@ export function diffRenderedHtml(
   }
   if (originalEntries.length === 0) {
     return modifiedEntries
-      .map((entry: TopLevelEntry) => markAsAddedHtml(entry.html))
+      .map((entry: TopLevelEntry) => markBlockHtml(entry.html, 'modified'))
       .join('\n');
   }
   if (modifiedEntries.length === 0) {
     return originalEntries
-      .map((entry: TopLevelEntry) => markAsRemovedHtml(entry.html))
+      .map((entry: TopLevelEntry) => markBlockHtml(entry.html, 'original'))
       .join('\n');
   }
 
