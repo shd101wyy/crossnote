@@ -54,6 +54,7 @@ const SOURCES: [string, Record<string, unknown>][] = [
     },
   ],
   ['a component of its own address', { loader: { load: [`${EVIL}evil.js`] } }],
+  ['a font package by its own address', { output: { font: `${EVIL}f` } }],
   ['a font extension', { output: { fontExtensions: [`${EVIL}y`] } }],
   [
     'a font package by its data',
@@ -81,11 +82,11 @@ async function open(page: Page, config: Record<string, unknown>) {
   });
   await page.addScriptTag({ url: `${server.url}/mathjax/tex-mml-chtml.js` });
   await page.evaluate(async () => {
-    // A stand-in that is no font package can leave the startup unsettled:
-    // wait for it, but not for good.
+    // A stand-in that is no font package can leave startup unsettled or
+    // reject when dynamic font files are missing: wait for it, but not for good.
     const MathJax = (window as unknown as MarkedWindow).MathJax;
     await Promise.race([
-      MathJax.startup.promise,
+      MathJax.startup.promise.catch(() => {}),
       new Promise((resolve) => setTimeout(resolve, 8000)),
     ]);
   });
@@ -131,3 +132,35 @@ for (const [name, given] of SOURCES) {
     expect(text).toContain('ℝ');
   });
 }
+
+test('from a config.js: an official MathJax 4 font loads only from @mathjax on jsDelivr even if loader/fontPath are set', async ({
+  page,
+}) => {
+  const cdnRequests: string[] = [];
+  await page.route('https://cdn.jsdelivr.net/npm/@mathjax/**', (route) => {
+    cdnRequests.push(route.request().url());
+    return route.fulfill({ contentType: 'text/javascript', body: '' });
+  });
+
+  const given = {
+    loader: { paths: { fonts: EVIL } },
+    output: {
+      font: 'mathjax-fira',
+      fontPath: `${EVIL}%%FONT%%`,
+    },
+    tex: MACRO,
+  };
+
+  const { askedFor, loadedFrom } = await open(
+    page,
+    mathJaxConfigOfAConfigFile(given),
+  );
+
+  expect(askedFor).toEqual([]);
+  expect(loadedFrom).toBe(0);
+  expect(cdnRequests).toContainEqual(
+    expect.stringMatching(
+      /^https:\/\/cdn\.jsdelivr\.net\/npm\/@mathjax\/mathjax-fira-font@[^/]+\/chtml\.js$/,
+    ),
+  );
+});
