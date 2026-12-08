@@ -265,6 +265,93 @@ describe('diffRenderedHtml', () => {
     expect($sel('p.mpe-diff-added option').text()).toBe('new choice');
   });
 
+  test('does not emit invalid HTML or glued words when diffing li with nested lists or block children', () => {
+    const oldNested = [
+      '<ul>',
+      '<li>Parent',
+      '<ul>',
+      '<li>Child A</li>',
+      '<li>Child B</li>',
+      '</ul>',
+      '</li>',
+      '</ul>',
+    ].join('\n');
+    const newNested = [
+      '<ul>',
+      '<li>Parent',
+      '<ul>',
+      '<li>Child A</li>',
+      '</ul>',
+      '</li>',
+      '</ul>',
+    ].join('\n');
+
+    const $nested = cheerio.load(
+      diffRenderedHtml(oldNested, newNested),
+      null,
+      false,
+    );
+    expect($nested('ul > del, ul > ins')).toHaveLength(0);
+    expect($nested('li.mpe-diff-modified')).toHaveLength(0);
+    expect($nested('li.mpe-diff-removed')).toHaveLength(1);
+    expect($nested('li.mpe-diff-added')).toHaveLength(1);
+
+    const oldCompact =
+      '<ul><li>Parent item<ul><li>First child</li><li>Second child</li></ul></li></ul>';
+    const newCompact =
+      '<ul><li>Parent item<ul><li>First child</li></ul></li></ul>';
+    const compactDiff = diffRenderedHtml(oldCompact, newCompact);
+    const $compact = cheerio.load(compactDiff, null, false);
+    expect($compact('ul > del, ul > ins')).toHaveLength(0);
+    expect($compact('li.mpe-diff-modified')).toHaveLength(0);
+    expect(compactDiff).not.toContain('itemFirst');
+
+    const oldMultiBlock =
+      '<ul><li><p>First paragraph</p><p>Second paragraph old</p></li></ul>';
+    const newMultiBlock =
+      '<ul><li><p>First paragraph</p><p>Second paragraph new</p></li></ul>';
+    const $multi = cheerio.load(
+      diffRenderedHtml(oldMultiBlock, newMultiBlock),
+      null,
+      false,
+    );
+    expect($multi('li.mpe-diff-modified')).toHaveLength(0);
+    expect($multi('li.mpe-diff-removed')).toHaveLength(1);
+    expect($multi('li.mpe-diff-added')).toHaveLength(1);
+  });
+
+  test('avoids quadratic cheerio.load re-parsing during multi-block DP alignment', () => {
+    const count = 12;
+    const oldHtml = Array.from(
+      { length: count },
+      (_, i) => `<p>Paragraph number ${i} with original wording alpha</p>`,
+    ).join('\n');
+    const newHtml = Array.from(
+      { length: count },
+      (_, i) => `<p>Paragraph number ${i} with updated wording beta</p>`,
+    ).join('\n');
+
+    let loadCalls = 0;
+    jest.isolateModules(() => {
+      const actualCheerio = jest.requireActual<typeof cheerio>('cheerio');
+      const loadSpy = jest.fn(actualCheerio.load);
+      jest.doMock('cheerio', () => ({
+        __esModule: true,
+        ...actualCheerio,
+        load: loadSpy,
+      }));
+      const { diffRenderedHtml: isolatedDiff } =
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        require('../src/markdown-engine/diff-html') as typeof import('../src/markdown-engine/diff-html');
+      isolatedDiff(oldHtml, newHtml);
+      loadCalls = loadSpy.mock.calls.length;
+    });
+
+    // 12x12 = 144 pairs; quadratic re-parsing triggered 800+ cheerio.load calls.
+    // Precomputing entry metadata keeps calls linear in block count.
+    expect(loadCalls).toBeLessThan(60);
+  });
+
   test('works with real HTML rendered by MarkdownEngine.parseMD', async () => {
     const tmpDir = mkdirSync({ prefix: 'xnote-diff-html-' });
     const filePath = path.join(tmpDir, 'note.md');

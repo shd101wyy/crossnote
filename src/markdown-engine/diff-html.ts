@@ -65,6 +65,36 @@ const PROSE_TAGS = new Set([
   'h6',
   'blockquote',
 ]);
+const BLOCK_CHILD_SELECTOR = [
+  'address',
+  'article',
+  'aside',
+  'blockquote',
+  'details',
+  'dialog',
+  'div',
+  'dl',
+  'fieldset',
+  'figure',
+  'footer',
+  'form',
+  'h1',
+  'h2',
+  'h3',
+  'h4',
+  'h5',
+  'h6',
+  'header',
+  'hr',
+  'main',
+  'nav',
+  'ol',
+  'p',
+  'pre',
+  'section',
+  'table',
+  'ul',
+].join(', ');
 
 const LINE_ATTR = 'data-source-line';
 const LINES_ATTR = 'data-source-lines';
@@ -85,6 +115,10 @@ interface TopLevelEntry {
   tagName: string;
   signature: string;
   html: string;
+  wordSet: Set<string>;
+  isAtomic: boolean;
+  hasBlockChildren: boolean;
+  childElementCount: number;
 }
 
 /**
@@ -286,6 +320,25 @@ function computeSignature($: CheerioAPI, node: AnyNode): string {
   return $.html($clone);
 }
 
+function isAtomicElement(
+  tagName: string,
+  $el: cheerio.Cheerio<Element>,
+): boolean {
+  if (ATOMIC_BLOCK_TAGS.has(tagName)) {
+    return true;
+  }
+  if (
+    $el.hasClass('mermaid') ||
+    $el.hasClass('pele') ||
+    $el.hasClass('code-chunk') ||
+    $el.hasClass('katex-display') ||
+    $el.hasClass('mathjax-exps')
+  ) {
+    return true;
+  }
+  return $el.find(ATOMIC_DESCENDANT_SELECTOR).length > 0;
+}
+
 function extractEntries(html: string): TopLevelEntry[] {
   if (!html) {
     return [];
@@ -305,6 +358,10 @@ function extractEntries(html: string): TopLevelEntry[] {
         tagName: 'span',
         signature: spanHtml,
         html: spanHtml,
+        wordSet: buildWordSet(node.data),
+        isAtomic: false,
+        hasBlockChildren: false,
+        childElementCount: 0,
       });
       continue;
     }
@@ -313,53 +370,38 @@ function extractEntries(html: string): TopLevelEntry[] {
       continue;
     }
 
+    const $el = $(node);
+    const tagName = node.tagName.toLowerCase();
     entries.push({
-      tagName: node.tagName.toLowerCase(),
+      tagName,
       signature: computeSignature($, node),
       html: $.html(node),
+      wordSet: buildWordSet($el.text()),
+      isAtomic: isAtomicElement(tagName, $el),
+      hasBlockChildren: $el.find(BLOCK_CHILD_SELECTOR).length > 0,
+      childElementCount: $el.children().length,
     });
   }
 
   return entries;
 }
 
-function isAtomicBlock(entry: TopLevelEntry): boolean {
-  if (ATOMIC_BLOCK_TAGS.has(entry.tagName)) {
-    return true;
-  }
-  const $ = cheerio.load(entry.html, null, false);
-  const $root = $.root().children().first();
-  if (
-    $root.hasClass('mermaid') ||
-    $root.hasClass('pele') ||
-    $root.hasClass('code-chunk')
-  ) {
-    return true;
-  }
-  if ($root.hasClass('katex-display') || $root.hasClass('mathjax-exps')) {
-    return true;
-  }
-  return $root.find(ATOMIC_DESCENDANT_SELECTOR).length > 0;
-}
-
 function tokenizeWords(text: string): string[] {
   return text.match(/\s+|\S+/g) ?? [];
 }
 
+function buildWordSet(text: string): Set<string> {
+  return new Set(
+    tokenizeWords(text)
+      .map((w: string) => w.trim().toLowerCase())
+      .filter((w: string) => w.length > 0),
+  );
+}
+
 function computeWordStats(
-  textA: string,
-  textB: string,
+  wordsA: Set<string>,
+  wordsB: Set<string>,
 ): { similarity: number; intersection: number } {
-  const wordsA = new Set(
-    tokenizeWords(textA)
-      .map((w: string) => w.trim().toLowerCase())
-      .filter((w: string) => w.length > 0),
-  );
-  const wordsB = new Set(
-    tokenizeWords(textB)
-      .map((w: string) => w.trim().toLowerCase())
-      .filter((w: string) => w.length > 0),
-  );
   if (wordsA.size === 0 && wordsB.size === 0) {
     return { similarity: 1, intersection: 0 };
   }
@@ -550,33 +592,11 @@ function applyInlineDiffToModifiedElement(
   return $mod.html();
 }
 
-function extractTextFromHtml(html: string): string {
-  return cheerio.load(html, null, false).root().text();
-}
-
-function getPairScore(orig: TopLevelEntry, mod: TopLevelEntry): number {
-  if (LIST_TAGS.has(orig.tagName) && orig.tagName === mod.tagName) {
-    const { similarity } = computeWordStats(
-      extractTextFromHtml(orig.html),
-      extractTextFromHtml(mod.html),
-    );
-    return 0.5 + similarity * 0.5;
-  }
-  if (!areEntriesPairableForInlineDiff(orig, mod)) {
-    return 0;
-  }
-  const { similarity } = computeWordStats(
-    extractTextFromHtml(orig.html),
-    extractTextFromHtml(mod.html),
-  );
-  return Math.max(similarity, 0.01);
-}
-
-function areEntriesPairableForInlineDiff(
+function hasInlineDiffCompatibleStructure(
   orig: TopLevelEntry,
   mod: TopLevelEntry,
 ): boolean {
-  if (isAtomicBlock(orig) || isAtomicBlock(mod)) {
+  if (orig.isAtomic || mod.isAtomic) {
     return false;
   }
   if (orig.tagName !== mod.tagName) {
@@ -585,25 +605,58 @@ function areEntriesPairableForInlineDiff(
   if (!PROSE_TAGS.has(orig.tagName) && orig.tagName !== 'li') {
     return false;
   }
-  // For `blockquote`, only inline-diff if it doesn't contain multiple nested blocks.
-  if (orig.tagName === 'blockquote') {
-    const $o = cheerio.load(orig.html, null, false);
-    const $m = cheerio.load(mod.html, null, false);
-    if (
-      $o('blockquote').children().length > 1 ||
-      $m('blockquote').children().length > 1
-    ) {
-      return false;
-    }
+  if (
+    orig.tagName === 'li' &&
+    (orig.hasBlockChildren || mod.hasBlockChildren)
+  ) {
+    return false;
   }
-  const { similarity, intersection } = computeWordStats(
-    extractTextFromHtml(orig.html),
-    extractTextFromHtml(mod.html),
-  );
+  // For `blockquote`, only inline-diff if it doesn't contain multiple nested blocks.
+  if (
+    orig.tagName === 'blockquote' &&
+    (orig.childElementCount > 1 || mod.childElementCount > 1)
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function isSimilarProse(similarity: number, intersection: number): boolean {
   return (
     similarity >= MIN_PROSE_SIMILARITY ||
     (intersection >= 2 && similarity >= MIN_MULTIWORD_PROSE_SIMILARITY)
   );
+}
+
+function getPairScore(orig: TopLevelEntry, mod: TopLevelEntry): number {
+  if (LIST_TAGS.has(orig.tagName) && orig.tagName === mod.tagName) {
+    const { similarity } = computeWordStats(orig.wordSet, mod.wordSet);
+    return 0.5 + similarity * 0.5;
+  }
+  if (!hasInlineDiffCompatibleStructure(orig, mod)) {
+    return 0;
+  }
+  const { similarity, intersection } = computeWordStats(
+    orig.wordSet,
+    mod.wordSet,
+  );
+  return isSimilarProse(similarity, intersection)
+    ? Math.max(similarity, 0.01)
+    : 0;
+}
+
+function areEntriesPairableForInlineDiff(
+  orig: TopLevelEntry,
+  mod: TopLevelEntry,
+): boolean {
+  if (!hasInlineDiffCompatibleStructure(orig, mod)) {
+    return false;
+  }
+  const { similarity, intersection } = computeWordStats(
+    orig.wordSet,
+    mod.wordSet,
+  );
+  return isSimilarProse(similarity, intersection);
 }
 
 function diffListContainers(
