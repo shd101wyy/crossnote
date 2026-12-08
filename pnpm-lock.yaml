@@ -33,8 +33,8 @@ importers:
         specifier: ^3.1.1
         version: 3.2.0
       '@shd101wyy/markdown-yo':
-        specifier: ^0.0.27
-        version: 0.0.27
+        specifier: ^0.0.34
+        version: 0.0.34
       '@ungap/structured-clone':
         specifier: ^1.2.0
         version: 1.3.0
@@ -1916,8 +1916,8 @@ packages:
     resolution: {integrity: sha512-4hPADs0qUThFZkBK/crnfKKHg71qkRowfktBljH2UIxGHHTxIzt8g8fBiXItyCjxkuNy+zpYOdRMifQNv8+Yww==}
     engines: {node: '>=18.18'}
 
-  '@shd101wyy/markdown-yo@0.0.27':
-    resolution: {integrity: sha512-E2orFMCXC0q4s6BLAH4Qjnv2yI8rIrOlXwUXgTFxlv1FR/Qiany9N/c7gUAPrrQAbC4boN+sDC1L/G+/PTdDug==}
+  '@shd101wyy/markdown-yo@0.0.34':
+    resolution: {integrity: sha512-KUi0zqsWW8Aeqq+nVdcpUC66tCOzLKn8uFQI5wUIAex19Cpv+ZpFqeNGMrwagzkANnXVIqpAGFBlmq99ZAamZA==}
 
   '@shikijs/engine-oniguruma@3.23.0':
     resolution: {integrity: sha512-1nWINwKXxKKLqPibT5f4pAFLej9oZzQTsby8942OTlsJzOBZ0MWKiwzMsd+jhzu8YPCHAswGnnN1YtQfirL35g==}
@@ -7780,7 +7780,7 @@ snapshots:
 
   '@sanity/diff-match-patch@3.2.0': {}
 
-  '@shd101wyy/markdown-yo@0.0.27': {}
+  '@shd101wyy/markdown-yo@0.0.34': {}
 
   '@shikijs/engine-oniguruma@3.23.0':
     dependencies:
