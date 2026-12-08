@@ -352,6 +352,58 @@ describe('diffRenderedHtml', () => {
     expect(loadCalls).toBeLessThan(60);
   });
 
+  test('does not place del/ins outside inner p blocks in blockquotes or loose list items', () => {
+    const oldQuoteLeading =
+      '<blockquote>\n<p>Old first word</p>\n</blockquote>';
+    const newQuoteLeading =
+      '<blockquote>\n<p>New first word</p>\n</blockquote>';
+    const $ql = cheerio.load(
+      diffRenderedHtml(oldQuoteLeading, newQuoteLeading),
+      null,
+      false,
+    );
+    expect($ql('blockquote > del, blockquote > ins')).toHaveLength(0);
+    expect($ql('blockquote.mpe-diff-removed p').text()).toBe('Old first word');
+    expect($ql('blockquote.mpe-diff-added p').text()).toBe('New first word');
+
+    const oldQuoteTrailing =
+      '<blockquote>\n<p>Keep start oldend</p>\n</blockquote>';
+    const newQuoteTrailing = '<blockquote>\n<p>Keep start</p>\n</blockquote>';
+    const $qt = cheerio.load(
+      diffRenderedHtml(oldQuoteTrailing, newQuoteTrailing),
+      null,
+      false,
+    );
+    expect($qt('blockquote > del, blockquote > ins')).toHaveLength(0);
+    expect($qt('blockquote.mpe-diff-removed p').text()).toBe(
+      'Keep start oldend',
+    );
+    expect($qt('blockquote.mpe-diff-added p').text()).toBe('Keep start');
+
+    const oldLooseLi = '<ul>\n<li>\n<p>Old first word</p>\n</li>\n</ul>';
+    const newLooseLi = '<ul>\n<li>\n<p>New first word</p>\n</li>\n</ul>';
+    const $li = cheerio.load(
+      diffRenderedHtml(oldLooseLi, newLooseLi),
+      null,
+      false,
+    );
+    expect($li('li > del, li > ins')).toHaveLength(0);
+    expect($li('li.mpe-diff-removed p').text()).toBe('Old first word');
+    expect($li('li.mpe-diff-added p').text()).toBe('New first word');
+  });
+
+  test('properly escapes HTML entities in equal, deleted, and inserted inline slices', () => {
+    const oldHtml = '<p>Check a &lt; b &amp; old &gt; 0</p>';
+    const newHtml = '<p>Check a &lt; b &amp; new &gt; 0</p>';
+
+    const diffHtml = diffRenderedHtml(oldHtml, newHtml);
+    const $ = cheerio.load(diffHtml, null, false);
+    expect($('p.mpe-diff-modified')).toHaveLength(1);
+    expect($('p del.mpe-diff-del').text()).toBe('old');
+    expect($('p ins.mpe-diff-ins').text()).toBe('new');
+    expect($('p').text()).toBe('Check a < b & oldnew > 0');
+  });
+
   test('works with real HTML rendered by MarkdownEngine.parseMD', async () => {
     const tmpDir = mkdirSync({ prefix: 'xnote-diff-html-' });
     const filePath = path.join(tmpDir, 'note.md');

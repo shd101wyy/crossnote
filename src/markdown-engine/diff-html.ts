@@ -8,6 +8,7 @@ import {
 import * as cheerio from 'cheerio';
 import type { CheerioAPI } from 'cheerio';
 import type { AnyNode, Element, Text } from 'domhandler';
+import { escape } from 'html-escaper';
 
 const RAW_TEXT_AND_SPECIAL_TAGS = [
   'textarea',
@@ -65,7 +66,7 @@ const PROSE_TAGS = new Set([
   'h6',
   'blockquote',
 ]);
-const BLOCK_CHILD_SELECTOR = [
+const BLOCK_TAG_LIST = [
   'address',
   'article',
   'aside',
@@ -94,7 +95,9 @@ const BLOCK_CHILD_SELECTOR = [
   'section',
   'table',
   'ul',
-].join(', ');
+];
+const BLOCK_TAGS = new Set(BLOCK_TAG_LIST);
+const BLOCK_CHILD_SELECTOR = BLOCK_TAG_LIST.join(', ');
 
 const LINE_ATTR = 'data-source-line';
 const LINES_ATTR = 'data-source-lines';
@@ -118,7 +121,6 @@ interface TopLevelEntry {
   wordSet: Set<string>;
   isAtomic: boolean;
   hasBlockChildren: boolean;
-  childElementCount: number;
 }
 
 /**
@@ -351,9 +353,7 @@ function extractEntries(html: string): TopLevelEntry[] {
       if (!node.data.trim()) {
         continue;
       }
-      const wrapped = cheerio.load('<span></span>', null, false);
-      wrapped('span').text(node.data);
-      const spanHtml = wrapped.html();
+      const spanHtml = `<span>${escape(node.data)}</span>`;
       entries.push({
         tagName: 'span',
         signature: spanHtml,
@@ -361,7 +361,6 @@ function extractEntries(html: string): TopLevelEntry[] {
         wordSet: buildWordSet(node.data),
         isAtomic: false,
         hasBlockChildren: false,
-        childElementCount: 0,
       });
       continue;
     }
@@ -379,7 +378,6 @@ function extractEntries(html: string): TopLevelEntry[] {
       wordSet: buildWordSet($el.text()),
       isAtomic: isAtomicElement(tagName, $el),
       hasBlockChildren: $el.find(BLOCK_CHILD_SELECTOR).length > 0,
-      childElementCount: $el.children().length,
     });
   }
 
@@ -500,24 +498,33 @@ function applyInlineDiffToModifiedElement(
   let segIndex = 0;
   let segOffset = 0;
 
-  const createDelHtml = (text: string): string => {
-    const $del = $mod('<del class="mpe-diff-del"></del>');
-    $del.text(text);
-    return $mod.html($del);
-  };
+  const createDelHtml = (text: string): string =>
+    `<del class="mpe-diff-del">${escape(text)}</del>`;
 
-  const createInsHtml = (text: string): string => {
-    const $ins = $mod('<ins class="mpe-diff-ins"></ins>');
-    $ins.text(text);
-    return $mod.html($ins);
-  };
+  const createInsHtml = (text: string): string =>
+    `<ins class="mpe-diff-ins">${escape(text)}</ins>`;
 
   const findLeadingInlineWrapper = (node: AnyNode): Element | null => {
     let cur: AnyNode | null = node;
-    while (cur && cur.parent && cur.parent !== modEl && !cur.prev) {
+    while (
+      cur &&
+      cur.parent &&
+      cur.parent !== modEl &&
+      !cur.prev &&
+      !(
+        isElementNode(cur.parent) &&
+        BLOCK_TAGS.has(cur.parent.tagName.toLowerCase())
+      )
+    ) {
       cur = cur.parent;
     }
-    if (cur && cur !== node && cur.parent === modEl && isElementNode(cur)) {
+    if (
+      cur &&
+      cur !== node &&
+      cur.parent === modEl &&
+      isElementNode(cur) &&
+      !BLOCK_TAGS.has(cur.tagName.toLowerCase())
+    ) {
       return cur;
     }
     return null;
@@ -558,7 +565,7 @@ function applyInlineDiffToModifiedElement(
       const slice = seg.text.slice(segOffset, segOffset + take);
 
       if (seg.type === 'equal') {
-        replacementHtml += $mod('<span></span>').text(slice).html() ?? '';
+        replacementHtml += escape(slice);
       } else {
         replacementHtml += createInsHtml(slice);
       }
@@ -605,17 +612,7 @@ function hasInlineDiffCompatibleStructure(
   if (!PROSE_TAGS.has(orig.tagName) && orig.tagName !== 'li') {
     return false;
   }
-  if (
-    orig.tagName === 'li' &&
-    (orig.hasBlockChildren || mod.hasBlockChildren)
-  ) {
-    return false;
-  }
-  // For `blockquote`, only inline-diff if it doesn't contain multiple nested blocks.
-  if (
-    orig.tagName === 'blockquote' &&
-    (orig.childElementCount > 1 || mod.childElementCount > 1)
-  ) {
+  if (orig.hasBlockChildren || mod.hasBlockChildren) {
     return false;
   }
   return true;
