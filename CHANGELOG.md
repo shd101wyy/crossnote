@@ -8,6 +8,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 - **Chrome PDF export now includes document outline (bookmarks) by default** — Puppeteer PDF exports pass `outline: true` so headings are emitted as PDF bookmarks without per-file front matter; notes can still opt out via `puppeteer: { outline: false }` or `chrome: { outline: false }`, and notes that set `tagged: false` keep untagged output ([#682](https://github.com/shd101wyy/crossnote/pull/682) by @shd101wyy; [#681](https://github.com/shd101wyy/crossnote/issues/681) reported by @lengjingzju).
 
+### Bug fixes
+
+- **Official MathJax 4 fonts in `config.js` (`mathjaxConfig.output.font`) are honored again** — stripping `font` and `fontExtensions` from `config.js` to block arbitrary script URLs also prevented choosing MathJax 4's built-in fonts such as `mathjax-fira`. Bare official MathJax 4 font names and font extensions on `output`, `chtml`, and `svg` are now kept (resolved strictly under `@mathjax/` while `loader` and `fontPath` remain stripped); URLs, bracketed prefixes, path traversals, and non-official values are still dropped ([#683](https://github.com/shd101wyy/crossnote/pull/683) by @shd101wyy; [vscode-mpe#2514](https://github.com/shd101wyy/vscode-markdown-preview-enhanced/issues/2514) reported by @DeruiZhao).
+
 ## [0.9.47] - 2026-12-06
 
 ### Security
