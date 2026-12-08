@@ -66,7 +66,6 @@ interface DiffRun<T> {
 }
 
 interface TopLevelEntry {
-  node: AnyNode;
   tagName: string;
   signature: string;
   html: string;
@@ -82,10 +81,8 @@ function encodeKeys(
 ): {
   encodedA: string;
   encodedB: string;
-  reverseMap: Map<string, string>;
 } | null {
   const keyToChar = new Map<string, string>();
-  const reverseMap = new Map<string, string>();
   let nextCode = 0x0100;
 
   const allocChar = (key: string): string | null => {
@@ -102,7 +99,6 @@ function encodeKeys(
     const ch = String.fromCharCode(nextCode);
     nextCode += 1;
     keyToChar.set(key, ch);
-    reverseMap.set(ch, key);
     return ch;
   };
 
@@ -124,7 +120,7 @@ function encodeKeys(
     encodedB += ch;
   }
 
-  return { encodedA, encodedB, reverseMap };
+  return { encodedA, encodedB };
 }
 
 /**
@@ -307,7 +303,6 @@ function extractEntries(html: string): TopLevelEntry[] {
       wrapped('span').text(node.data);
       const spanHtml = wrapped.html();
       entries.push({
-        node,
         tagName: 'span',
         signature: spanHtml,
         html: spanHtml,
@@ -320,7 +315,6 @@ function extractEntries(html: string): TopLevelEntry[] {
     }
 
     entries.push({
-      node,
       tagName: node.tagName.toLowerCase(),
       signature: computeSignature($, node),
       html: $.html(node),
