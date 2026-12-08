@@ -9,6 +9,19 @@ import * as cheerio from 'cheerio';
 import type { CheerioAPI } from 'cheerio';
 import type { AnyNode, Element, Text } from 'domhandler';
 
+const RAW_TEXT_AND_SPECIAL_TAGS = [
+  'textarea',
+  'noscript',
+  'title',
+  'option',
+  'select',
+  'template',
+  'xmp',
+  'noembed',
+  'noframes',
+  'plaintext',
+];
+
 const ATOMIC_BLOCK_TAGS = new Set([
   'pre',
   'table',
@@ -20,6 +33,7 @@ const ATOMIC_BLOCK_TAGS = new Set([
   'iframe',
   'script',
   'style',
+  ...RAW_TEXT_AND_SPECIAL_TAGS,
 ]);
 
 const ATOMIC_DESCENDANT_SELECTOR = [
@@ -31,8 +45,10 @@ const ATOMIC_DESCENDANT_SELECTOR = [
   'img',
   'script',
   'style',
+  ...RAW_TEXT_AND_SPECIAL_TAGS,
   '.katex',
   '.katex-display',
+  '.mathjax-exps',
   '.mermaid',
   '.pele',
   '.code-chunk',
@@ -320,7 +336,7 @@ function isAtomicBlock(entry: TopLevelEntry): boolean {
   ) {
     return true;
   }
-  if ($root.hasClass('katex-display')) {
+  if ($root.hasClass('katex-display') || $root.hasClass('mathjax-exps')) {
     return true;
   }
   return $root.find(ATOMIC_DESCENDANT_SELECTOR).length > 0;
@@ -747,6 +763,11 @@ function diffEntrySequences(
  * Diff two rendered HTML fragments at the block and inline prose level,
  * preserving `modified` `data-source-line` attributes and relocating
  * `data-source-line` on removed `original` blocks to `data-original-line`.
+ *
+ * Expects pre-sanitized HTML fragments (e.g. from `MarkdownEngine.parseMD`);
+ * callers wiring diff output into rendered previews or exports should enforce
+ * `sanitizeStableHTML` / `settledHTML` per Crossnote's post-pass sanitization
+ * invariants.
  */
 export function diffRenderedHtml(
   originalHtml: string,

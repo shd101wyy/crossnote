@@ -197,6 +197,74 @@ describe('diffRenderedHtml', () => {
     expect(middle.hasClass('mpe-diff-modified')).toBe(false);
   });
 
+  test('keeps MathJax .mathjax-exps blocks atomic without injecting diff tags into TeX', () => {
+    const oldInline =
+      '<p>Formula: <span class="mathjax-exps">$a + b$</span> done</p>';
+    const newInline =
+      '<p>Formula: <span class="mathjax-exps">$a + c$</span> done</p>';
+
+    const $inline = cheerio.load(
+      diffRenderedHtml(oldInline, newInline),
+      null,
+      false,
+    );
+    expect($inline('p.mpe-diff-modified')).toHaveLength(0);
+    expect($inline('p.mpe-diff-removed .mathjax-exps').text()).toBe('$a + b$');
+    expect($inline('p.mpe-diff-added .mathjax-exps').text()).toBe('$a + c$');
+    expect($inline('.mathjax-exps del, .mathjax-exps ins')).toHaveLength(0);
+
+    const oldDisplay = '<div class="mathjax-exps">$$a + b$$</div>';
+    const newDisplay = '<div class="mathjax-exps">$$a + c$$</div>';
+    const $display = cheerio.load(
+      diffRenderedHtml(oldDisplay, newDisplay),
+      null,
+      false,
+    );
+    expect($display('div.mpe-diff-removed').text()).toBe('$$a + b$$');
+    expect($display('div.mpe-diff-added').text()).toBe('$$a + c$$');
+    expect($display('del, ins')).toHaveLength(0);
+  });
+
+  test('keeps raw-text, RCDATA, and special-content elements atomic', () => {
+    const oldTextarea = '<p>Note: <textarea>old words</textarea> end</p>';
+    const newTextarea = '<p>Note: <textarea>new words</textarea> end</p>';
+    const $ta = cheerio.load(
+      diffRenderedHtml(oldTextarea, newTextarea),
+      null,
+      false,
+    );
+    expect($ta('p.mpe-diff-modified')).toHaveLength(0);
+    expect($ta('p.mpe-diff-removed textarea').text()).toBe('old words');
+    expect($ta('p.mpe-diff-added textarea').text()).toBe('new words');
+    expect($ta('textarea').text()).not.toContain('mpe-diff-');
+
+    const oldNoscript =
+      '<p>Fallback: <noscript>old content here</noscript> end</p>';
+    const newNoscript =
+      '<p>Fallback: <noscript>new content here</noscript> end</p>';
+    const $ns = cheerio.load(
+      diffRenderedHtml(oldNoscript, newNoscript),
+      null,
+      false,
+    );
+    expect($ns('p.mpe-diff-modified')).toHaveLength(0);
+    expect($ns('p.mpe-diff-removed noscript')).toHaveLength(1);
+    expect($ns('p.mpe-diff-added noscript')).toHaveLength(1);
+
+    const oldSelect =
+      '<p>Pick: <select><option>old choice</option></select> end</p>';
+    const newSelect =
+      '<p>Pick: <select><option>new choice</option></select> end</p>';
+    const $sel = cheerio.load(
+      diffRenderedHtml(oldSelect, newSelect),
+      null,
+      false,
+    );
+    expect($sel('p.mpe-diff-modified')).toHaveLength(0);
+    expect($sel('p.mpe-diff-removed option').text()).toBe('old choice');
+    expect($sel('p.mpe-diff-added option').text()).toBe('new choice');
+  });
+
   test('works with real HTML rendered by MarkdownEngine.parseMD', async () => {
     const tmpDir = mkdirSync({ prefix: 'xnote-diff-html-' });
     const filePath = path.join(tmpDir, 'note.md');
