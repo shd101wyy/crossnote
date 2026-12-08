@@ -343,6 +343,46 @@ describe('Chrome export waits for Mermaid', () => {
     }
   });
 
+  test('enables PDF outline (bookmarks) by default, lets front matter opt out, and omits it for screenshots', async () => {
+    const harness = browserHarness();
+    const pdf = jest.spyOn(harness.page, 'pdf');
+    const screenshot = jest.spyOn(harness.page, 'screenshot');
+    jest
+      .mocked(launch)
+      .mockResolvedValue(harness.browser as unknown as Browser);
+
+    // Default PDF export enables outline.
+    const defaultEngine = await createEngine('# Chapter 1\n\n## Section 1.1\n');
+    await defaultEngine.chromeExport({ fileType: 'pdf' });
+    expect(pdf.mock.calls[0][0]).toMatchObject({ outline: true });
+
+    // Front matter `puppeteer: { outline: false }` opts out.
+    const puppeteerOptOut = await createEngine(
+      '---\npuppeteer:\n  outline: false\n---\n\n# Chapter 1\n',
+    );
+    await puppeteerOptOut.chromeExport({ fileType: 'pdf' });
+    expect(pdf.mock.calls[1][0]).toMatchObject({ outline: false });
+
+    // Front matter `chrome: { outline: false }` also opts out.
+    const chromeOptOut = await createEngine(
+      '---\nchrome:\n  outline: false\n---\n\n# Chapter 1\n',
+    );
+    await chromeOptOut.chromeExport({ fileType: 'pdf' });
+    expect(pdf.mock.calls[2][0]).toMatchObject({ outline: false });
+
+    // Explicit `tagged: false` does not get forced back to tagged via default outline.
+    const untaggedEngine = await createEngine(
+      '---\npuppeteer:\n  tagged: false\n---\n\n# Chapter 1\n',
+    );
+    await untaggedEngine.chromeExport({ fileType: 'pdf' });
+    expect(pdf.mock.calls[3][0]).toMatchObject({ tagged: false });
+    expect(pdf.mock.calls[3][0]).not.toHaveProperty('outline');
+
+    // Screenshot exports do not receive the PDF-only `outline` option.
+    await defaultEngine.chromeExport({ fileType: 'png' });
+    expect(screenshot.mock.calls[0][0]).not.toHaveProperty('outline');
+  });
+
   // A file type that is not a plain name could become a path: with a
   // directory of the repository to pass through, the file was written
   // outside the notebook (#642).

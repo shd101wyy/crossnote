@@ -2189,17 +2189,24 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         !Array.isArray(yamlConfig['puppeteer'])
           ? (yamlConfig['puppeteer'] as Record<string, unknown>)
           : undefined;
+      const noteOptions = chromeConfig || puppeteerConfig2 || {};
       // The options of the note are those of its page. Where the file is
       // written is not one of them: it is written last, over a `path` of the
       // note (#642).
+      // Enable PDF document outline (bookmarks from headings) by default
+      // unless the note opts out of `outline` or explicitly sets `tagged: false`
+      // (Puppeteer forces `tagged: true` whenever `outline: true`).
       const puppeteerConfig: Record<string, unknown> = {
         ...(yamlConfig['isPresentationMode']
           ? {}
           : {
               margin: { top: '1cm', bottom: '1cm', left: '1cm', right: '1cm' },
             }),
+        ...(fileType === 'pdf' && noteOptions['tagged'] !== false
+          ? { outline: true }
+          : {}),
         printBackground: this.notebook.config.printBackground,
-        ...(chromeConfig || puppeteerConfig2 || {}),
+        ...noteOptions,
         path: dest,
       };
 
