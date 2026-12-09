@@ -54,6 +54,7 @@ import enhanceWithResolvedImagePaths from '../render-enhancers/resolved-image-pa
 import sweepUntrustedAddresses from '../render-enhancers/untrusted-addresses';
 import * as utility from '../utility';
 import { removeFileProtocol } from '../utility';
+import { diffRenderedHtml } from './diff-html';
 import HeadingIdGenerator from './heading-id-generator';
 import { readOfflineCss, readOfflineJs } from './inline-offline-assets';
 import { buildMathJaxConfigScript, mathJaxConfigOf } from './mathjax-config';
@@ -4173,6 +4174,77 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       tocHTML: this.tocHTML,
       yamlConfig,
       JSAndCssFiles,
+    };
+  }
+
+  /**
+   * Parse `originalMarkdown` and `modifiedMarkdown` and return their combined
+   * inline HTML diff as a standard `MarkdownEngineOutput`.
+   *
+   * Metadata (`markdown`, `tocHTML`, `yamlConfig`, `JSAndCssFiles`) and engine
+   * instance state reflect `modifiedMarkdown`. Because `diffRenderedHtml`
+   * re-parses and re-serializes HTML after `parseMD`, the combined diff HTML is
+   * passed through `sanitizeStableHTML` before returning to preserve Crossnote's
+   * post-pass sanitization and mXSS invariants.
+   */
+  public async parseDiffMD(
+    originalMarkdown: string,
+    modifiedMarkdown: string,
+    options: MarkdownEngineRenderOption,
+  ): Promise<MarkdownEngineOutput> {
+    const emptyOutput = (): MarkdownEngineOutput => {
+      this.tocHTML = '';
+      this.headings = [];
+      if (options.isForPreview) {
+        this.isPreviewInPresentationMode = false;
+      }
+      return {
+        html: '',
+        markdown: '',
+        tocHTML: '',
+        yamlConfig: {},
+        JSAndCssFiles: [],
+      };
+    };
+
+    if (originalMarkdown === modifiedMarkdown) {
+      return modifiedMarkdown === ''
+        ? emptyOutput()
+        : this.parseMD(modifiedMarkdown, options);
+    }
+
+    let originalHtml = '';
+    if (originalMarkdown !== '') {
+      const prevCodeChunksData = this.codeChunksData;
+      this.codeChunksData = {};
+      try {
+        const originalParsed = await this.parseMD(originalMarkdown, {
+          ...options,
+          triggeredBySave: false,
+          runAllCodeChunks: false,
+          importChain: undefined,
+          importCounter: undefined,
+        });
+        originalHtml = originalParsed.html;
+      } finally {
+        this.codeChunksData = prevCodeChunksData;
+      }
+    }
+
+    const modifiedOutput =
+      modifiedMarkdown !== ''
+        ? await this.parseMD(modifiedMarkdown, options)
+        : emptyOutput();
+
+    const rawDiffHtml = diffRenderedHtml(originalHtml, modifiedOutput.html);
+    const html =
+      rawDiffHtml === modifiedOutput.html
+        ? modifiedOutput.html
+        : sanitizeStableHTML(rawDiffHtml);
+
+    return {
+      ...modifiedOutput,
+      html,
     };
   }
 
