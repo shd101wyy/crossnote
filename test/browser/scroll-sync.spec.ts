@@ -294,12 +294,19 @@ async function openPreview(
     laidOutAtFirst = true,
     /** A selection in the preview tells the editor where it is. */
     clickToRevealSource = false,
+    /** The HTML of the first rendering, in place of the document's. */
+    html,
+    /** Run in the page before the first rendering, in place of a script of the page. */
+    beforeFirstRender,
   }: {
     laidOutAtFirst?: boolean;
     clickToRevealSource?: boolean;
+    html?: string;
+    beforeFirstRender?: () => void;
   } = {},
 ) {
-  const doc = createDocument();
+  const created = createDocument();
+  const doc = { ...created, html: html ?? created.html };
   const config = {
     sourceUri: SOURCE_URI,
     cursorLine: 0,
@@ -427,6 +434,9 @@ async function openPreview(
   }, legacyRects);
   page.on('pageerror', (error) => pageErrors.push(String(error)));
   await page.goto(`${server.url}/scroll-sync.html`);
+  if (beforeFirstRender) {
+    await page.evaluate(beforeFirstRender);
+  }
   if (!laidOutAtFirst) {
     await page.evaluate(() => {
       document.documentElement.style.display = 'none';
@@ -1595,5 +1605,239 @@ test('a scroll of the user to where the animation ended is still told to the edi
     .poll(() => reveals(page), { message: 'the editor is told of the scroll' })
     .toBeGreaterThan(before);
 
+  expect(pageErrors).toEqual([]);
+});
+
+/** The blocks at the end of the document that no source line names. */
+const TRAILING_BLOCKS_HTML = '<div class="tall"></div>'.repeat(TRAILING_BLOCKS);
+
+/**
+ * The document with a Mermaid diagram in place of those blocks. Until
+ * Mermaid has drawn the diagram, the page is that much shorter.
+ */
+const documentWithDiagram = (code: string) =>
+  createDocument().html.replace(
+    TRAILING_BLOCKS_HTML,
+    `<div class="mermaid">${code}</div>`,
+  );
+
+/** The page with Mermaid standing in for its own Mermaid. */
+interface MermaidWindow {
+  /** How many diagrams Mermaid has been asked to parse. */
+  mermaidParses: number;
+  /** How many diagrams Mermaid has been asked to draw. */
+  mermaidRenders: number;
+  /** Have Mermaid answer the parse it was asked last. */
+  releaseMermaidParse(): void;
+}
+
+/**
+ * In the page: Mermaid, which draws the first diagram 600 pixels tall and
+ * every one after it 300. It answers the first parse at once, that of the
+ * preview's first rendering, and a later one only when
+ * `releaseMermaidParse` is called: a refresh waits for that parse once its
+ * page is in place and before it puts the window back, as it does while
+ * Mermaid draws.
+ */
+function standInForMermaid() {
+  const host = window as unknown as MermaidWindow & { mermaid: unknown };
+  let release: () => void = () => {};
+  host.mermaidParses = 0;
+  host.mermaidRenders = 0;
+  host.releaseMermaidParse = () => release();
+  host.mermaid = {
+    parse: () => {
+      host.mermaidParses += 1;
+      return new Promise<void>((resolve) => {
+        if (host.mermaidParses === 1) {
+          resolve();
+        } else {
+          release = resolve;
+        }
+      });
+    },
+    render: async () => {
+      host.mermaidRenders += 1;
+      const height = host.mermaidRenders === 1 ? 600 : 300;
+      return {
+        svg: `<svg xmlns="http://www.w3.org/2000/svg" width="300" height="${height}"><rect width="300" height="${height}" fill="#ccc"></rect></svg>`,
+      };
+    },
+  };
+}
+
+function mermaidParses(page: Page) {
+  return page.evaluate(
+    () => (window as unknown as MermaidWindow).mermaidParses,
+  );
+}
+
+function releaseMermaidParse(page: Page) {
+  return page.evaluate(() =>
+    (window as unknown as MermaidWindow).releaseMermaidParse(),
+  );
+}
+
+for (const lateEvents of [false, true]) {
+  const events = lateEvents
+    ? ', its scroll event coming after the frame guard'
+    : '';
+
+  test(`a refresh that leaves the page shorter does not have the editor follow${events}`, async ({
+    page,
+  }) => {
+    // A refresh replaces the page. When the new page is shorter than the
+    // window's place in the old one, the browser moves the window to the end
+    // of the page and sends a scroll event. Taken for a scroll of the user's,
+    // it had the editor scroll to the middle of what is in view, taking the
+    // line being edited out of sight (#685).
+    const pageErrors: string[] = [];
+    const lineOf = await openPreview(page, pageErrors, 1, false);
+    const height = await windowHeight(page);
+    const animation = await scrollAnimationDriver(page);
+    // The cursor is on the last line: the window is at the end of the page.
+    await syncToLine(page, lineOf['last line']);
+    await animation.settle();
+    expect(await distanceToEnd(page)).toBeLessThan(1);
+    const lateScroll = lateEvents ? await lateScrollEvents(page) : null;
+    const before = await reveals(page);
+
+    // The blocks at the end of the page are gone.
+    const shorter = createDocument().html.replace(
+      TRAILING_BLOCKS_HTML,
+      '<div class="end"></div>',
+    );
+    await renderDocument(page, { ...createDocument(), html: shorter });
+    const shown = '.markdown-preview:not(.hidden-preview)';
+    await expect(page.locator(`${shown} .end`)).toHaveCount(1);
+    await nextPaint(page);
+    if (lateScroll) {
+      await nextPaint(page);
+      expect(await lateScroll.deliver()).toBe(true);
+      await nextPaint(page);
+    }
+
+    // The editor was not told of the end of the page, where the window is.
+    expect(await reveals(page)).toBe(before);
+    expect(await distanceToEnd(page)).toBeLessThan(1);
+    await lateScroll?.stop();
+
+    // A scroll of the user's after the refresh is still told to the editor.
+    await putBlockAt(page, lineOf['paragraph 150'], height / 2);
+    await expect
+      .poll(() => reveals(page), {
+        message: 'a scroll of the user after the refresh',
+      })
+      .toBeGreaterThan(before);
+    expect(pageErrors).toEqual([]);
+  });
+
+  test(`a refresh that moves the window twice does not have the editor follow${events}`, async ({
+    page,
+  }) => {
+    // A diagram is drawn again after the page is in place, and is nothing
+    // until it is: the page is shorter, and the window is moved to its end.
+    // The diagram drawn is half as tall as the one before, so the refresh,
+    // putting the window back where it was, moves it once more: to the end
+    // of the page as it is now. Both scrolls are the preview's own.
+    const pageErrors: string[] = [];
+    const lineOf = await openPreview(page, pageErrors, 1, false, {
+      html: documentWithDiagram('graph TD; A-->B'),
+      beforeFirstRender: standInForMermaid,
+    });
+    const height = await windowHeight(page);
+    const animation = await scrollAnimationDriver(page);
+    const shown = '.markdown-preview:not(.hidden-preview) .mermaid svg';
+    await expect(page.locator(shown)).toHaveCount(1);
+    // The cursor is on the last line: the window is at the end of the page.
+    await syncToLine(page, lineOf['last line']);
+    await animation.settle();
+    expect(await distanceToEnd(page)).toBeLessThan(1);
+    const lateScroll = lateEvents ? await lateScrollEvents(page) : null;
+    const before = await reveals(page);
+
+    // The diagram is edited: it is drawn anew.
+    await renderDocument(page, {
+      ...createDocument(),
+      html: documentWithDiagram('graph TD; A-->C'),
+    });
+    await expect.poll(() => mermaidParses(page)).toBe(2);
+    // The page is in place and the window at the end of the shorter page,
+    // while the diagram is still drawn.
+    await nextPaint(page);
+    if (lateScroll) {
+      await nextPaint(page);
+      expect(await lateScroll.deliver()).toBe(true);
+      await nextPaint(page);
+    }
+    expect(await reveals(page)).toBe(before);
+    expect(await distanceToEnd(page)).toBeLessThan(1);
+
+    // Mermaid is done: the window is put back, as far as the page allows.
+    await releaseMermaidParse(page);
+    await expect(page.locator(shown)).toHaveCount(1);
+    await nextPaint(page);
+    if (lateScroll) {
+      await nextPaint(page);
+      expect(await lateScroll.deliver()).toBe(true);
+      await nextPaint(page);
+    }
+
+    // The editor was not told of where the window was put back either.
+    expect(await reveals(page)).toBe(before);
+    expect(await distanceToEnd(page)).toBeLessThan(1);
+    await lateScroll?.stop();
+
+    // A scroll of the user's after the refresh is still told to the editor.
+    await putBlockAt(page, lineOf['paragraph 150'], height / 2);
+    await expect
+      .poll(() => reveals(page), {
+        message: 'a scroll of the user after the refresh',
+      })
+      .toBeGreaterThan(before);
+    expect(pageErrors).toEqual([]);
+  });
+}
+
+test('a scroll of the user during a refresh has the editor told where the window is put back', async ({
+  page,
+}) => {
+  // The refresh puts the window back where it was before, over a scroll of
+  // the user's meanwhile. That scroll is told to the editor, as it was
+  // before #685 was fixed: the editor follows where the window is put.
+  const pageErrors: string[] = [];
+  const lineOf = await openPreview(page, pageErrors, 1, false, {
+    html: documentWithDiagram('graph TD; A-->B'),
+    beforeFirstRender: standInForMermaid,
+  });
+  const height = await windowHeight(page);
+  const animation = await scrollAnimationDriver(page);
+  const shown = '.markdown-preview:not(.hidden-preview) .mermaid svg';
+  await expect(page.locator(shown)).toHaveCount(1);
+  await syncToLine(page, lineOf['last line']);
+  await animation.settle();
+  const before = await reveals(page);
+
+  await renderDocument(page, {
+    ...createDocument(),
+    html: documentWithDiagram('graph TD; A-->C'),
+  });
+  await expect.poll(() => mermaidParses(page)).toBe(2);
+  // The user scrolls while the diagram is drawn.
+  await putBlockAt(page, lineOf['paragraph 150'], height / 2);
+  const told = await reveals(page);
+  expect(told).toBeGreaterThan(before);
+
+  await releaseMermaidParse(page);
+  await expect(page.locator(shown)).toHaveCount(1);
+  await nextPaint(page);
+  // The window is back at the end of the page, and the editor was told of
+  // that scroll.
+  expect(await distanceToEnd(page)).toBeLessThan(1);
+  await expect
+    .poll(() => reveals(page), {
+      message: 'the editor is told of the window put back',
+    })
+    .toBeGreaterThan(told);
   expect(pageErrors).toEqual([]);
 });
