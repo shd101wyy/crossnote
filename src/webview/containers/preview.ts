@@ -1741,9 +1741,9 @@ const PreviewContainer = createContainer(() => {
         return;
       }
 
-      // A page shorter than the one before leaves the window at its end: the
-      // browser moves the window there and sends a scroll event for it. It is
-      // the preview's own scroll, not one of the user's (#685).
+      // A page shorter than the one before can leave the window past its end:
+      // the browser moves the window to the end and sends a scroll event for
+      // it. That is the preview's own scroll, not one of the user's (#685).
       previewElement.current.innerHTML = hiddenPreviewElement.current.innerHTML;
       hiddenPreviewElement.current.innerHTML = '';
       rememberOwnScroll();
