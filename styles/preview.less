@@ -345,3 +345,150 @@ body.floating-action-open.preview-container {
 pre span.token.table {
   display: inline;
 }
+
+// Inline diff preview styles (`MarkdownEngine.parseDiffMD`).
+// Uses VS Code diff/git theme variables with light/dark fallbacks; themes or
+// user `style.less` can override the `--mpe-diff-*` custom properties.
+.crossnote {
+  --mpe-diff-added-bg: var(
+    --vscode-diffEditor-insertedLineBackground,
+    rgba(46, 160, 67, 0.14)
+  );
+  --mpe-diff-added-border: var(
+    --vscode-gitDecoration-addedResourceForeground,
+    #2ea043
+  );
+  --mpe-diff-removed-bg: var(
+    --vscode-diffEditor-removedLineBackground,
+    rgba(248, 81, 73, 0.14)
+  );
+  --mpe-diff-removed-border: var(
+    --vscode-gitDecoration-deletedResourceForeground,
+    #f85149
+  );
+  --mpe-diff-modified-border: var(
+    --vscode-gitDecoration-modifiedResourceForeground,
+    #d29922
+  );
+  --mpe-diff-ins-bg: var(
+    --vscode-diffEditor-insertedTextBackground,
+    rgba(46, 160, 67, 0.28)
+  );
+  --mpe-diff-del-bg: var(
+    --vscode-diffEditor-removedTextBackground,
+    rgba(248, 81, 73, 0.28)
+  );
+
+  // Modified list containers delegate diff markers to their individual `<li>`
+  // items so unchanged siblings do not inherit an outer diff bar.
+  .mpe-diff-added,
+  .mpe-diff-removed,
+  .mpe-diff-modified:not(ul):not(ol) {
+    border-left: 3px solid transparent;
+    padding-left: 0.6em;
+    border-radius: 2px;
+  }
+
+  .mpe-diff-added {
+    background-color: var(--mpe-diff-added-bg);
+    border-left-color: var(--mpe-diff-added-border);
+  }
+
+  .mpe-diff-removed {
+    background-color: var(--mpe-diff-removed-bg);
+    border-left-color: var(--mpe-diff-removed-border);
+    opacity: 0.9;
+  }
+
+  .mpe-diff-modified:not(ul):not(ol) {
+    border-left-color: var(--mpe-diff-modified-border);
+  }
+
+  li.mpe-diff-added,
+  li.mpe-diff-removed,
+  li.mpe-diff-modified {
+    margin-left: -0.5em;
+    padding: 2px 4px 2px 0.5em;
+  }
+
+  pre.mpe-diff-added,
+  pre.mpe-diff-removed {
+    padding-left: 1em;
+  }
+
+  table.mpe-diff-added,
+  table.mpe-diff-removed {
+    box-sizing: border-box;
+  }
+
+  pre.mpe-diff-added,
+  table.mpe-diff-added {
+    outline: 1px solid var(--mpe-diff-added-border);
+  }
+
+  pre.mpe-diff-removed,
+  table.mpe-diff-removed {
+    outline: 1px solid var(--mpe-diff-removed-border);
+  }
+
+  img.mpe-diff-added {
+    border-left: none;
+    padding-left: 0;
+    outline: 2px solid var(--mpe-diff-added-border);
+    outline-offset: 2px;
+  }
+
+  img.mpe-diff-removed {
+    border-left: none;
+    padding-left: 0;
+    outline: 2px solid var(--mpe-diff-removed-border);
+    outline-offset: 2px;
+  }
+
+  hr.mpe-diff-added {
+    border-left: none;
+    padding-left: 0;
+    border-color: var(--mpe-diff-added-border);
+    background-color: var(--mpe-diff-added-border);
+  }
+
+  hr.mpe-diff-removed {
+    border-left: none;
+    padding-left: 0;
+    border-color: var(--mpe-diff-removed-border);
+    background-color: var(--mpe-diff-removed-border);
+  }
+
+  ins.mpe-diff-ins {
+    background-color: var(--mpe-diff-ins-bg);
+    text-decoration: none;
+    border-radius: 2px;
+    padding: 0 2px;
+  }
+
+  del.mpe-diff-del {
+    background-color: var(--mpe-diff-del-bg);
+    text-decoration: line-through;
+    border-radius: 2px;
+    padding: 0 2px;
+  }
+}
+
+body[data-preview-theme='dark'] .crossnote {
+  --mpe-diff-added-bg: var(
+    --vscode-diffEditor-insertedLineBackground,
+    rgba(46, 160, 67, 0.2)
+  );
+  --mpe-diff-removed-bg: var(
+    --vscode-diffEditor-removedLineBackground,
+    rgba(248, 81, 73, 0.2)
+  );
+  --mpe-diff-ins-bg: var(
+    --vscode-diffEditor-insertedTextBackground,
+    rgba(46, 160, 67, 0.35)
+  );
+  --mpe-diff-del-bg: var(
+    --vscode-diffEditor-removedTextBackground,
+    rgba(248, 81, 73, 0.35)
+  );
+}
