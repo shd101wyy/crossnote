@@ -493,11 +493,12 @@ const PreviewContainer = createContainer(() => {
     topRatio: number;
     character?: number;
   } | null>(null);
-  // Where the scroll animation last put the window. The webview can deliver
-  // the scroll event of that write a frame after the guard is gone: an event
-  // that finds the window there is the animation's own, while a scroll of the
-  // user finds it elsewhere and still wins. A gesture that ends exactly there
-  // is taken for the animation's, until the next event.
+  // Where the preview last put the window by a scroll of its own: its scroll
+  // animation, or a refresh moving the window with its page. The webview can
+  // deliver the scroll event of that write a frame after the guard is gone:
+  // an event that finds the window there is the preview's own, while a scroll
+  // of the user finds it elsewhere and still wins. A gesture that ends exactly
+  // there is taken for the preview's, until the next event.
   const animationScrollTop = useRef<number | null>(null);
   // Ignore programmatic scroll events until the next frame. Renewing the guard
   // cancels the earlier release if another scroll starts before that frame.
@@ -510,6 +511,22 @@ const PreviewContainer = createContainer(() => {
       scrollGuardFrame.current = null;
     });
   }, []);
+  /**
+   * Note where the preview has left the window by a scroll of its own: an
+   * event of that scroll is known for the preview's, also one the webview
+   * delivers a frame late.
+   */
+  const rememberOwnScroll = useCallback(() => {
+    const written = getWindowScrollTop();
+    animationScrollTop.current = written;
+    if (pendingSidebarScrollTop.current !== null) {
+      pendingSidebarScrollTop.current = written;
+    }
+  }, []);
+  // Counted up by every scroll of the user the preview has seen. A refresh
+  // remembers the count when it begins: its own scrolls are kept from the
+  // editor only while the count is the same when it puts the window back.
+  const userScrolls = useRef(0);
   const sidebarReadingAnchor = useRef<{
     anchor: SidebarReadingAnchor;
     scrollTop: number;
@@ -1323,6 +1340,7 @@ const PreviewContainer = createContainer(() => {
       return;
     }
     animationScrollTop.current = null;
+    userScrolls.current += 1;
 
     // Real user scroll: cancel any pending animation so the user wins.
     if (scrollTimeout.current) {
@@ -1723,8 +1741,12 @@ const PreviewContainer = createContainer(() => {
         return;
       }
 
+      // A page shorter than the one before can leave the window past its end:
+      // the browser moves the window to the end and sends a scroll event for
+      // it. That is the preview's own scroll, not one of the user's (#685).
       previewElement.current.innerHTML = hiddenPreviewElement.current.innerHTML;
       hiddenPreviewElement.current.innerHTML = '';
+      rememberOwnScroll();
       applyColorSchemeToPictures(
         previewElement.current,
         isBackgroundColorLight(document.body) ? 'light' : 'dark',
@@ -1753,6 +1775,7 @@ const PreviewContainer = createContainer(() => {
     renderMermaid,
     renderTikzjax,
     renderWavedrom,
+    rememberOwnScroll,
     setupCodeChunks,
   ]);
 
@@ -1785,11 +1808,7 @@ const PreviewContainer = createContainer(() => {
       const animatedScrollTo = (top: number) => {
         guardProgrammaticScroll();
         setWindowScrollTop(top);
-        const written = getWindowScrollTop();
-        animationScrollTop.current = written;
-        if (pendingSidebarScrollTop.current !== null) {
-          pendingSidebarScrollTop.current = written;
-        }
+        rememberOwnScroll();
       };
       const helper = (duration = 0) => {
         if (scrollTimeout.current) {
@@ -1830,7 +1849,7 @@ const PreviewContainer = createContainer(() => {
       const scrollDuration = 120;
       helper(scrollDuration);
     },
-    [guardProgrammaticScroll],
+    [guardProgrammaticScroll, rememberOwnScroll],
   );
 
   const scrollSyncToLine = useCallback(
@@ -2332,6 +2351,7 @@ const PreviewContainer = createContainer(() => {
         previewScrollDelay.current = Date.now() + 500;
         hiddenPreviewElement.current.innerHTML = sanitizePreviewHtml(html);
         const scrollTop = getWindowScrollTop();
+        const scrolls = userScrolls.current;
         // init several events
         initEvents().then(() => {
           if (!previewElement.current) {
@@ -2368,7 +2388,12 @@ const PreviewContainer = createContainer(() => {
             }, 2000);
           } else {
             // restore scrollTop
+            // That scroll is the preview's own, and the editor is not told of
+            // it, unless the user scrolled since the refresh began.
             setWindowScrollTop(scrollTop); // <= This line is necessary...
+            if (userScrolls.current === scrolls) {
+              rememberOwnScroll();
+            }
           }
         });
       }
@@ -2381,6 +2406,7 @@ const PreviewContainer = createContainer(() => {
       initEvents,
       isPresentationMode,
       postMessage,
+      rememberOwnScroll,
       scrollToRevealSourceLine,
       enablePreviewZenMode,
     ],
