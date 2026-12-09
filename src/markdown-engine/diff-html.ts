@@ -96,7 +96,6 @@ const BLOCK_TAG_LIST = [
   'table',
   'ul',
 ];
-const BLOCK_TAGS = new Set(BLOCK_TAG_LIST);
 const BLOCK_CHILD_SELECTOR = BLOCK_TAG_LIST.join(', ');
 
 const LINE_ATTR = 'data-source-line';
@@ -506,25 +505,10 @@ function applyInlineDiffToModifiedElement(
 
   const findLeadingInlineWrapper = (node: AnyNode): Element | null => {
     let cur: AnyNode | null = node;
-    while (
-      cur &&
-      cur.parent &&
-      cur.parent !== modEl &&
-      !cur.prev &&
-      !(
-        isElementNode(cur.parent) &&
-        BLOCK_TAGS.has(cur.parent.tagName.toLowerCase())
-      )
-    ) {
+    while (cur && cur.parent && cur.parent !== modEl && !cur.prev) {
       cur = cur.parent;
     }
-    if (
-      cur &&
-      cur !== node &&
-      cur.parent === modEl &&
-      isElementNode(cur) &&
-      !BLOCK_TAGS.has(cur.tagName.toLowerCase())
-    ) {
+    if (cur && cur !== node && cur.parent === modEl && isElementNode(cur)) {
       return cur;
     }
     return null;
@@ -642,20 +626,6 @@ function getPairScore(orig: TopLevelEntry, mod: TopLevelEntry): number {
     : 0;
 }
 
-function areEntriesPairableForInlineDiff(
-  orig: TopLevelEntry,
-  mod: TopLevelEntry,
-): boolean {
-  if (!hasInlineDiffCompatibleStructure(orig, mod)) {
-    return false;
-  }
-  const { similarity, intersection } = computeWordStats(
-    orig.wordSet,
-    mod.wordSet,
-  );
-  return isSimilarProse(similarity, intersection);
-}
-
 function diffListContainers(
   originalHtml: string,
   modifiedHtml: string,
@@ -688,7 +658,7 @@ function emitModifiedPair(orig: TopLevelEntry, mod: TopLevelEntry): string {
   if (LIST_TAGS.has(orig.tagName) && orig.tagName === mod.tagName) {
     return diffListContainers(orig.html, mod.html);
   }
-  if (areEntriesPairableForInlineDiff(orig, mod)) {
+  if (getPairScore(orig, mod) > 0) {
     return applyInlineDiffToModifiedElement(orig.html, mod.html);
   }
   return `${markBlockHtml(orig.html, 'original')}\n${markBlockHtml(mod.html, 'modified')}`;
@@ -813,6 +783,9 @@ function diffEntrySequences(
  * Diff two rendered HTML fragments at the block and inline prose level,
  * preserving `modified` `data-source-line` attributes and relocating
  * `data-source-line` on removed `original` blocks to `data-original-line`.
+ *
+ * Top-level HTML comment nodes are dropped by `extractEntries` (they are
+ * neither text nor elements; harmless in a rendered diff view).
  *
  * Expects pre-sanitized HTML fragments (e.g. from `MarkdownEngine.parseMD`);
  * callers wiring diff output into rendered previews or exports should enforce
