@@ -13,6 +13,12 @@ type MathMeta = {
 // Read as whole code points, so a letter outside the BMP (two UTF-16 units)
 // and a combining accent (`café` decomposed) both count.
 const ENDS_WITH_WORD_CHAR = /[\p{L}\p{M}\p{N}]$/u;
+// The scripts in which a formula is glued to the words around it: Chinese
+// and Japanese write no spaces between words, and Korean, Thai, Lao, Khmer
+// and Myanmar do not set a formula off with one (`公式$x$`, `공식$x$`). There
+// a `$` glued to a word is every formula, not a currency prefix.
+const SPACELESS_SCRIPT =
+  /[\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Hangul}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}]/u;
 // What a `$` glued to a word may still open: a TeX sub- or superscript, or
 // a command — `H$_2$O`, `cm$^{-3}$`, `90$\degree$`.
 const TEX_START = /^[\^_\\{]/;
@@ -21,6 +27,9 @@ const TEX_START = /^[\^_\\{]/;
 const AMOUNT = /^(?:\d|\s\d)/;
 // TeX that tells a formula from prose: `$1+1=2$`, `$0 \le x \le 1$`.
 const TEX_CHARS = /[\\^_{}=+\-*/<>]/;
+// The TeX that prose is never written with, unlike the other signs: `$5/份`,
+// `$5 + 税`.
+const TEX_MARKUP = /[\\^_{}]/;
 const SPACE = /\s/;
 
 /**
@@ -33,7 +42,12 @@ const SPACE = /\s/;
  *
  * - the opener is glued to a letter or digit (`R$`, `US$`) — as in
  *   `@vscode/markdown-it-katex`, VS Code's built-in preview — unless it
- *   starts a TeX sub- or superscript or command (`H$_2$O`, `cm$^{-3}$`);
+ *   starts a TeX sub- or superscript or command (`H$_2$O`, `cm$^{-3}$`), or
+ *   the word before it is written in a script that glues a formula to it
+ *   (`公式$x$`). There prose has no space to tell it by: the span is prose,
+ *   not math, when it starts with an amount, has a word of the script in
+ *   it and no TeX markup, as prose there is written with the other TeX
+ *   signs too (`价格$5/份，运费$另计`);
  * - the span is prose about an amount: it starts with one (`$5`, `$ 5`),
  *   has a space and no TeX (`$5 to $10`); `$5$`, `$2x$` and `$1+1=2$` are
  *   still formulas;
@@ -45,14 +59,23 @@ export function isDollarMathSpan(
   open: number,
   close: number,
 ): boolean {
+  const before = src.slice(Math.max(0, open - 2), open);
+  const gluedToWord = ENDS_WITH_WORD_CHAR.test(before);
+  const gluedToSpacelessWord = gluedToWord && SPACELESS_SCRIPT.test(before);
   if (
-    ENDS_WITH_WORD_CHAR.test(src.slice(Math.max(0, open - 2), open)) &&
+    gluedToWord &&
+    !gluedToSpacelessWord &&
     !TEX_START.test(src.slice(open + 1, open + 2))
   ) {
     return false;
   }
   const content = src.slice(open + 1, close);
-  if (AMOUNT.test(content) && SPACE.test(content) && !TEX_CHARS.test(content)) {
+  const prose =
+    (SPACE.test(content) && !TEX_CHARS.test(content)) ||
+    (gluedToSpacelessWord &&
+      SPACELESS_SCRIPT.test(content) &&
+      !TEX_MARKUP.test(content));
+  if (AMOUNT.test(content) && prose) {
     return false;
   }
   if (SPACE.test(src.charAt(close - 1))) {
