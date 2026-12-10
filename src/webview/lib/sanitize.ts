@@ -113,6 +113,8 @@ const CONFIG = {
     'data-source-lines',
     'data-original-line',
     'data-original-lines',
+    'data-original-id',
+    'data-original-chunk-id',
     'data-diff-side',
     'data-id',
     'data-cmd',

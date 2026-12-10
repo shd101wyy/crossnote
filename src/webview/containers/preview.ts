@@ -250,6 +250,12 @@ const INTERACTIVE_ELEMENTS =
   'a, button, input, select, textarea, label, summary, [role="button"], [contenteditable="true"], .run-btn, .run-all-btn, .monaco-editor';
 
 /**
+ * Selector matching removed (`original`-side) diff subtrees whose controls and
+ * click-to-reveal behavior must remain inert.
+ */
+const REMOVED_DIFF_SELECTOR = '.mpe-diff-removed, [data-diff-side="original"]';
+
+/**
  * The text node and offset under a viewport point.
  */
 function caretAtPoint(
@@ -1607,7 +1613,9 @@ const PreviewContainer = createContainer(() => {
         return;
       }
 
-      const codeChunk = document.querySelector(`.code-chunk[data-id="${id}"]`);
+      const codeChunk = Array.from(
+        document.querySelectorAll(`.code-chunk[data-id="${id}"]`),
+      ).find((el) => !el.closest(REMOVED_DIFF_SELECTOR));
       if (!codeChunk) {
         return;
       }
@@ -1651,6 +1659,9 @@ const PreviewContainer = createContainer(() => {
     const codeChunks =
       previewElement.current.getElementsByClassName('code-chunk');
     for (let i = 0; i < codeChunks.length; i++) {
+      if (codeChunks[i].closest(REMOVED_DIFF_SELECTOR)) {
+        continue;
+      }
       codeChunks[i].classList.add('running');
     }
 
@@ -1665,6 +1676,9 @@ const PreviewContainer = createContainer(() => {
       previewElement.current.getElementsByClassName('code-chunk');
     for (let i = elements.length - 1; i >= 0; i--) {
       const codeChunkElement = elements[i];
+      if (codeChunkElement.closest(REMOVED_DIFF_SELECTOR)) {
+        continue;
+      }
       const dataSourceLineElement =
         codeChunkElement.querySelector('[data-source-line]');
       if (dataSourceLineElement) {
@@ -1692,6 +1706,9 @@ const PreviewContainer = createContainer(() => {
 
     for (let i = 0; i < codeChunks.length; i++) {
       const codeChunk = codeChunks[i];
+      if (codeChunk.closest(REMOVED_DIFF_SELECTOR)) {
+        continue;
+      }
       const id = codeChunk.getAttribute('data-id');
 
       // bind click event
@@ -2032,10 +2049,9 @@ const PreviewContainer = createContainer(() => {
       if (li?.tagName === 'LI') {
         li.classList.add('task-list-item');
 
-        if (isWiki) {
-          // The wiki is a read-only snapshot — there is no file behind the
-          // checkbox to update, so clicks are inert (CSS also disables the
-          // pointer on the checkbox itself).
+        if (isWiki || checkbox.closest(REMOVED_DIFF_SELECTOR)) {
+          // Read-only snapshots (wiki) and removed diff items have no live
+          // target line to toggle, so clicks stay inert.
           checkbox.onclick = (event) => {
             event.preventDefault();
           };
@@ -3052,7 +3068,8 @@ const PreviewContainer = createContainer(() => {
         event.ctrlKey ||
         event.metaKey ||
         event.shiftKey ||
-        target.closest(INTERACTIVE_ELEMENTS)
+        target.closest(INTERACTIVE_ELEMENTS) ||
+        target.closest(REMOVED_DIFF_SELECTOR)
       ) {
         return;
       }

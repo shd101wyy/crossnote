@@ -472,6 +472,18 @@ pre span.token.table {
     border-radius: 2px;
     padding: 0 2px;
   }
+
+  .mpe-diff-removed,
+  [data-diff-side='original'] {
+    input.task-list-item-checkbox {
+      pointer-events: none;
+      cursor: default;
+    }
+
+    .code-chunk-btn-group {
+      display: none !important;
+    }
+  }
 }
 
 body[data-preview-theme='dark'] .crossnote {

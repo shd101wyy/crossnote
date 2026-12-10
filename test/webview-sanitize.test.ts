@@ -313,6 +313,9 @@ describe('DOMPurify sanitizeHtml (client-side)', () => {
   describe('Inline diff markup preservation', () => {
     it('preserves diff classes, ins/del elements, and diff data attributes', () => {
       const diffHtml = [
+        '<h2 class="mpe-diff-block mpe-diff-removed" data-diff-side="original" data-original-line="0" data-original-id="setup">Setup</h2>',
+        '<div class="code-chunk mpe-diff-block mpe-diff-removed" data-diff-side="original" data-original-chunk-id="demo"><pre><code>old</code></pre></div>',
+        '<li class="mpe-diff-block mpe-diff-removed" data-diff-side="original" data-original-line="2"><input class="task-list-item-checkbox" type="checkbox" disabled=""> Old task</li>',
         '<p class="mpe-diff-block mpe-diff-removed" data-diff-side="original" data-original-line="2" data-original-lines="2-3">Removed</p>',
         '<p class="mpe-diff-block mpe-diff-modified" data-diff-side="modified" data-source-line="2">Keep <del class="mpe-diff-del">old</del><ins class="mpe-diff-ins">new</ins></p>',
         '<p class="mpe-diff-block mpe-diff-added" data-diff-side="modified" data-source-line="4">Added</p>',
@@ -323,6 +326,9 @@ describe('DOMPurify sanitizeHtml (client-side)', () => {
       expect(result).toContain('data-diff-side="original"');
       expect(result).toContain('data-original-line="2"');
       expect(result).toContain('data-original-lines="2-3"');
+      expect(result).toContain('data-original-id="setup"');
+      expect(result).toContain('data-original-chunk-id="demo"');
+      expect(result).toContain('disabled=""');
       expect(result).toContain('<del class="mpe-diff-del">old</del>');
       expect(result).toContain('<ins class="mpe-diff-ins">new</ins>');
       expect(result).toContain('mpe-diff-added');

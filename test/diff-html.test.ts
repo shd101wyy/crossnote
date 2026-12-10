@@ -486,4 +486,81 @@ describe('diffRenderedHtml', () => {
     expect($('.mpe-diff-removed')).toHaveLength(2); // Drop item + old code block
     expect($('.mpe-diff-added').length).toBeGreaterThanOrEqual(3); // new paragraph + Added item + new code block
   });
+
+  test('relocates HTML id attributes on removed blocks without touching SVG or MathML internal ids', () => {
+    const oldHtml = [
+      '<h2 id="setup" data-source-line="0">Setup</h2>',
+      '<div id="note-box"><p id="inner-note">Old note</p></div>',
+      '<svg id="svg-root"><defs><g id="skin"></g></defs><use href="#skin"></use></svg>',
+    ].join('\n');
+    const newHtml = [
+      '<h3 id="setup" data-source-line="0">Setup</h3>',
+      '<svg id="svg-root-new"><defs><g id="skin-new"></g></defs><use href="#skin-new"></use></svg>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+
+    // Only the live modified heading keeps id="setup".
+    expect($('[id="setup"]')).toHaveLength(1);
+    expect($('h3.mpe-diff-added').attr('id')).toBe('setup');
+    expect($('h2.mpe-diff-removed').attr('id')).toBeUndefined();
+    expect($('h2.mpe-diff-removed').attr('data-original-id')).toBe('setup');
+
+    // Nested HTML ids on removed trees are also relocated.
+    expect($('div.mpe-diff-removed').attr('id')).toBeUndefined();
+    expect($('div.mpe-diff-removed').attr('data-original-id')).toBe('note-box');
+    expect($('div.mpe-diff-removed p').attr('id')).toBeUndefined();
+    expect($('div.mpe-diff-removed p').attr('data-original-id')).toBe(
+      'inner-note',
+    );
+
+    // SVG internal ids remain intact so <use href="#skin"> keeps working.
+    expect($('svg.mpe-diff-removed').attr('id')).toBe('svg-root');
+    expect($('svg.mpe-diff-removed g').attr('id')).toBe('skin');
+  });
+
+  test('disarms removed code chunks and disables removed task-list checkboxes', () => {
+    const oldHtml = [
+      '<div class="code-chunk" data-id="demo" data-cmd="javascript" data-code="alert(1)"><div class="input-div"><pre data-source-line="0"><code>old</code></pre><div class="code-chunk-btn-group"><div class="run-btn">▶︎</div><div class="run-all-btn">all</div></div><div class="status">running...</div></div><div class="output-div"></div></div>',
+      '<ul>',
+      '<li data-source-line="4"><input class="task-list-item-checkbox" type="checkbox" data-source-line="4"> Removed task</li>',
+      '<li data-source-line="5"><input class="task-list-item-checkbox" type="checkbox" data-source-line="5"> Kept task</li>',
+      '</ul>',
+    ].join('\n');
+    const newHtml = [
+      '<div class="code-chunk" data-id="demo" data-cmd="javascript" data-code="console.log(2)"><div class="input-div"><pre data-source-line="0"><code>new</code></pre><div class="code-chunk-btn-group"><div class="run-btn">▶︎</div><div class="run-all-btn">all</div></div><div class="status">running...</div></div><div class="output-div"></div></div>',
+      '<ul>',
+      '<li data-source-line="4"><input class="task-list-item-checkbox" type="checkbox" data-source-line="4"> Kept task</li>',
+      '<li data-source-line="5"><input class="task-list-item-checkbox" type="checkbox" data-source-line="5"> Added task</li>',
+      '</ul>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+
+    // Removed code chunk is completely disarmed; added code chunk stays live.
+    const removedChunk = $('.code-chunk.mpe-diff-removed');
+    expect(removedChunk).toHaveLength(1);
+    expect(removedChunk.attr('data-id')).toBeUndefined();
+    expect(removedChunk.attr('data-original-chunk-id')).toBe('demo');
+    expect(removedChunk.attr('data-cmd')).toBeUndefined();
+    expect(removedChunk.attr('data-code')).toBeUndefined();
+    expect(removedChunk.find('.code-chunk-btn-group')).toHaveLength(0);
+    expect(removedChunk.find('.status')).toHaveLength(0);
+
+    const addedChunk = $('.code-chunk.mpe-diff-added');
+    expect(addedChunk).toHaveLength(1);
+    expect(addedChunk.attr('data-id')).toBe('demo');
+    expect(addedChunk.attr('data-cmd')).toBe('javascript');
+    expect(addedChunk.attr('data-code')).toBe('console.log(2)');
+    expect(addedChunk.find('.code-chunk-btn-group')).toHaveLength(1);
+    expect($('.code-chunk[data-id="demo"]')).toHaveLength(1);
+
+    // Removed checkbox is disabled; added checkbox stays enabled.
+    expect(
+      $('li.mpe-diff-removed input.task-list-item-checkbox').attr('disabled'),
+    ).toBeDefined();
+    expect(
+      $('li.mpe-diff-added input.task-list-item-checkbox').attr('disabled'),
+    ).toBeUndefined();
+  });
 });

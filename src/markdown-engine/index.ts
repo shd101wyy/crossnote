@@ -136,6 +136,17 @@ export interface MarkdownEngineOutput {
   // slideConfigs: Array<object>
 }
 
+export type DiffFallbackReason = 'presentation';
+
+export interface MarkdownEngineDiffOutput extends MarkdownEngineOutput {
+  /**
+   * Set when `parseDiffMD` skipped inline diffing and returned `modified`
+   * directly (for example `'presentation'` when either side renders as a
+   * Reveal.js slide deck, which is not supported in inline diff mode).
+   */
+  diffFallbackReason?: DiffFallbackReason;
+}
+
 type MermaidExportWindow = Window & {
   __crossnoteMermaidExport?: {
     status: 'pending' | 'complete' | 'error';
@@ -4179,19 +4190,25 @@ sidebarTOCBtn.addEventListener('click', function(event) {
 
   /**
    * Parse `originalMarkdown` and `modifiedMarkdown` and return their combined
-   * inline HTML diff as a standard `MarkdownEngineOutput`.
+   * inline HTML diff as a `MarkdownEngineDiffOutput`.
    *
    * Metadata (`markdown`, `tocHTML`, `yamlConfig`, `JSAndCssFiles`) and engine
    * instance state reflect `modifiedMarkdown`. Because `diffRenderedHtml`
    * re-parses and re-serializes HTML after `parseMD`, the combined diff HTML is
    * passed through `sanitizeStableHTML` before returning to preserve Crossnote's
    * post-pass sanitization and mXSS invariants.
+   *
+   * Reveal.js presentations (`<!-- slide -->`) are currently out of scope for
+   * inline diff mode. If either side renders in presentation mode, `parseDiffMD`
+   * skips diffing and returns `modified` directly with
+   * `diffFallbackReason: 'presentation'` so hosts can inform the user without
+   * rendering stacked `.reveal` decks.
    */
   public async parseDiffMD(
     originalMarkdown: string,
     modifiedMarkdown: string,
     options: MarkdownEngineRenderOption,
-  ): Promise<MarkdownEngineOutput> {
+  ): Promise<MarkdownEngineDiffOutput> {
     const emptyOutput = (): MarkdownEngineOutput => {
       this.tocHTML = '';
       this.headings = [];
@@ -4208,12 +4225,17 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     };
 
     if (originalMarkdown === modifiedMarkdown) {
-      return modifiedMarkdown === ''
-        ? emptyOutput()
-        : this.parseMD(modifiedMarkdown, options);
+      if (modifiedMarkdown === '') {
+        return emptyOutput();
+      }
+      const output = await this.parseMD(modifiedMarkdown, options);
+      return output.yamlConfig['isPresentationMode']
+        ? { ...output, diffFallbackReason: 'presentation' }
+        : output;
     }
 
     let originalHtml = '';
+    let originalIsPresentation = false;
     if (originalMarkdown !== '') {
       const prevCodeChunksData = this.codeChunksData;
       this.codeChunksData = {};
@@ -4226,6 +4248,9 @@ sidebarTOCBtn.addEventListener('click', function(event) {
           importCounter: undefined,
         });
         originalHtml = originalParsed.html;
+        originalIsPresentation = Boolean(
+          originalParsed.yamlConfig['isPresentationMode'],
+        );
       } finally {
         this.codeChunksData = prevCodeChunksData;
       }
@@ -4235,6 +4260,16 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       modifiedMarkdown !== ''
         ? await this.parseMD(modifiedMarkdown, options)
         : emptyOutput();
+
+    if (
+      originalIsPresentation ||
+      Boolean(modifiedOutput.yamlConfig['isPresentationMode'])
+    ) {
+      return {
+        ...modifiedOutput,
+        diffFallbackReason: 'presentation',
+      };
+    }
 
     const rawDiffHtml = diffRenderedHtml(originalHtml, modifiedOutput.html);
     const html =
