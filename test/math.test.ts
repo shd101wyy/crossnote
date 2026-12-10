@@ -250,6 +250,8 @@ describe('Currency dollar signs', () => {
     // …and a closer may be followed by a word.
     ['an ordinal', 'the $i$th row'],
     ['a plural', 'all $x$s'],
+    // A space alone does not make it prose about an amount.
+    ['a space and no TeX sign', 'the term $a b$ is'],
   ])('still renders math: %s', (_name, md) => {
     expect(render(md)).toContain('class="katex"');
   });
@@ -296,6 +298,110 @@ describe('Currency dollar signs', () => {
     ['cafe\u0301$x$', false],
   ])('isDollarMathSpan(%j) is %s', (src, expected) => {
     expect(span(src)).toBe(expected);
+  });
+});
+
+// Regression: vscode-mpe#2516. The rule above takes a `$` glued to a letter
+// for a currency prefix (`R$`), and counted the letters of scripts that set
+// no space between a formula and the words around it — `公式$x$` — so no
+// formula written that way rendered, and the `$` of the next one paired with
+// the one before it.
+describe('Inline math in scripts that write no spaces', () => {
+  let notebook: Notebook;
+
+  beforeAll(async () => {
+    notebook = await Notebook.init({
+      notebookPath: path.resolve(__dirname, './markdown/test-files'),
+      config: { markdownParser: 'markdown-it' },
+    });
+  });
+
+  const render = (md: string) =>
+    notebook.renderMarkdown(md, { isForPreview: true });
+
+  // What was rendered as math, in order.
+  const formulas = (md: string) =>
+    Array.from(
+      render(md).matchAll(
+        /<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g,
+      ),
+      (match) => match[1],
+    );
+
+  it.each([
+    ['Chinese', '公式$x+y$表示', ['x+y']],
+    ['Chinese, two formulas', '函数$f(x)$在$[0,1]$上连续', ['f(x)', '[0,1]']],
+    ['Japanese', '方程式$x^2$である', ['x^2']],
+    ['Japanese, a kana before the sign', 'これを$x$とする', ['x']],
+    ['Japanese, katakana before the sign', 'コンパイル$T$にかかる', ['T']],
+    ['Korean', '공식$x$입니다', ['x']],
+    ['Thai', 'ราคา$x$บาท', ['x']],
+    ['Lao', 'ສູດ$x$ນີ້', ['x']],
+    ['Khmer', 'សមីការ$x$មាន', ['x']],
+    ['Myanmar', 'ဖော်မြူလာ$x$ဖြစ်', ['x']],
+    ['a TeX command after a word', '公式$\\alpha$表示', ['\\alpha']],
+    // A Latin letter right after a character of the script belongs to its word.
+    ['a Latin index after a word of the script', '第n$2^n$项', ['2^n']],
+    // Not prose about an amount: no word of the script is inside.
+    ['a formula that starts with a digit', '解$2x+1=0$，得', ['2x+1=0']],
+    ['a formula with a space in it', '公式$x y$表示', ['x y']],
+  ])(
+    'renders a formula glued to the word before it: %s',
+    (_name, md, expected) => {
+      expect(formulas(md)).toEqual(expected);
+      expect(render(md)).not.toContain('$');
+    },
+  );
+
+  it.each([
+    ['two prices', '咖啡$5，茶$6', '咖啡$5，茶$6'],
+    ['a price and a note', '金额$5元，备注$X', '金额$5元，备注$X'],
+    // Prose is written with the TeX signs as well: a price per unit, a range.
+    ['a price per unit', '价格$5/份，运费$另计', '价格$5/份，运费$另计'],
+    ['a price with a plus', '成本$5 + 税$另计', '成本$5 + 税$另计'],
+    ['a price range', '单价$100-，折扣$见公告', '单价$100-，折扣$见公告'],
+    ['a price with a star', '特价$5*，详情见$官网', '特价$5*，详情见$官网'],
+    [
+      'a price in an HTML table',
+      '<table><tr><td>咖啡$5，茶$6</td></tr></table>',
+      '<td>咖啡$5，茶$6</td>',
+    ],
+  ])('keeps an amount glued to a word as text: %s', (_name, md, kept) => {
+    expect(formulas(md)).toEqual([]);
+    expect(render(md)).toContain(kept);
+  });
+
+  it('keeps a link that stands between two prices a link', () => {
+    const md = '价格$5/份，详见[官网](https://example.com)$起';
+    expect(formulas(md)).toEqual([]);
+    expect(render(md)).toContain('<a href="https://example.com"');
+  });
+
+  it('renders a glued formula that starts with a number and carries TeX markup', () => {
+    expect(formulas('误差为$10^{-3}米$以下')).toEqual(['10^{-3}米']);
+    expect(formulas('价值$5 \\text{元}$左右')).toEqual(['5 \\text{元}']);
+  });
+
+  it('decides a span whose opener is not glued to a word as before', () => {
+    // Only an opener glued to a word of those scripts gets the test for prose
+    // above; this one starts a line.
+    expect(formulas('$1+1=2成立$')).toEqual(['1+1=2成立']);
+  });
+
+  it('renders the formula and keeps the price in the same line', () => {
+    expect(formulas('咖啡$5元，共$x$杯')).toEqual(['x']);
+    expect(render('咖啡$5元，共$x$杯')).toContain('咖啡$5元，共');
+  });
+
+  it.each<[string, boolean]>([
+    ['公式$x$', true],
+    ['金额$5元，备注$X', false],
+    ['价格$5/份，运费$另计', false],
+  ])('isDollarMathSpan(%j) is %s', (src, expected) => {
+    const open = src.indexOf('$');
+    expect(isDollarMathSpan(src, open, src.indexOf('$', open + 1))).toBe(
+      expected,
+    );
   });
 });
 
