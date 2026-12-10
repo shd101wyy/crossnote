@@ -239,7 +239,27 @@ export interface DomTextIndex {
   nodeStarts: Map<Node, number>;
 }
 
-const SKIPPED_PARENTS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+const SKIPPED_ELEMENTS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
+
+/**
+ * Elements whose entire subtree is excluded from the modified-side preview
+ * text index: non-rendered tags plus diff-removed blocks
+ * (`data-diff-side="original"`, `.mpe-diff-removed`) and inline diff
+ * deletions (`del.mpe-diff-del`). Plain Markdown strikethrough (`<del>`
+ * without `.mpe-diff-del`) remains indexed.
+ */
+function isSkippedElement(el: Element): boolean {
+  if (SKIPPED_ELEMENTS.has(el.tagName)) {
+    return true;
+  }
+  if (
+    el.getAttribute('data-diff-side') === 'original' ||
+    el.classList.contains('mpe-diff-removed')
+  ) {
+    return true;
+  }
+  return el.tagName === 'DEL' && el.classList.contains('mpe-diff-del');
+}
 
 export function buildDomTextIndex(root: Element): DomTextIndex {
   const chars: string[] = [];
@@ -247,13 +267,32 @@ export function buildDomTextIndex(root: Element): DomTextIndex {
   const offsets: number[] = [];
   const nodes: Text[] = [];
   const nodeStarts = new Map<Node, number>();
-  const walker = root.ownerDocument.createTreeWalker(root, 4 /* SHOW_TEXT */);
+  if (isSkippedElement(root)) {
+    return {
+      text: '',
+      nodes,
+      nodeIndices: new Int32Array(0),
+      offsets: new Int32Array(0),
+      nodeStarts,
+    };
+  }
+
+  const walker = root.ownerDocument.createTreeWalker(
+    root,
+    1 | 4 /* SHOW_ELEMENT | SHOW_TEXT */,
+    {
+      acceptNode(node: Node): number {
+        if (node.nodeType === 1 /* ELEMENT_NODE */) {
+          return isSkippedElement(node as Element)
+            ? 2 /* FILTER_REJECT */
+            : 3 /* FILTER_SKIP */;
+        }
+        return 1 /* FILTER_ACCEPT */;
+      },
+    },
+  );
 
   for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-    const parent = node.parentElement;
-    if (parent && SKIPPED_PARENTS.has(parent.tagName)) {
-      continue;
-    }
     const textNode = node as Text;
     const data = textNode.data;
     const nodeIndex = nodes.length;
