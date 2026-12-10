@@ -309,6 +309,38 @@ describe('DOMPurify sanitizeHtml (client-side)', () => {
       expect(result).toContain('xlink:href="#skin"');
     });
   });
+
+  describe('Inline diff markup preservation', () => {
+    it('preserves diff classes, ins/del elements, and diff data attributes', () => {
+      const diffHtml = [
+        '<p class="mpe-diff-block mpe-diff-removed" data-diff-side="original" data-original-line="2" data-original-lines="2-3">Removed</p>',
+        '<p class="mpe-diff-block mpe-diff-modified" data-diff-side="modified" data-source-line="2">Keep <del class="mpe-diff-del">old</del><ins class="mpe-diff-ins">new</ins></p>',
+        '<p class="mpe-diff-block mpe-diff-added" data-diff-side="modified" data-source-line="4">Added</p>',
+      ].join('\n');
+
+      const result = sanitize(diffHtml);
+      expect(result).toContain('mpe-diff-removed');
+      expect(result).toContain('data-diff-side="original"');
+      expect(result).toContain('data-original-line="2"');
+      expect(result).toContain('data-original-lines="2-3"');
+      expect(result).toContain('<del class="mpe-diff-del">old</del>');
+      expect(result).toContain('<ins class="mpe-diff-ins">new</ins>');
+      expect(result).toContain('mpe-diff-added');
+      expect(result).toContain('data-source-line="4"');
+    });
+
+    it('strips XSS payloads inside diff elements', () => {
+      const hostileDiff =
+        '<p class="mpe-diff-block mpe-diff-added" data-diff-side="modified" onclick="alert(1)">' +
+        '<ins class="mpe-diff-ins" onmouseover="alert(2)">ok</ins>' +
+        '<script>alert(3)</script>' +
+        '<a href="javascript:alert(4)">click</a></p>';
+
+      const result = sanitize(hostileDiff);
+      expect(result).not.toMatch(/onclick|onmouseover|<script|javascript:/i);
+      expect(result).toContain('<ins class="mpe-diff-ins">ok</ins>');
+    });
+  });
 });
 
 describe('sanitizeMermaidSvg', () => {

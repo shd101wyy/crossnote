@@ -1,0 +1,364 @@
+import * as cheerio from 'cheerio';
+import * as fs from 'fs';
+import * as path from 'path';
+import { mkdirSync, track } from '../src/lib/temp';
+import {
+  MarkdownEngine,
+  MarkdownEngineRenderOption,
+} from '../src/markdown-engine';
+import { Notebook, NotebookConfig } from '../src/notebook';
+import {
+  LONG_MUTATION,
+  MUTATIONS,
+  readAgain,
+} from './fixtures/mutating-markup';
+
+track();
+
+const DEFAULT_OPTIONS: MarkdownEngineRenderOption = {
+  isForPreview: true,
+  useRelativeFilePath: false,
+  hideFrontMatter: false,
+};
+
+async function createEngine(
+  diskContent: string,
+  {
+    config = {},
+    trusted = true,
+  }: { config?: Partial<NotebookConfig>; trusted?: boolean } = {},
+) {
+  const tmpDir = mkdirSync({ prefix: 'xnote-parse-diff-' });
+  const filePath = path.join(tmpDir, 'note.md');
+  fs.writeFileSync(filePath, diskContent);
+  const notebook = await Notebook.init({
+    notebookPath: tmpDir,
+    trusted,
+    config: {
+      markdownParser: 'markdown-it',
+      markdownYoBinaryPath: '',
+      ...config,
+    },
+  });
+  const engine = new MarkdownEngine({ notebook, filePath });
+  return { tmpDir, filePath, notebook, engine };
+}
+
+describe('MarkdownEngine.parseDiffMD', () => {
+  test('renders inline prose, list, code, table, and math diffs with modified metadata', async () => {
+    const oldMd = [
+      '---',
+      'title: Old Title',
+      '---',
+      '# Old Heading',
+      '',
+      'Summary paragraph with legacy wording.',
+      '',
+      '- Keep item',
+      '- Drop item',
+      '',
+      '```ts',
+      'const version = 1;',
+      '```',
+      '',
+      '| Col | Val |',
+      '| --- | --- |',
+      '| a   | 1   |',
+      '',
+      '$$a^2 + b^2 = c^2$$',
+      '',
+    ].join('\n');
+
+    const newMd = [
+      '---',
+      'title: New Title',
+      '---',
+      '# New Heading',
+      '',
+      'Summary paragraph with modern wording.',
+      '',
+      'Added paragraph.',
+      '',
+      '- Keep item',
+      '- Added item',
+      '',
+      '```ts',
+      'const version = 2;',
+      '```',
+      '',
+      '| Col | Val |',
+      '| --- | --- |',
+      '| a   | 2   |',
+      '',
+      '$$a^2 + b^2 = c^2$$',
+      '',
+    ].join('\n');
+
+    const { engine } = await createEngine(newMd);
+    const result = await engine.parseDiffMD(oldMd, newMd, DEFAULT_OPTIONS);
+    const $ = cheerio.load(result.html, null, false);
+
+    // Metadata reflects the modified document, not original.
+    expect(result.markdown).toBe(newMd);
+    expect(result.yamlConfig['title']).toBe('New Title');
+    expect(result.tocHTML).toContain('New Heading');
+    expect(result.tocHTML).not.toContain('Old Heading');
+
+    // Inline word diff in modified prose.
+    expect($('p.mpe-diff-modified del.mpe-diff-del').text()).toContain(
+      'legacy',
+    );
+    expect($('p.mpe-diff-modified ins.mpe-diff-ins').text()).toContain(
+      'modern',
+    );
+
+    // Added paragraph & list item alignment.
+    expect($('p.mpe-diff-added').text()).toContain('Added paragraph.');
+    expect($('li.mpe-diff-removed').text()).toContain('Drop item');
+    expect($('li.mpe-diff-removed').attr('data-diff-side')).toBe('original');
+    expect($('li.mpe-diff-removed').attr('data-source-line')).toBeUndefined();
+    expect($('li.mpe-diff-added').text()).toContain('Added item');
+
+    // Atomic code block and table stay paired removed + added.
+    expect($('pre.mpe-diff-removed')).toHaveLength(1);
+    expect($('pre.mpe-diff-added')).toHaveLength(1);
+    expect($('table.mpe-diff-removed')).toHaveLength(1);
+    expect($('table.mpe-diff-added')).toHaveLength(1);
+
+    // Unchanged trailing KaTeX math stays unmarked.
+    expect($('.katex-display').length).toBeGreaterThanOrEqual(1);
+    expect($('.mpe-diff-removed .katex-display')).toHaveLength(0);
+  });
+
+  test('keeps MathJax .mathjax-exps atomic through parseDiffMD', async () => {
+    const { engine } = await createEngine('$$a + c$$\n', {
+      config: { mathRenderingOption: 'MathJax' },
+    });
+
+    const result = await engine.parseDiffMD(
+      'Formula $a + b$ done.\n\n$$x + y$$\n',
+      'Formula $a + c$ done.\n\n$$x + z$$\n',
+      DEFAULT_OPTIONS,
+    );
+    const $ = cheerio.load(result.html, null, false);
+
+    expect($('.mathjax-exps del, .mathjax-exps ins')).toHaveLength(0);
+    expect($('p.mpe-diff-removed .mathjax-exps').text()).toContain('a + b');
+    expect($('p.mpe-diff-added .mathjax-exps').text()).toContain('a + c');
+  });
+
+  test('returns clean HTML without diff markers when both sides are identical', async () => {
+    const md = '# Same\n\nIdentical paragraph.\n';
+    const { engine } = await createEngine(md);
+
+    const result = await engine.parseDiffMD(md, md, DEFAULT_OPTIONS);
+    const $ = cheerio.load(result.html, null, false);
+
+    expect($('.mpe-diff-block')).toHaveLength(0);
+    expect($('del.mpe-diff-del, ins.mpe-diff-ins')).toHaveLength(0);
+    expect($('h1').text().trim()).toBe('Same');
+  });
+
+  test('handles empty originalMarkdown (new file) without falling back to disk', async () => {
+    const diskSentinel = '# Disk Sentinel Content\n\nShould never appear.\n';
+    const newMd = '# Brand New File\n\nFresh content.\n';
+    const { engine } = await createEngine(diskSentinel);
+
+    const result = await engine.parseDiffMD('', newMd, DEFAULT_OPTIONS);
+    const $ = cheerio.load(result.html, null, false);
+
+    expect(result.html).not.toContain('Disk Sentinel Content');
+    expect($('.mpe-diff-removed')).toHaveLength(0);
+    expect($('h1.mpe-diff-added').text().trim()).toBe('Brand New File');
+    expect($('p.mpe-diff-added').text()).toBe('Fresh content.');
+    expect(result.tocHTML).toContain('Brand New File');
+  });
+
+  test('handles empty modifiedMarkdown (deleted/emptied file) without falling back to disk', async () => {
+    const diskSentinel = '# Disk Sentinel Content\n\nShould never appear.\n';
+    const oldMd = '# Removed File\n\nOld content.\n';
+    const { engine } = await createEngine(diskSentinel);
+
+    const result = await engine.parseDiffMD(oldMd, '', DEFAULT_OPTIONS);
+    const $ = cheerio.load(result.html, null, false);
+
+    expect(result.html).not.toContain('Disk Sentinel Content');
+    expect($('.mpe-diff-added')).toHaveLength(0);
+    expect($('h1.mpe-diff-removed').text().trim()).toBe('Removed File');
+    expect($('h1.mpe-diff-removed').attr('data-diff-side')).toBe('original');
+    expect($('h1.mpe-diff-removed').attr('data-source-line')).toBeUndefined();
+    expect($('p.mpe-diff-removed').text()).toBe('Old content.');
+    expect(result.markdown).toBe('');
+    expect(result.tocHTML).toBe('');
+    expect(result.yamlConfig).toEqual({});
+    expect(result.JSAndCssFiles).toEqual([]);
+  });
+
+  test('handles both sides empty cleanly', async () => {
+    const { engine } = await createEngine('# Disk Sentinel\n');
+
+    const result = await engine.parseDiffMD('', '', DEFAULT_OPTIONS);
+    expect(result).toEqual({
+      html: '',
+      markdown: '',
+      tocHTML: '',
+      yamlConfig: {},
+      JSAndCssFiles: [],
+    });
+  });
+
+  test('does not trigger export_on_save from originalMarkdown', async () => {
+    const oldMd = [
+      '---',
+      'export_on_save:',
+      '  html: true',
+      '---',
+      '# Old',
+      '',
+    ].join('\n');
+    const newMd = '# New\n';
+    const { tmpDir, engine } = await createEngine(newMd);
+
+    await engine.parseDiffMD(oldMd, newMd, {
+      ...DEFAULT_OPTIONS,
+      triggeredBySave: true,
+    });
+
+    // Give any fire-and-forget export a tick if it were erroneously scheduled.
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(fs.existsSync(path.join(tmpDir, 'note.html'))).toBe(false);
+  });
+
+  test('isolates originalMarkdown code chunks so they do not leak into modified state', async () => {
+    const oldMd = '```bash {cmd=true id="old-only-chunk"}\necho old\n```\n';
+    const newMd = '# Clean Modified\n\nNo code chunks here.\n';
+    const { engine } = await createEngine(newMd, {
+      config: { enableScriptExecution: true },
+    });
+
+    const result = await engine.parseDiffMD(oldMd, newMd, DEFAULT_OPTIONS);
+    expect(result.html).toContain('old-only-chunk');
+    // If `old-only-chunk` had leaked into `codeChunksData`, running it with
+    // script execution enabled would execute `echo old` instead of returning ''.
+    const chunkResult = await engine.runCodeChunk('old-only-chunk');
+    expect(chunkResult).toBe('');
+  });
+
+  describe('post-pass sanitization and mXSS invariants', () => {
+    const block = (markup: string) => `<div>\n${markup}\n</div>\n`;
+
+    test.each([...MUTATIONS, LONG_MUTATION])(
+      'has no event handler once read again when payload is in modified: %s',
+      async (markup) => {
+        const { engine } = await createEngine('# Safe\n');
+        const result = await engine.parseDiffMD(
+          '# Baseline\n\nSafe text.\n',
+          `# Baseline\n\n${block(markup)}`,
+          DEFAULT_OPTIONS,
+        );
+        expect(readAgain(result.html)).toEqual([]);
+      },
+    );
+
+    test.each([...MUTATIONS, LONG_MUTATION])(
+      'has no event handler once read again when payload is in original: %s',
+      async (markup) => {
+        const { engine } = await createEngine('# Safe\n');
+        const result = await engine.parseDiffMD(
+          `# Baseline\n\n${block(markup)}`,
+          '# Baseline\n\nSafe text.\n',
+          DEFAULT_OPTIONS,
+        );
+        expect(readAgain(result.html)).toEqual([]);
+      },
+    );
+
+    test('keeps escaped markup-looking prose safely escaped through inline diffing', async () => {
+      const { engine } = await createEngine('');
+      const oldMd =
+        'Check literal &lt;img src=x onerror=alert(1)&gt; old value.\n';
+      const newMd =
+        'Check literal &lt;img src=x onerror=alert(1)&gt; new value.\n';
+
+      const result = await engine.parseDiffMD(oldMd, newMd, DEFAULT_OPTIONS);
+      expect(readAgain(result.html)).toEqual([]);
+      const $ = cheerio.load(result.html, null, false);
+      expect($('img')).toHaveLength(0);
+      expect($('p.mpe-diff-modified del.mpe-diff-del').text()).toBe('old');
+      expect($('p.mpe-diff-modified ins.mpe-diff-ins').text()).toBe('new');
+      expect($('p.mpe-diff-modified').text()).toContain(
+        '<img src=x onerror=alert(1)>',
+      );
+    });
+  });
+
+  test('enforces untrusted notebook invariants on both original and modified sides', async () => {
+    const outsideDir = mkdirSync({ prefix: 'xnote-outside-' });
+    const secretFile = path.join(outsideDir, 'secret.md');
+    fs.writeFileSync(secretFile, 'TOP_SECRET_OUTSIDE_CONTENT');
+    const outsideImg = path.join(outsideDir, 'secret.png');
+    fs.writeFileSync(outsideImg, 'png');
+
+    const { tmpDir, engine } = await createEngine('# Untrusted\n', {
+      trusted: false,
+    });
+
+    const relSecret = path.relative(tmpDir, secretFile);
+    const relImg = path.relative(tmpDir, outsideImg);
+    const oldMd = `@import "${relSecret}"\n\n<iframe src="file://${outsideImg}"></iframe>\n`;
+    const newMd = `# Untrusted\n\n![secret](${relImg})\n`;
+
+    const result = await engine.parseDiffMD(oldMd, newMd, DEFAULT_OPTIONS);
+    expect(result.html).not.toContain('TOP_SECRET_OUTSIDE_CONTENT');
+    expect(result.html).not.toContain(outsideImg);
+    const $ = cheerio.load(result.html, null, false);
+    expect($('iframe').attr('src')).toBeUndefined();
+    expect($('img').attr('src')).toBeUndefined();
+  });
+
+  test('integrates with generateHTMLTemplateForPreview via parsedOutput and config.isDiff', async () => {
+    const diskSentinel = '# Disk Sentinel Should Not Be Re-Parsed\n';
+    const oldMd = '# Doc\n\nThis paragraph has original wording.\n';
+    const newMd = '# Doc\n\nThis paragraph has updated wording.\n';
+    const { engine } = await createEngine(diskSentinel);
+
+    const diffOutput = await engine.parseDiffMD(oldMd, newMd, DEFAULT_OPTIONS);
+    const template = await engine.generateHTMLTemplateForPreview({
+      parsedOutput: diffOutput,
+      config: { isDiff: true },
+      vscodePreviewPanel: null,
+    });
+
+    const $ = cheerio.load(template);
+    const configAttr = $('#crossnote-data').attr('data-config') ?? '{}';
+    const parsedConfig = JSON.parse(configAttr) as { isDiff?: boolean };
+    expect(parsedConfig.isDiff).toBe(true);
+
+    const bodyHtml = $('body').attr('data-html') ?? '';
+    expect(bodyHtml).toContain('mpe-diff-modified');
+    expect(bodyHtml).not.toContain('Disk Sentinel');
+    expect(template).toContain('preview.css');
+  });
+
+  test('scales cleanly on large documents (1,000 blocks)', async () => {
+    const count = 1000;
+    const oldMd = Array.from(
+      { length: count },
+      (_, i) => `Paragraph ${i} with baseline text.`,
+    ).join('\n\n');
+    const newMd = Array.from({ length: count }, (_, i) =>
+      i % 20 === 0
+        ? `Paragraph ${i} with updated text.`
+        : `Paragraph ${i} with baseline text.`,
+    ).join('\n\n');
+
+    const { engine } = await createEngine(newMd);
+    const started = Date.now();
+    const result = await engine.parseDiffMD(oldMd, newMd, DEFAULT_OPTIONS);
+    const elapsed = Date.now() - started;
+
+    expect(elapsed).toBeLessThan(10_000);
+    const $ = cheerio.load(result.html, null, false);
+    expect($('p.mpe-diff-modified')).toHaveLength(count / 20);
+  });
+});

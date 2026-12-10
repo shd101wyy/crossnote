@@ -858,6 +858,11 @@ export interface WebviewConfig extends Partial<NotebookConfig> {
    * run buttons, task-list checkbox toggles, exports).
    */
   isWiki?: boolean;
+  /**
+   * When true, the preview is rendering an inline diff between an original and
+   * modified Markdown document (e.g. from `MarkdownEngine.parseDiffMD`).
+   */
+  isDiff?: boolean;
 }
 
 export enum PreviewMode {
