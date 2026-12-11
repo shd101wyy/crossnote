@@ -139,7 +139,7 @@ describe('buildDomTextIndex / domOffsetAt', () => {
     const root = document.createElement('div');
     root.innerHTML = [
       '<p class="mpe-diff-block mpe-diff-removed" data-diff-side="original" data-original-line="0">Old <strong><em>nested</em></strong> paragraph</p>',
-      '<div data-diff-side="original"><p>Removed wrapper <code>code</code></p></div>',
+      '<div class="mpe-diff-block mpe-diff-removed" data-diff-side="original"><p>Removed wrapper <code>code</code></p></div>',
       '<p class="mpe-diff-block mpe-diff-modified" data-diff-side="modified" data-source-line="0">',
       'Keep <del class="mpe-diff-del">removed <em>word</em></del><ins class="mpe-diff-ins">added</ins> and <del>strikethrough</del>',
       '</p>',
@@ -219,7 +219,8 @@ describe('buildDomTextIndex / domOffsetAt', () => {
 
   it('returns an empty index when root itself is a skipped element', () => {
     const removedRoot = document.createElement('div');
-    removedRoot.className = 'mpe-diff-removed';
+    removedRoot.className = 'mpe-diff-block mpe-diff-removed';
+    removedRoot.setAttribute('data-diff-side', 'original');
     removedRoot.innerHTML = '<p>Should not be indexed</p>';
 
     const index = buildDomTextIndex(removedRoot);

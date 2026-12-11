@@ -255,7 +255,10 @@ function isTextNode(node: AnyNode): node is Text {
  * task-list toggling:
  * - Move `data-source-line*` -> `data-original-line*` recursively.
  * - Move `id` -> `data-original-id` on HTML elements (leaving `<svg>`/`<math>`
- *   trees alone so internal SVG `#ref` / scoped `<style>` references stay intact).
+ *   trees alone so the removed copy's internal `#ref` / scoped `<style>`
+ *   references stay intact; when a removed and an added copy share internal
+ *   `id`s, both keep them and the added copy's references resolve to the
+ *   removed copy's — see #692).
  * - Disarm `.code-chunk` elements (move `data-id` -> `data-original-chunk-id`,
  *   strip `data-cmd`/`data-code`, remove `.code-chunk-btn-group` and `.status`).
  * - Disable `input.task-list-item-checkbox` elements.

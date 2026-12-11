@@ -243,19 +243,15 @@ const SKIPPED_ELEMENTS = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE']);
 
 /**
  * Elements whose entire subtree is excluded from the modified-side preview
- * text index: non-rendered tags plus diff-removed blocks
- * (`data-diff-side="original"`, `.mpe-diff-removed`) and inline diff
- * deletions (`del.mpe-diff-del`). Plain Markdown strikethrough (`<del>`
- * without `.mpe-diff-del`) remains indexed.
+ * text index: non-rendered tags plus diff-removed blocks (`.mpe-diff-removed`)
+ * and inline diff deletions (`del.mpe-diff-del`). Plain Markdown strikethrough
+ * (`<del>` without `.mpe-diff-del`) remains indexed.
  */
 function isSkippedElement(el: Element): boolean {
   if (SKIPPED_ELEMENTS.has(el.tagName)) {
     return true;
   }
-  if (
-    el.getAttribute('data-diff-side') === 'original' ||
-    el.classList.contains('mpe-diff-removed')
-  ) {
+  if (el.classList.contains('mpe-diff-removed')) {
     return true;
   }
   return el.tagName === 'DEL' && el.classList.contains('mpe-diff-del');

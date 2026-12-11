@@ -253,7 +253,7 @@ const INTERACTIVE_ELEMENTS =
  * Selector matching removed (`original`-side) diff subtrees whose controls and
  * click-to-reveal behavior must remain inert.
  */
-const REMOVED_DIFF_SELECTOR = '.mpe-diff-removed, [data-diff-side="original"]';
+const REMOVED_DIFF_SELECTOR = '.mpe-diff-removed';
 
 /**
  * The text node and offset under a viewport point.
@@ -1659,9 +1659,6 @@ const PreviewContainer = createContainer(() => {
     const codeChunks =
       previewElement.current.getElementsByClassName('code-chunk');
     for (let i = 0; i < codeChunks.length; i++) {
-      if (codeChunks[i].closest(REMOVED_DIFF_SELECTOR)) {
-        continue;
-      }
       codeChunks[i].classList.add('running');
     }
 
@@ -1676,9 +1673,6 @@ const PreviewContainer = createContainer(() => {
       previewElement.current.getElementsByClassName('code-chunk');
     for (let i = elements.length - 1; i >= 0; i--) {
       const codeChunkElement = elements[i];
-      if (codeChunkElement.closest(REMOVED_DIFF_SELECTOR)) {
-        continue;
-      }
       const dataSourceLineElement =
         codeChunkElement.querySelector('[data-source-line]');
       if (dataSourceLineElement) {
@@ -1706,9 +1700,6 @@ const PreviewContainer = createContainer(() => {
 
     for (let i = 0; i < codeChunks.length; i++) {
       const codeChunk = codeChunks[i];
-      if (codeChunk.closest(REMOVED_DIFF_SELECTOR)) {
-        continue;
-      }
       const id = codeChunk.getAttribute('data-id');
 
       // bind click event
@@ -2049,9 +2040,10 @@ const PreviewContainer = createContainer(() => {
       if (li?.tagName === 'LI') {
         li.classList.add('task-list-item');
 
-        if (isWiki || checkbox.closest(REMOVED_DIFF_SELECTOR)) {
-          // Read-only snapshots (wiki) and removed diff items have no live
-          // target line to toggle, so clicks stay inert.
+        if (isWiki) {
+          // The wiki is a read-only snapshot — there is no file behind the
+          // checkbox to update, so clicks are inert (CSS also disables the
+          // pointer on the checkbox itself).
           checkbox.onclick = (event) => {
             event.preventDefault();
           };
