@@ -220,6 +220,7 @@ export async function runCodeChunk(
       // common code chunk
       // I put this line here because some code chunks like `toc` still need to be run.
       if (!enableScriptExecution) {
+        codeChunkData.running = false;
         return ''; // code chunk is disabled.
       }
 
