@@ -7,7 +7,7 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 ### Features
 
 - **Chrome PDF export now includes document outline (bookmarks) by default** — Puppeteer PDF exports pass `outline: true` so headings are emitted as PDF bookmarks without per-file front matter; notes can still opt out via `puppeteer: { outline: false }` or `chrome: { outline: false }`, and notes that set `tagged: false` keep untagged output ([#682](https://github.com/shd101wyy/crossnote/pull/682) by @shd101wyy; [#681](https://github.com/shd101wyy/crossnote/issues/681) reported by @lengjingzju).
-- **Inline Markdown diff rendering via `MarkdownEngine.parseDiffMD`** — hosts can now render a sanitized inline HTML diff between an original and modified Markdown document (with `.mpe-diff-*` preview styles, `WebviewConfig.isDiff`, and DOMPurify diff attribute support) while leaving existing `parseMD` rendering unchanged ([#680](https://github.com/shd101wyy/crossnote/pull/680), [#687](https://github.com/shd101wyy/crossnote/pull/687) by @tallavi).
+- **Inline Markdown diff rendering via `MarkdownEngine.parseDiffMD`** — hosts can now render a sanitized inline HTML diff between an original and modified Markdown document (with `.mpe-diff-*` preview styles, `WebviewConfig.isDiff`, diff-safe DOM text indexing, removed-block `id` deduplication and inert controls, and clean fallback with `diffFallbackReason: 'presentation'` for Reveal.js presentations) while leaving existing `parseMD` rendering unchanged ([#680](https://github.com/shd101wyy/crossnote/pull/680), [#687](https://github.com/shd101wyy/crossnote/pull/687), [#691](https://github.com/shd101wyy/crossnote/pull/691) by @tallavi).
 
 ### Improvements
 

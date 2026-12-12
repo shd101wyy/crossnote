@@ -111,9 +111,6 @@ const CONFIG = {
     // data-* attributes used by crossnote
     'data-source-line',
     'data-source-lines',
-    'data-original-line',
-    'data-original-lines',
-    'data-diff-side',
     'data-id',
     'data-cmd',
     'data-code',

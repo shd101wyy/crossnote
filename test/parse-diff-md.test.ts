@@ -237,11 +237,168 @@ describe('MarkdownEngine.parseDiffMD', () => {
     });
 
     const result = await engine.parseDiffMD(oldMd, newMd, DEFAULT_OPTIONS);
-    expect(result.html).toContain('old-only-chunk');
+    const $ = cheerio.load(result.html, null, false);
+    expect(
+      $('.code-chunk.mpe-diff-removed').attr('data-original-chunk-id'),
+    ).toBe('old-only-chunk');
+    expect($('.code-chunk.mpe-diff-removed').attr('data-id')).toBeUndefined();
+    expect(
+      $('.code-chunk.mpe-diff-removed .code-chunk-btn-group'),
+    ).toHaveLength(0);
     // If `old-only-chunk` had leaked into `codeChunksData`, running it with
     // script execution enabled would execute `echo old` instead of returning ''.
     const chunkResult = await engine.runCodeChunk('old-only-chunk');
     expect(chunkResult).toBe('');
+  });
+
+  test('does not execute run_on_save code chunks from originalMarkdown', async () => {
+    const oldMd = [
+      '```javascript {cmd="node.vm" run_on_save=true id="old-run"}',
+      '() => "ran-old" + "-chunk"',
+      '```',
+      '',
+    ].join('\n');
+    const newMd = '# Modified Without Chunks\n';
+    const { engine } = await createEngine(newMd, {
+      config: { enableScriptExecution: true },
+    });
+
+    const diffResult = await engine.parseDiffMD(oldMd, newMd, {
+      ...DEFAULT_OPTIONS,
+      triggeredBySave: true,
+    });
+    expect(diffResult.html).not.toContain('ran-old-chunk');
+
+    // Positive control: plain parseMD with the same options executes the chunk.
+    const controlResult = await engine.parseMD(oldMd, {
+      ...DEFAULT_OPTIONS,
+      triggeredBySave: true,
+    });
+    expect(controlResult.html).toContain('ran-old-chunk');
+  });
+
+  test('deduplicates heading ids and disarms removed code chunks and task checkboxes end to end', async () => {
+    const oldMd = [
+      '## Setup',
+      '',
+      '```bash {cmd=true id="demo"}',
+      'echo old',
+      '```',
+      '',
+      '- [ ] Removed task',
+      '- [ ] Kept task',
+      '',
+    ].join('\n');
+    const newMd = [
+      '### Setup',
+      '',
+      '```bash {cmd=true id="demo"}',
+      'echo new',
+      '```',
+      '',
+      '- [ ] Kept task',
+      '- [x] Added task',
+      '',
+    ].join('\n');
+
+    const { engine } = await createEngine(newMd);
+    const result = await engine.parseDiffMD(oldMd, newMd, DEFAULT_OPTIONS);
+    const $ = cheerio.load(result.html, null, false);
+
+    // Only the live added heading keeps id="setup".
+    expect($('[id="setup"]')).toHaveLength(1);
+    expect($('h3.mpe-diff-added').attr('id')).toBe('setup');
+    expect($('h2.mpe-diff-removed').attr('id')).toBeUndefined();
+    expect($('h2.mpe-diff-removed').attr('data-original-id')).toBe('setup');
+
+    // Only the live added code chunk keeps data-id="demo" and run buttons.
+    expect($('.code-chunk[data-id="demo"]')).toHaveLength(1);
+    expect($('.code-chunk.mpe-diff-added').attr('data-id')).toBe('demo');
+    expect($('.code-chunk.mpe-diff-added .code-chunk-btn-group')).toHaveLength(
+      1,
+    );
+    expect($('.code-chunk.mpe-diff-removed').attr('data-id')).toBeUndefined();
+    expect(
+      $('.code-chunk.mpe-diff-removed').attr('data-original-chunk-id'),
+    ).toBe('demo');
+    expect(
+      $('.code-chunk.mpe-diff-removed .code-chunk-btn-group'),
+    ).toHaveLength(0);
+
+    // Removed task checkbox is disabled; added task checkbox remains enabled.
+    expect(
+      $('li.mpe-diff-removed input.task-list-item-checkbox').attr('disabled'),
+    ).toBeDefined();
+    expect(
+      $('li.mpe-diff-added input.task-list-item-checkbox').attr('disabled'),
+    ).toBeUndefined();
+  });
+
+  describe('presentation mode fallback (currently out of scope for inline diffs)', () => {
+    const deckOld =
+      '<!-- slide -->\n# Slide 1\n\nOld text.\n\n<!-- slide -->\n## Slide 2\n';
+    const deckNew =
+      '<!-- slide -->\n# Slide 1\n\nNew text.\n\n<!-- slide -->\n## Slide 2\n';
+    const normalDoc = '# Normal Doc\n\nJust a regular paragraph.\n';
+
+    test('falls back to modified presentation when both sides are presentations (changed or identical)', async () => {
+      const { engine } = await createEngine(deckNew);
+
+      const changed = await engine.parseDiffMD(
+        deckOld,
+        deckNew,
+        DEFAULT_OPTIONS,
+      );
+      expect(changed.diffFallbackReason).toBe('presentation');
+      expect(changed.yamlConfig['isPresentationMode']).toBe(true);
+      const $changed = cheerio.load(changed.html, null, false);
+      expect($changed('.reveal')).toHaveLength(1);
+      expect($changed('.mpe-diff-block')).toHaveLength(0);
+      expect(changed.html).toContain('New text.');
+      expect(changed.html).not.toContain('Old text.');
+
+      const identical = await engine.parseDiffMD(
+        deckNew,
+        deckNew,
+        DEFAULT_OPTIONS,
+      );
+      expect(identical.diffFallbackReason).toBe('presentation');
+      expect(identical.yamlConfig['isPresentationMode']).toBe(true);
+      const $identical = cheerio.load(identical.html, null, false);
+      expect($identical('.reveal')).toHaveLength(1);
+    });
+
+    test('falls back to modified presentation when slide markers are added', async () => {
+      const { engine } = await createEngine(deckNew);
+
+      const result = await engine.parseDiffMD(
+        normalDoc,
+        deckNew,
+        DEFAULT_OPTIONS,
+      );
+      expect(result.diffFallbackReason).toBe('presentation');
+      expect(result.yamlConfig['isPresentationMode']).toBe(true);
+      const $ = cheerio.load(result.html, null, false);
+      expect($('.reveal')).toHaveLength(1);
+      expect($('.mpe-diff-block')).toHaveLength(0);
+      expect(result.html).not.toContain('Just a regular paragraph.');
+    });
+
+    test('falls back to modified normal document when slide markers are removed', async () => {
+      const { engine } = await createEngine(normalDoc);
+
+      const result = await engine.parseDiffMD(
+        deckOld,
+        normalDoc,
+        DEFAULT_OPTIONS,
+      );
+      expect(result.diffFallbackReason).toBe('presentation');
+      expect(result.yamlConfig['isPresentationMode']).toBeFalsy();
+      const $ = cheerio.load(result.html, null, false);
+      expect($('.reveal')).toHaveLength(0);
+      expect($('.mpe-diff-block')).toHaveLength(0);
+      expect($('h1').text().trim()).toBe('Normal Doc');
+    });
   });
 
   describe('post-pass sanitization and mXSS invariants', () => {

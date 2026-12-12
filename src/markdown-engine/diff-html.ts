@@ -102,6 +102,8 @@ const LINE_ATTR = 'data-source-line';
 const LINES_ATTR = 'data-source-lines';
 const ORIGINAL_LINE_ATTR = 'data-original-line';
 const ORIGINAL_LINES_ATTR = 'data-original-lines';
+const ORIGINAL_ID_ATTR = 'data-original-id';
+const ORIGINAL_CHUNK_ID_ATTR = 'data-original-chunk-id';
 
 const MIN_PROSE_SIMILARITY = 0.45;
 const MIN_MULTIWORD_PROSE_SIMILARITY = 0.3;
@@ -248,15 +250,24 @@ function isTextNode(node: AnyNode): node is Text {
 }
 
 /**
- * Move `data-source-line` / `data-source-lines` to `data-original-line` /
- * `data-original-lines` recursively so removed blocks never interfere with
- * modified-side scroll/line mapping.
+ * Prepare a removed (`original`) subtree so it never interferes with live
+ * `modified`-side scroll sync, anchor links, code-chunk execution, or
+ * task-list toggling:
+ * - Move `data-source-line*` -> `data-original-line*` recursively.
+ * - Move `id` -> `data-original-id` on HTML elements (leaving `<svg>`/`<math>`
+ *   trees alone so the removed copy's internal `#ref` / scoped `<style>`
+ *   references stay intact; when a removed and an added copy share internal
+ *   `id`s, both keep them and the added copy's references resolve to the
+ *   removed copy's — see #692).
+ * - Disarm `.code-chunk` elements (move `data-id` -> `data-original-chunk-id`,
+ *   strip `data-cmd`/`data-code`, remove `.code-chunk-btn-group` and `.status`).
+ * - Disable `input.task-list-item-checkbox` elements.
  */
-function relocateSourceLineAttributes(
+function prepareRemovedSubtree(
   $: CheerioAPI,
   $root: cheerio.Cheerio<Element>,
 ): void {
-  const relocateOn = (el: Element): void => {
+  const relocateLineAttrs = (el: Element): void => {
     const $el = $(el);
     const line = $el.attr(LINE_ATTR);
     if (line !== undefined) {
@@ -271,11 +282,52 @@ function relocateSourceLineAttributes(
   };
 
   $root.each((_, el: Element) => {
-    relocateOn(el);
+    relocateLineAttrs(el);
   });
   $root.find(`[${LINE_ATTR}], [${LINES_ATTR}]`).each((_, el: Element) => {
-    relocateOn(el);
+    relocateLineAttrs(el);
   });
+
+  const relocateId = (el: Element): void => {
+    const $el = $(el);
+    if ($el.closest('svg, math').length > 0) {
+      return;
+    }
+    const id = $el.attr('id');
+    if (id !== undefined) {
+      $el.attr(ORIGINAL_ID_ATTR, id);
+      $el.removeAttr('id');
+    }
+  };
+
+  $root.filter('[id]').each((_, el: Element) => {
+    relocateId(el);
+  });
+  $root.find('[id]').each((_, el: Element) => {
+    relocateId(el);
+  });
+
+  $root
+    .filter('.code-chunk')
+    .add($root.find('.code-chunk'))
+    .each((_, el: Element) => {
+      const $chunk = $(el);
+      const chunkId = $chunk.attr('data-id');
+      if (chunkId !== undefined) {
+        $chunk.attr(ORIGINAL_CHUNK_ID_ATTR, chunkId);
+        $chunk.removeAttr('data-id');
+      }
+      $chunk.removeAttr('data-cmd');
+      $chunk.removeAttr('data-code');
+      $chunk.find('.code-chunk-btn-group, .status').remove();
+    });
+
+  $root
+    .filter('input.task-list-item-checkbox')
+    .add($root.find('input.task-list-item-checkbox'))
+    .each((_, el: Element) => {
+      $(el).attr('disabled', '');
+    });
 }
 
 function markBlockHtml(html: string, side: 'original' | 'modified'): string {
@@ -291,7 +343,7 @@ function markBlockHtml(html: string, side: 'original' | 'modified'): string {
       $el.addClass(diffClass);
       $el.attr('data-diff-side', side);
       if (side === 'original') {
-        relocateSourceLineAttributes($, $el);
+        prepareRemovedSubtree($, $el);
       }
     });
     return $.html();
@@ -781,8 +833,10 @@ function diffEntrySequences(
 
 /**
  * Diff two rendered HTML fragments at the block and inline prose level,
- * preserving `modified` `data-source-line` attributes and relocating
- * `data-source-line` on removed `original` blocks to `data-original-line`.
+ * preserving `modified` `data-source-line` attributes and preparing removed
+ * `original` subtrees (`data-source-line*` -> `data-original-line*`,
+ * HTML `id` -> `data-original-id`, disarmed `.code-chunk` controls, and
+ * disabled task-list checkboxes).
  *
  * Top-level HTML comment nodes are dropped by `extractEntries` (they are
  * neither text nor elements; harmless in a rendered diff view).

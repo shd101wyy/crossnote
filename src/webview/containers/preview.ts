@@ -250,6 +250,12 @@ const INTERACTIVE_ELEMENTS =
   'a, button, input, select, textarea, label, summary, [role="button"], [contenteditable="true"], .run-btn, .run-all-btn, .monaco-editor';
 
 /**
+ * Selector matching removed (`original`-side) diff subtrees whose controls and
+ * click-to-reveal behavior must remain inert.
+ */
+const REMOVED_DIFF_SELECTOR = '.mpe-diff-removed';
+
+/**
  * The text node and offset under a viewport point.
  */
 function caretAtPoint(
@@ -1607,7 +1613,9 @@ const PreviewContainer = createContainer(() => {
         return;
       }
 
-      const codeChunk = document.querySelector(`.code-chunk[data-id="${id}"]`);
+      const codeChunk = Array.from(
+        document.querySelectorAll(`.code-chunk[data-id="${id}"]`),
+      ).find((el) => !el.closest(REMOVED_DIFF_SELECTOR));
       if (!codeChunk) {
         return;
       }
@@ -3052,7 +3060,8 @@ const PreviewContainer = createContainer(() => {
         event.ctrlKey ||
         event.metaKey ||
         event.shiftKey ||
-        target.closest(INTERACTIVE_ELEMENTS)
+        target.closest(INTERACTIVE_ELEMENTS) ||
+        target.closest(REMOVED_DIFF_SELECTOR)
       ) {
         return;
       }

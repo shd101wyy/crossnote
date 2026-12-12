@@ -134,6 +134,99 @@ describe('buildDomTextIndex / domOffsetAt', () => {
     expect(domOffsetAt(index, world, 1)).toBe('hellobig'.length);
     expect(domOffsetAt(index, document.createTextNode('x'), 0)).toBe(-1);
   });
+
+  it('skips removed diff subtrees (including nested markup) and inline del.mpe-diff-del while keeping plain del and ins', () => {
+    const root = document.createElement('div');
+    root.innerHTML = [
+      '<p class="mpe-diff-block mpe-diff-removed" data-diff-side="original" data-original-line="0">Old <strong><em>nested</em></strong> paragraph</p>',
+      '<div class="mpe-diff-block mpe-diff-removed" data-diff-side="original"><p>Removed wrapper <code>code</code></p></div>',
+      '<p class="mpe-diff-block mpe-diff-modified" data-diff-side="modified" data-source-line="0">',
+      'Keep <del class="mpe-diff-del">removed <em>word</em></del><ins class="mpe-diff-ins">added</ins> and <del>strikethrough</del>',
+      '</p>',
+      '<p class="mpe-diff-block mpe-diff-added" data-diff-side="modified" data-source-line="2">Fresh line</p>',
+      '<noscript><p>Fallback hidden</p></noscript>',
+    ].join('');
+
+    const index = buildDomTextIndex(root);
+    expect(index.text).toBe('keepaddedandstrikethroughfreshline');
+
+    const removedNestedText = root.querySelector(
+      '.mpe-diff-removed em',
+    )!.firstChild!;
+    const inlineDelText = root.querySelector('del.mpe-diff-del')!.firstChild!;
+    const inlineInsText = root.querySelector('ins.mpe-diff-ins')!.firstChild!;
+    const plainDelText = root.querySelector(
+      'del:not(.mpe-diff-del)',
+    )!.firstChild!;
+
+    expect(domOffsetAt(index, removedNestedText, 0)).toBe(-1);
+    expect(domOffsetAt(index, inlineDelText, 0)).toBe(-1);
+    expect(domOffsetAt(index, inlineInsText, 0)).toBe('keep'.length);
+    expect(domOffsetAt(index, plainDelText, 0)).toBe('keepaddedand'.length);
+  });
+
+  it('advances domOffsetAtBoundary past leading or surrounding skipped diff nodes', () => {
+    const root = document.createElement('div');
+    root.innerHTML = [
+      '<p class="mpe-diff-removed" data-diff-side="original">Deleted block</p>',
+      '<p class="mpe-diff-modified" data-diff-side="modified"><del class="mpe-diff-del">old</del><ins class="mpe-diff-ins">new</ins> tail</p>',
+      '<p class="mpe-diff-removed" data-diff-side="original">Trailing deleted</p>',
+    ].join('');
+
+    const index = buildDomTextIndex(root);
+    expect(index.text).toBe('newtail');
+
+    const [removedFirst, modifiedP, removedLast] = Array.from(
+      root.querySelectorAll('p'),
+    );
+    // Block start when `<del class="mpe-diff-del">` is the first child.
+    expect(domOffsetAtBoundary(index, root, modifiedP, 0)).toBe(0);
+    // Boundary inside a leading removed block advances to the next live text.
+    expect(domOffsetAtBoundary(index, root, removedFirst.firstChild!, 2)).toBe(
+      0,
+    );
+    // Boundary inside a trailing removed block clamps to index.text.length.
+    expect(domOffsetAtBoundary(index, root, removedLast.firstChild!, 1)).toBe(
+      'newtail'.length,
+    );
+  });
+
+  it('matches modified source text cleanly across inline diff edits and removed blocks', () => {
+    const modifiedMd = [
+      '# Release Notes',
+      '',
+      'The quick brown fox jumps over the lazy dog.',
+      '',
+      'Final unchanged closing sentence here.',
+    ].join('\n');
+    const root = document.createElement('div');
+    root.innerHTML = [
+      '<h1>Release Notes</h1>',
+      '<p class="mpe-diff-block mpe-diff-removed" data-diff-side="original">Obsolete deleted paragraph before edits.</p>',
+      '<p class="mpe-diff-block mpe-diff-modified" data-diff-side="modified">The quick <del class="mpe-diff-del">slow red</del><ins class="mpe-diff-ins">brown</ins> fox jumps over the lazy dog.</p>',
+      '<p>Final unchanged closing sentence here.</p>',
+    ].join('');
+
+    const source = buildSourceTextIndex(modifiedMd);
+    const dom = buildDomTextIndex(root);
+    expect(dom.text).toBe(source.text);
+
+    const foxOffset = source.text.indexOf('foxjumps');
+    expect(
+      findCorrespondingOffsets(source.text, foxOffset, dom.text, foxOffset),
+    ).toEqual([foxOffset]);
+  });
+
+  it('returns an empty index when root itself is a skipped element', () => {
+    const removedRoot = document.createElement('div');
+    removedRoot.className = 'mpe-diff-block mpe-diff-removed';
+    removedRoot.setAttribute('data-diff-side', 'original');
+    removedRoot.innerHTML = '<p>Should not be indexed</p>';
+
+    const index = buildDomTextIndex(removedRoot);
+    expect(index.text).toBe('');
+    expect(index.nodes).toEqual([]);
+  });
 });
 
 describe('findCorrespondingOffsets', () => {
