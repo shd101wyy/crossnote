@@ -298,7 +298,8 @@ describe('Currency dollar signs', () => {
     ['$i$th', true],
     ['R$ 10 e R$ 20', false],
     ['$5 a $10', false],
-    // A space before the closer alone does not open a formula.
+    // A space on either side of the formula, and before the closer alone.
+    ['$ x $', true],
     ['$x $', false],
     // A letter outside the BMP is two UTF-16 code units.
     ['\u{1D445}$ abc \u{1D445}$, ok', false],
