@@ -177,6 +177,17 @@ describe('Math rendering', () => {
   });
 });
 
+// What a notebook renders as math, in order.
+const formulasOf = (notebook: Notebook, md: string) =>
+  Array.from(
+    notebook
+      .renderMarkdown(md, { isForPreview: true })
+      .matchAll(
+        /<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g,
+      ),
+    (match) => match[1],
+  );
+
 // Regression: currency dollar signs.  The `$…$` inline rule used to pair
 // any two dollar signs in a paragraph, so "R$ 10 … R$11" rendered the text
 // between them as a formula.  A `$` glued to a letter or digit, or followed
@@ -262,10 +273,6 @@ describe('Currency dollar signs', () => {
     expect(html).not.toContain('$');
   });
 
-  it('treats `$ x $` (spaces inside) as text, as Pandoc does', () => {
-    expect(render('so $ x $ is text')).not.toContain('class="katex"');
-  });
-
   it('renders the formula and keeps the price in the same paragraph', () => {
     const html = render('$x$ custa R$ 10');
     expect(html).toContain('class="katex"');
@@ -291,7 +298,8 @@ describe('Currency dollar signs', () => {
     ['$i$th', true],
     ['R$ 10 e R$ 20', false],
     ['$5 a $10', false],
-    ['$ x $', false],
+    // A space before the closer alone does not open a formula.
+    ['$x $', false],
     // A letter outside the BMP is two UTF-16 code units.
     ['\u{1D445}$ abc \u{1D445}$, ok', false],
     // A letter with a decomposed (combining) accent.
@@ -319,14 +327,7 @@ describe('Inline math in scripts that write no spaces', () => {
   const render = (md: string) =>
     notebook.renderMarkdown(md, { isForPreview: true });
 
-  // What was rendered as math, in order.
-  const formulas = (md: string) =>
-    Array.from(
-      render(md).matchAll(
-        /<annotation encoding="application\/x-tex">([\s\S]*?)<\/annotation>/g,
-      ),
-      (match) => match[1],
-    );
+  const formulas = (md: string) => formulasOf(notebook, md);
 
   it.each([
     ['Chinese', '公式$x+y$表示', ['x+y']],
@@ -402,6 +403,57 @@ describe('Inline math in scripts that write no spaces', () => {
     expect(isDollarMathSpan(src, open, src.indexOf('$', open + 1))).toBe(
       expected,
     );
+  });
+});
+
+// Regression: #693. The rule above takes any `$` after a space for a currency
+// sign that closes prose (`$HOME or $PATH`), so a formula written with a space
+// on either side of it — `$ x $` — stayed text, as it does in Pandoc.
+describe('Inline math with a space on either side', () => {
+  let notebook: Notebook;
+
+  beforeAll(async () => {
+    notebook = await Notebook.init({
+      notebookPath: path.resolve(__dirname, './markdown/test-files'),
+      config: { markdownParser: 'markdown-it' },
+    });
+  });
+
+  const render = (md: string) =>
+    notebook.renderMarkdown(md, { isForPreview: true });
+  const formulas = (md: string) => formulasOf(notebook, md);
+
+  it.each([
+    ['a letter', 'so $ x $ is', 'x'],
+    ['TeX markup', 'the set $ \\mathbb{R} $ is', '\\mathbb{R}'],
+    ['no TeX markup', 'brackets $ ( x ) $ here', '( x )'],
+    // TeX markup keeps it a formula, though it starts with a digit.
+    ['a power', '$ 2^n $ elements', '2^n'],
+  ])(
+    'renders a formula with a space on either side of it: %s',
+    (_name, md, tex) => {
+      expect(formulas(md)).toEqual([tex]);
+      expect(render(md)).not.toContain('$');
+    },
+  );
+
+  it('pairs three such formulas written in a row', () => {
+    expect(formulas('$ a $ $ b $ $ c $')).toEqual(['a', 'b', 'c']);
+  });
+
+  it('renders one that follows a word of a script that writes no spaces', () => {
+    expect(formulas('是行内公式 $ x+y $')).toEqual(['x+y']);
+  });
+
+  it('renders one inside an HTML <td>', () => {
+    const html = render('<table><tr><td>$ x $</td></tr></table>');
+    expect(html).toContain('class="katex"');
+    expect(html).not.toContain('$ x $');
+  });
+
+  it('keeps an amount with a space on either side of it as text', () => {
+    expect(formulas('custa $ 5 $ hoje')).toEqual([]);
+    expect(render('custa $ 5 $ hoje')).toContain('custa $ 5 $ hoje');
   });
 });
 
