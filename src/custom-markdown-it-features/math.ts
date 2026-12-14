@@ -51,8 +51,11 @@ const SPACE = /\s/;
  * - the span is prose about an amount: it starts with one (`$5`, `$ 5`),
  *   has a space and no TeX (`$5 to $10`); `$5$`, `$2x$` and `$1+1=2$` are
  *   still formulas;
- * - the closer follows a space, as in Pandoc (`$ x $`, `$HOME or $PATH`),
- *   or precedes an amount (`$0.204 … US$ 0,0017`).
+ * - the closer follows a space, unless the opener has one too: `$ x $` is a
+ *   formula with a space on either side of it, as in VS Code's built-in
+ *   preview, while `$x $` and `$HOME or $PATH` are text (the rule of Pandoc
+ *   for the closer alone) — or the closer precedes an amount
+ *   (`$0.204 … US$ 0,0017`).
  */
 export function isDollarMathSpan(
   src: string,
@@ -78,7 +81,9 @@ export function isDollarMathSpan(
   if (AMOUNT.test(content) && prose) {
     return false;
   }
-  if (SPACE.test(src.charAt(close - 1))) {
+  // A space before the closer alone is Pandoc's rule for prose between two
+  // signs (`$HOME or $PATH`); on either side of the formula it is padding.
+  if (SPACE.test(src.charAt(close - 1)) && !SPACE.test(src.charAt(open + 1))) {
     return false;
   }
   return !AMOUNT.test(src.slice(close + 1, close + 3));
