@@ -573,10 +573,12 @@ describe('diffRenderedHtml', () => {
     '<style>#logo .part { fill: url(#paint) }',
     'svg#logo rect { stroke: url( "#paint" ) }',
     '.shade { fill: url(#cafe) } .tint { color: #cafe; stroke: #fff }',
+    '.cap { background: URL(#paint) }',
+    '.quoted { background: url("a)b") ; fill: url(#paint) }',
     'g::before { content: "#logo" } /* #logo and url(#paint) */',
     '.page { background: url(page.html#logo) }</style>',
     '<defs><linearGradient id="paint"></linearGradient><clipPath id="clip"></clipPath><mask id="mask"></mask><g id="cafe"></g></defs>',
-    '<g id="part" class="part" fill="url(#paint)" clip-path="url(\'#clip\')" style="mask: url(&quot;#mask&quot;)" data-note="#part, see #logo"></g>',
+    '<g id="part" class="part" fill="url(#paint)" stroke="URL(#paint)" clip-path="url(\'#clip\')" style="mask: url(&quot;#mask&quot;)" data-note="#part, see #logo"></g>',
     '<rect fill="#cafe"></rect>',
     '<use xlink:href="#part"></use>',
     '<use xlink:href="#cafe"></use>',
@@ -601,9 +603,10 @@ describe('diffRenderedHtml', () => {
     const { html, $ } = diffWithRemovedSvg();
     const removed = $('li.mpe-diff-removed svg');
 
-    // An href, xlink:href too, and url(…) in any attribute.
+    // An href, xlink:href too, and url(…) in any attribute, in either case.
     const part = removed.find('g#mpe-diff-removed-part');
     expect(part.attr('fill')).toBe('url(#mpe-diff-removed-paint)');
+    expect(part.attr('stroke')).toBe('URL(#mpe-diff-removed-paint)');
     expect(part.attr('clip-path')).toBe("url('#mpe-diff-removed-clip')");
     expect(part.attr('style')).toBe('mask: url("#mpe-diff-removed-mask")');
     expect(html).toContain('<use xlink:href="#mpe-diff-removed-part"></use>');
@@ -625,13 +628,16 @@ describe('diffRenderedHtml', () => {
   test("a removed SVG's stylesheet follows its ids where it selects, and nowhere else", () => {
     const { $ } = diffWithRemovedSvg();
 
-    // A selector follows, tag-qualified too, and so does url(…). An id
-    // written like a colour is a reference in url(…) and no selector.
+    // A selector follows, tag-qualified too, and so does url(…), in either
+    // case, and after an address with a `)` in its quotes. An id written like
+    // a colour is a reference in url(…) and no selector.
     expect($('li.mpe-diff-removed style').text()).toBe(
       [
         '#mpe-diff-removed-logo .part { fill: url(#mpe-diff-removed-paint) }',
         'svg#mpe-diff-removed-logo rect { stroke: url( "#mpe-diff-removed-paint" ) }',
         '.shade { fill: url(#mpe-diff-removed-cafe) } .tint { color: #cafe; stroke: #fff }',
+        '.cap { background: URL(#mpe-diff-removed-paint) }',
+        '.quoted { background: url("a)b") ; fill: url(#mpe-diff-removed-paint) }',
         'g::before { content: "#logo" } /* #logo and url(#paint) */',
         '.page { background: url(page.html#logo) }',
       ].join('\n'),

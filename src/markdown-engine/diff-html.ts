@@ -113,18 +113,19 @@ const COLOUR_LIKE_ID = /^(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
 /** `#id` as the whole value of an attribute: how an `href` names an element. */
 const ID_REFERENCE = /^#([^\s'"()#,]+)$/;
 
-/** `url(#id)`, with or without quotes. */
-const URL_ID_REFERENCE = /url\(\s*['"]?#([^\s'"()#,]+)/g;
+/** `url(#id)`, with or without quotes, in either case. */
+const URL_ID_REFERENCE = /url\(\s*['"]?#([^\s'"()#,]+)/gi;
 
 /** An `#id` selector. */
 const SELECTOR_ID_REFERENCE = /#([A-Za-z_][\w-]*)/g;
 
 /**
  * What a stylesheet writes that is no selector: a comment, a string, and the
- * address of a `url(…)`, which refers to an element by `url(#id)` alone.
+ * address of a `url(…)` — quoted, so that a `)` inside quotes does not end
+ * it — which refers to an element by `url(#id)` alone.
  */
 const NOT_A_SELECTOR =
-  /(\/\*[\s\S]*?\*\/|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|url\(\s*[^)]*\))/gi;
+  /(\/\*[\s\S]*?\*\/|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|url\(\s*(?:[^)"']|"[^"]*"|'[^']*')*\))/gi;
 
 const MIN_PROSE_SIMILARITY = 0.45;
 const MIN_MULTIWORD_PROSE_SIMILARITY = 0.3;
