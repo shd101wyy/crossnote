@@ -568,47 +568,76 @@ describe('diffRenderedHtml', () => {
     );
   });
 
-  test('the references inside a removed SVG follow its renamed ids', () => {
+  /** An SVG whose every kind of reference names an id of its own. */
+  const svgWithReferences = [
+    '<style>#logo .part { fill: url(#paint) }',
+    'svg#logo rect { stroke: url( "#paint" ) }',
+    '.shade { fill: url(#cafe) } .tint { color: #cafe; stroke: #fff }',
+    'g::before { content: "#logo" } /* #logo and url(#paint) */',
+    '.page { background: url(page.html#logo) }</style>',
+    '<defs><linearGradient id="paint"></linearGradient><clipPath id="clip"></clipPath><mask id="mask"></mask><g id="cafe"></g></defs>',
+    '<g id="part" class="part" fill="url(#paint)" clip-path="url(\'#clip\')" style="mask: url(&quot;#mask&quot;)" data-note="#part, see #logo"></g>',
+    '<rect fill="#cafe"></rect>',
+    '<use xlink:href="#part"></use>',
+    '<use xlink:href="#cafe"></use>',
+    '<use href="#outside"></use>',
+    '<a href="https://example.com/#part">part</a><a href="xpart">xpart</a>',
+  ].join('\n');
+
+  /** The inline diff of a list whose one item holds that SVG, removed. */
+  function diffWithRemovedSvg() {
     const oldHtml = [
       '<ul>',
-      '<li><a href="#part">part</a><svg id="logo" xmlns:xlink="http://www.w3.org/1999/xlink">',
-      '<style>#logo .part { fill: url(#paint); stroke: #cafe } .other { color: #fff; background: url(page.html#part) }</style>',
-      '<defs><linearGradient id="paint"></linearGradient><clipPath id="clip"></clipPath><mask id="mask"></mask><g id="cafe"></g></defs>',
-      '<g id="part" class="part" fill="url(#paint)" clip-path="url(\'#clip\')" style="mask: url(&quot;#mask&quot;)"></g>',
-      '<use xlink:href="#part"></use>',
-      '<use href="#outside"></use>',
-      '<a href="https://example.com/#part">part</a>',
+      `<li><a href="#part">part</a><svg id="logo" xmlns:xlink="http://www.w3.org/1999/xlink">`,
+      svgWithReferences,
       '</svg></li>',
       '</ul>',
     ].join('\n');
-
     const html = diffRenderedHtml(oldHtml, '<ul></ul>');
-    const $ = cheerio.load(html, null, false);
-    const removed = $('li.mpe-diff-removed');
+    return { html, $: cheerio.load(html, null, false) };
+  }
 
-    // A stylesheet: a selector and url(…) follow; a colour and the fragment
-    // of another address stay.
-    expect(removed.find('svg style').text()).toBe(
-      '#mpe-diff-removed-logo .part { fill: url(#mpe-diff-removed-paint); stroke: #cafe } .other { color: #fff; background: url(page.html#part) }',
-    );
-    // An id written like a colour is renamed all the same.
-    expect(removed.find('g#mpe-diff-removed-cafe')).toHaveLength(1);
+  test('the references in the attributes of a removed SVG follow its renamed ids', () => {
+    const { html, $ } = diffWithRemovedSvg();
+    const removed = $('li.mpe-diff-removed svg');
 
-    // Attributes, a reference on the root included.
+    // An href, xlink:href too, and url(…) in any attribute.
     const part = removed.find('g#mpe-diff-removed-part');
     expect(part.attr('fill')).toBe('url(#mpe-diff-removed-paint)');
     expect(part.attr('clip-path')).toBe("url('#mpe-diff-removed-clip')");
     expect(part.attr('style')).toBe('mask: url("#mpe-diff-removed-mask")');
     expect(html).toContain('<use xlink:href="#mpe-diff-removed-part"></use>');
+    expect(html).toContain('<use xlink:href="#mpe-diff-removed-cafe"></use>');
 
-    // What names no id of the tree is left alone, and so is a link outside
-    // the tree, which goes on naming the live element as any removed link does.
-    expect(removed.find('svg use[href="#outside"]')).toHaveLength(1);
-    expect(removed.find('svg a').attr('href')).toBe(
-      'https://example.com/#part',
+    // A colour written as an attribute stays, and so does what is no
+    // reference: an `#id` in another attribute, a name that only ends like an
+    // id, an id that is not in the tree, and the fragment of another page.
+    expect(removed.find('rect').attr('fill')).toBe('#cafe');
+    expect(part.attr('data-note')).toBe('#part, see #logo');
+    expect(removed.find('a[href="xpart"]')).toHaveLength(1);
+    expect(removed.find('use[href="#outside"]')).toHaveLength(1);
+    expect(removed.find('a[href="https://example.com/#part"]')).toHaveLength(1);
+    // A link outside the tree goes on naming the live element, as any
+    // removed link does.
+    expect($('li.mpe-diff-removed > a').attr('href')).toBe('#part');
+  });
+
+  test("a removed SVG's stylesheet follows its ids where it selects, and nowhere else", () => {
+    const { $ } = diffWithRemovedSvg();
+
+    // A selector follows, tag-qualified too, and so does url(…). An id
+    // written like a colour is a reference in url(…) and no selector.
+    expect($('li.mpe-diff-removed style').text()).toBe(
+      [
+        '#mpe-diff-removed-logo .part { fill: url(#mpe-diff-removed-paint) }',
+        'svg#mpe-diff-removed-logo rect { stroke: url( "#mpe-diff-removed-paint" ) }',
+        '.shade { fill: url(#mpe-diff-removed-cafe) } .tint { color: #cafe; stroke: #fff }',
+        'g::before { content: "#logo" } /* #logo and url(#paint) */',
+        '.page { background: url(page.html#logo) }',
+      ].join('\n'),
     );
-    expect(removed.find('svg style').text()).toContain('url(page.html#part)');
-    expect(removed.children('a').attr('href')).toBe('#part');
+    // Its element is renamed all the same.
+    expect($('[id="mpe-diff-removed-cafe"]')).toHaveLength(1);
   });
 
   test('disarms removed code chunks and disables removed task-list checkboxes', () => {
