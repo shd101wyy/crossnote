@@ -165,6 +165,10 @@ type PrintLayoutWindow = Window & {
   __crossnotePrintLayoutReady?: boolean;
 };
 
+/** Click to zoom, from the build directory: for the preview and HTML exports. */
+const MERMAID_ZOOM_STYLE = './styles/mermaid-zoom.css';
+const MERMAID_ZOOM_SCRIPT = './webview/mermaid-zoom.js';
+
 export interface HTMLTemplateOption {
   /**
    * whether is for print.
@@ -1060,6 +1064,20 @@ window["initRevealPresentation"] = async function() {
     return styles;
   }
 
+  /** Click a Mermaid diagram of the preview to zoom it. */
+  private generateMermaidZoomForPreview(
+    vscodePreviewPanel: vscode.WebviewPanel | null | undefined,
+  ) {
+    const url = (file: string) =>
+      utility.addFileProtocol(
+        path.resolve(utility.getCrossnoteBuildDirectory(), file),
+        vscodePreviewPanel,
+      );
+    return `<link rel="stylesheet" href="${url(
+      MERMAID_ZOOM_STYLE,
+    )}"><script defer src="${url(MERMAID_ZOOM_SCRIPT)}"></script>`;
+  }
+
   /**
    * Generate <style> and <link> string from an array of file paths.
    * @param JSAndCssFiles
@@ -1259,6 +1277,11 @@ window["initRevealPresentation"] = async function() {
           ),
           vscodePreviewPanel,
         )}">
+        ${
+          this.notebook.config.enableMermaidZoom && !isPresentationMode
+            ? this.generateMermaidZoomForPreview(vscodePreviewPanel)
+            : ''
+        }
         ${this.generateJSAndCssFilesForPreview(
           JSAndCssFiles,
           vscodePreviewPanel,
@@ -1463,6 +1486,27 @@ window["initRevealPresentation"] = async function() {
         this.notebook.config,
         /zenuml/i.test(html),
       )}</script>`;
+    }
+
+    // Click a diagram to zoom it. Always inline, so that the page needs no
+    // copy of the files elsewhere. Not on paper, and not in a presentation:
+    // Reveal scales its slides and takes the clicks.
+    let mermaidZoom = '';
+    if (
+      mermaidInitScript &&
+      this.notebook.config.enableMermaidZoom &&
+      !options.isForPrint &&
+      !options.isForPrince &&
+      !yamlConfig['isPresentationMode']
+    ) {
+      try {
+        mermaidZoom =
+          (await readOfflineCss(depPath(MERMAID_ZOOM_STYLE))) +
+          (await readOfflineJs(depPath(MERMAID_ZOOM_SCRIPT)));
+      } catch (error) {
+        // The page is complete without it.
+        console.error('Mermaid zoom is left out of the HTML export:', error);
+      }
     }
 
     // pele
@@ -1898,6 +1942,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     ${presentationInitScript}
     ${peleInitScript}
     ${mermaidInitScript}
+    ${mermaidZoom}
     ${wavedromInitScript}
     ${vegaInitScript}
     ${sidebarTOCScript}

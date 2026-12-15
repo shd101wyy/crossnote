@@ -512,7 +512,11 @@ describe('configuration values written into a page', () => {
       });
       return sources;
     };
-    const config = { mathRenderingOption: 'MathJax' };
+    const config = {
+      mathRenderingOption: 'MathJax',
+      // Its script is deferred as well, and MathJax's is found by that.
+      enableMermaidZoom: false,
+    };
     const note = '# One\n';
     const pages: Record<string, [string, (c: object) => Promise<string>]> = {
       'a preview': [

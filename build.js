@@ -125,6 +125,7 @@ const webviewConfig = {
     './src/webview/preview.tsx',
     './src/webview/backlinks.tsx',
     './src/webview/graph-view.tsx',
+    './src/webview/mermaid-zoom.ts',
     './src/server-app/server-app.tsx',
   ],
   bundle: true,
