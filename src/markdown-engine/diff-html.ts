@@ -104,6 +104,28 @@ const ORIGINAL_LINE_ATTR = 'data-original-line';
 const ORIGINAL_LINES_ATTR = 'data-original-lines';
 const ORIGINAL_ID_ATTR = 'data-original-id';
 const ORIGINAL_CHUNK_ID_ATTR = 'data-original-chunk-id';
+/** Prefix of the ids of an `<svg>`/`<math>` tree in a removed block. */
+const REMOVED_ID_PREFIX = 'mpe-diff-removed-';
+
+/** An id that is written like a colour (`#fff`, `#1a2b3c4d`). */
+const COLOUR_LIKE_ID = /^(?:[\da-f]{3,4}|[\da-f]{6}|[\da-f]{8})$/i;
+
+/** `#id` as the whole value of an attribute: how an `href` names an element. */
+const ID_REFERENCE = /^#([^\s'"()#,]+)$/;
+
+/** `url(#id)`, with or without quotes, in either case. */
+const URL_ID_REFERENCE = /url\(\s*['"]?#([^\s'"()#,]+)/gi;
+
+/** An `#id` selector. */
+const SELECTOR_ID_REFERENCE = /#([A-Za-z_][\w-]*)/g;
+
+/**
+ * What a stylesheet writes that is no selector: a comment, a string, and the
+ * address of a `url(…)` — quoted, so that a `)` inside quotes does not end
+ * it — which refers to an element by `url(#id)` alone.
+ */
+const NOT_A_SELECTOR =
+  /(\/\*[\s\S]*?\*\/|"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|url\(\s*(?:[^)"']|"[^"]*"|'[^']*')*\))/gi;
 
 const MIN_PROSE_SIMILARITY = 0.45;
 const MIN_MULTIWORD_PROSE_SIMILARITY = 0.3;
@@ -250,15 +272,61 @@ function isTextNode(node: AnyNode): node is Text {
 }
 
 /**
+ * Point `text` at the renamed ids of a removed `<svg>`/`<math>` tree: each
+ * pattern matches a reference (`#id`, `url(#id)`) and captures the id it
+ * ends with.
+ */
+function renameIdReferences(
+  text: string,
+  pattern: RegExp,
+  renamedIds: Map<string, string>,
+): string {
+  return text.replace(pattern, (reference, id: string) => {
+    const renamed = renamedIds.get(id);
+    return renamed === undefined
+      ? reference
+      : `${reference.slice(0, -id.length)}${renamed}`;
+  });
+}
+
+/**
+ * Point the text of a `<style>` at the renamed ids of a removed tree. A
+ * stylesheet writes colours too, so an id that is written like one is not
+ * taken for a selector — in `url(#id)` it is a reference all the same.
+ */
+function renameStylesheetIdReferences(
+  text: string,
+  renamedIds: Map<string, string>,
+  selectorIds: Map<string, string>,
+): string {
+  // `split` keeps each comment, string and `url(…)` as a part of its own, so
+  // that in the other parts an `#id` is a selector; of those, only a `url(…)`
+  // refers to an element.
+  return text
+    .split(NOT_A_SELECTOR)
+    .map((part, index) => {
+      if (index % 2 === 0) {
+        return renameIdReferences(part, SELECTOR_ID_REFERENCE, selectorIds);
+      }
+      return /^url\(/i.test(part)
+        ? renameIdReferences(part, URL_ID_REFERENCE, renamedIds)
+        : part;
+    })
+    .join('');
+}
+
+/**
  * Prepare a removed (`original`) subtree so it never interferes with live
  * `modified`-side scroll sync, anchor links, code-chunk execution, or
  * task-list toggling:
  * - Move `data-source-line*` -> `data-original-line*` recursively.
- * - Move `id` -> `data-original-id` on HTML elements (leaving `<svg>`/`<math>`
- *   trees alone so the removed copy's internal `#ref` / scoped `<style>`
- *   references stay intact; when a removed and an added copy share internal
- *   `id`s, both keep them and the added copy's references resolve to the
- *   removed copy's — see #692).
+ * - Move `id` -> `data-original-id` on HTML elements. An `<svg>`/`<math>` tree
+ *   works by its ids (`<use href>`, `url(…)`, a `<style>`), so its ids get a
+ *   prefix instead, and what refers to them inside the tree follows: an
+ *   `href` of `#id`, `url(#id)` in any attribute, an `#id` selector in a
+ *   stylesheet. A reference kept as written would resolve to the removed
+ *   copy, the first in the page, from the added copy that keeps the same
+ *   ids (#692).
  * - Disarm `.code-chunk` elements (move `data-id` -> `data-original-chunk-id`,
  *   strip `data-cmd`/`data-code`, remove `.code-chunk-btn-group` and `.status`).
  * - Disable `input.task-list-item-checkbox` elements.
@@ -288,16 +356,24 @@ function prepareRemovedSubtree(
     relocateLineAttrs(el);
   });
 
+  const isInSvgOrMath = (el: Element): boolean =>
+    $(el).closest('svg, math').length > 0;
+
+  const renamedIds = new Map<string, string>();
   const relocateId = (el: Element): void => {
     const $el = $(el);
-    if ($el.closest('svg, math').length > 0) {
+    const id = $el.attr('id');
+    if (id === undefined) {
       return;
     }
-    const id = $el.attr('id');
-    if (id !== undefined) {
-      $el.attr(ORIGINAL_ID_ATTR, id);
-      $el.removeAttr('id');
+    if (isInSvgOrMath(el)) {
+      const renamedId = `${REMOVED_ID_PREFIX}${id}`;
+      $el.attr('id', renamedId);
+      renamedIds.set(id, renamedId);
+      return;
     }
+    $el.attr(ORIGINAL_ID_ATTR, id);
+    $el.removeAttr('id');
   };
 
   $root.filter('[id]').each((_, el: Element) => {
@@ -306,6 +382,49 @@ function prepareRemovedSubtree(
   $root.find('[id]').each((_, el: Element) => {
     relocateId(el);
   });
+
+  if (renamedIds.size > 0) {
+    const selectorIds = new Map(
+      [...renamedIds].filter(([id]) => !COLOUR_LIKE_ID.test(id)),
+    );
+    const renameReferences = (el: Element): void => {
+      if (!isInSvgOrMath(el)) {
+        return;
+      }
+      for (const name of Object.keys(el.attribs)) {
+        const value = el.attribs[name];
+        if (!value.includes('#')) {
+          continue;
+        }
+        // Only an `href` names an element by `#id` alone, so a colour written
+        // as an attribute stays; any other attribute refers by `url(#id)`.
+        el.attribs[name] = renameIdReferences(
+          value,
+          name === 'href' || name === 'xlink:href'
+            ? ID_REFERENCE
+            : URL_ID_REFERENCE,
+          renamedIds,
+        );
+      }
+      if (el.tagName === 'style') {
+        for (const child of el.children) {
+          if (isTextNode(child)) {
+            child.data = renameStylesheetIdReferences(
+              child.data,
+              renamedIds,
+              selectorIds,
+            );
+          }
+        }
+      }
+    };
+    $root.each((_, el: Element) => {
+      renameReferences(el);
+    });
+    $root.find('*').each((_, el: Element) => {
+      renameReferences(el);
+    });
+  }
 
   $root
     .filter('.code-chunk')
@@ -835,8 +954,9 @@ function diffEntrySequences(
  * Diff two rendered HTML fragments at the block and inline prose level,
  * preserving `modified` `data-source-line` attributes and preparing removed
  * `original` subtrees (`data-source-line*` -> `data-original-line*`,
- * HTML `id` -> `data-original-id`, disarmed `.code-chunk` controls, and
- * disabled task-list checkboxes).
+ * HTML `id` -> `data-original-id`, the ids of an `<svg>`/`<math>` tree under
+ * a prefix, disarmed `.code-chunk` controls, and disabled task-list
+ * checkboxes).
  *
  * Top-level HTML comment nodes are dropped by `extractEntries` (they are
  * neither text nor elements; harmless in a rendered diff view).
