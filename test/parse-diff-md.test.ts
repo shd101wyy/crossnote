@@ -334,6 +334,46 @@ describe('MarkdownEngine.parseDiffMD', () => {
     ).toBeUndefined();
   });
 
+  test('leaves the ids of an SVG to the added copy once sanitized, the removed one keeping references of its own', async () => {
+    const logo = (width: number): string =>
+      [
+        '<svg id="logo">',
+        `<style>#logo { fill: url(#paint) }</style>`,
+        `<defs><linearGradient id="paint"></linearGradient></defs>`,
+        `<g id="shape" fill="url(#paint)"><rect width="${width}"></rect></g>`,
+        '<use href="#shape"></use>',
+        '</svg>',
+        '',
+      ].join('\n');
+
+    const { engine } = await createEngine(`# Title\n\n${logo(40)}`);
+    const result = await engine.parseDiffMD(
+      `# Title\n\n${logo(10)}`,
+      `# Title\n\n${logo(40)}`,
+      DEFAULT_OPTIONS,
+    );
+    const $ = cheerio.load(result.html, null, false);
+
+    // Each id names the added copy alone.
+    expect($('[id="logo"], [id="paint"], [id="shape"]')).toHaveLength(3);
+    expect(
+      $('[id="logo"], [id="paint"], [id="shape"]').is(
+        '.mpe-diff-added, .mpe-diff-added *',
+      ),
+    ).toBe(true);
+    expect($('svg.mpe-diff-added style').text()).toBe(
+      '#logo { fill: url(#paint) }',
+    );
+
+    // The removed copy keeps ids of its own through the sanitizer.
+    const removed = $('svg.mpe-diff-removed');
+    expect(removed.find('style').text()).toBe(
+      '#mpe-diff-removed-logo { fill: url(#mpe-diff-removed-paint) }',
+    );
+    expect(removed.find('g').attr('fill')).toBe('url(#mpe-diff-removed-paint)');
+    expect(removed.find('use').attr('href')).toBe('#mpe-diff-removed-shape');
+  });
+
   describe('presentation mode fallback (currently out of scope for inline diffs)', () => {
     const deckOld =
       '<!-- slide -->\n# Slide 1\n\nOld text.\n\n<!-- slide -->\n## Slide 2\n';
