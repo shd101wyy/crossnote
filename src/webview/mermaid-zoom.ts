@@ -328,7 +328,8 @@ function open(source: SVGSVGElement): void {
   function onClick(event: MouseEvent): void {
     event.preventDefault();
     event.stopPropagation();
-    if (!moved) {
+    // The second click of a double-click lands here; the first one opened it.
+    if (!moved && event.detail < 2) {
       close();
     }
   }

@@ -130,6 +130,16 @@ test.describe('a page like an export', () => {
     await expect(page.locator('#wide')).toHaveCSS('opacity', '1');
   });
 
+  test('a double-click opens it and leaves it open', async ({ page }) => {
+    await openExport(page);
+    await page.locator('#wide').dblclick({ position: { x: 300, y: 20 } });
+    await zoomed(page);
+
+    const { width, height } = page.viewportSize()!;
+    await page.mouse.click(width / 2, height / 2);
+    await expect(overlay(page)).toHaveCount(0);
+  });
+
   test('a small diagram is not blown up', async ({ page }) => {
     await openExport(page);
     await page.locator('#small').click();
