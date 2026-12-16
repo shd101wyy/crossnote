@@ -205,9 +205,10 @@ test.describe('a page like an export', () => {
     ).not.toBe('');
     await expect(overlay(page)).toHaveCount(0);
 
+    // Cmd on macOS, where a Ctrl+click is a context menu and sends no click.
     await page
       .locator('#wide')
-      .click({ position: { x: 300, y: 20 }, modifiers: ['Control'] });
+      .click({ position: { x: 300, y: 20 }, modifiers: ['ControlOrMeta'] });
     await expect(overlay(page)).toHaveCount(0);
 
     await page.locator('#link').click();
@@ -412,16 +413,20 @@ test.describe('in the preview', () => {
     expect(await reveals(page)).toBe(1);
   });
 
-  test('a Ctrl+click on a diagram reaches the preview', async ({ page }) => {
+  test('a Ctrl/Cmd+click on a diagram reaches the preview', async ({
+    page,
+  }) => {
     await openPreview(page);
     await page.evaluate(() => {
       document.addEventListener('click', (event) => {
         document.body.dataset.reached = String(!event.defaultPrevented);
       });
     });
-    await page
-      .locator('#wide')
-      .click({ position: { x: 300, y: 20 }, modifiers: ['Control'] });
+    // Cmd on macOS, where a Ctrl+click is a context menu and sends no click.
+    await page.locator('#wide').click({
+      position: { x: 300, y: 20 },
+      modifiers: ['ControlOrMeta'],
+    });
     await expect(page.locator('body')).toHaveAttribute('data-reached', 'true');
     await expect(overlay(page)).toHaveCount(0);
   });
