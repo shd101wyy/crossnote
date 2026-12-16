@@ -12,7 +12,7 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ### Improvements
 
-- **`@shd101wyy/markdown-yo` updated from 0.0.27 to 0.0.34** — updates the bundled `markdown-yo` WASM parser with upstream Yo compiler upgrades and parser fixes; the JS API and configuration are unchanged ([#684](https://github.com/shd101wyy/crossnote/pull/684) by @shd101wyy).
+- **`@shd101wyy/markdown-yo` updated from 0.0.27 to 0.0.35** — updates the bundled `markdown-yo` WASM parser with upstream Yo compiler upgrades and parser fixes; the JS API and configuration are unchanged ([#684](https://github.com/shd101wyy/crossnote/pull/684), [#697](https://github.com/shd101wyy/crossnote/pull/697) by @shd101wyy).
 
 ### Bug fixes
 
