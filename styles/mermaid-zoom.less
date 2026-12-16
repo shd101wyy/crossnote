@@ -1,0 +1,84 @@
+/* Click a Mermaid diagram to zoom it: src/webview/mermaid-zoom.ts */
+
+div.mermaid > svg {
+  cursor: zoom-in;
+}
+
+.mpe-mermaid-zoom-overlay {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  z-index: 100000;
+  overflow: hidden;
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+
+  &.mpe-mermaid-zoom-dragging {
+    cursor: grabbing;
+  }
+
+  &.mpe-mermaid-zoom-closing {
+    pointer-events: none;
+  }
+
+  /* !important: the clone sits under wrappers that keep the classes of the
+     page, so the zoom-in rule above matches it too. */
+  svg {
+    cursor: inherit !important;
+  }
+
+  svg.mpe-mermaid-zoom-target {
+    position: absolute;
+    top: 0;
+    left: 0;
+    max-width: none !important;
+    max-height: none !important;
+    transform-origin: 0 0;
+  }
+
+  /* 200ms: ANIMATION_MS in src/webview/mermaid-zoom.ts */
+  svg.mpe-mermaid-zoom-animating {
+    transition: transform 200ms cubic-bezier(0.2, 0, 0, 1);
+  }
+}
+
+.mpe-mermaid-zoom-backdrop {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  opacity: 0;
+  transition: opacity 200ms ease-out;
+
+  .mpe-mermaid-zoom-shown > & {
+    opacity: 1;
+  }
+}
+
+/* The diagram of the page is hidden while the overlay shows it, so that it is
+   not seen twice while the backdrop fades. opacity, not visibility: it can
+   still be clicked while the overlay is closing. */
+.mpe-mermaid-zoom-source-hidden {
+  opacity: 0 !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .mpe-mermaid-zoom-backdrop {
+    transition: none;
+  }
+}
+
+@media print {
+  .mpe-mermaid-zoom-overlay {
+    display: none !important;
+  }
+
+  .mpe-mermaid-zoom-source-hidden {
+    opacity: 1 !important;
+  }
+}

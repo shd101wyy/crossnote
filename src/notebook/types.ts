@@ -259,6 +259,13 @@ export interface NotebookConfig {
   enablePreviewZenMode: boolean;
 
   /**
+   * Whether clicking a Mermaid diagram opens it in an overlay where it can be
+   * zoomed and panned, in the preview and in HTML exports (not in
+   * presentations or on paper).
+   */
+  enableMermaidZoom: boolean;
+
+  /**
    * Whether to break on single new line.
    *
    * If set to `false`, then two spaces at the end of line will be required to break a line.
@@ -750,6 +757,7 @@ export function getDefaultNotebookConfig(): NotebookConfig {
     katexConfig: getDefaultKatexConfig(),
     parserConfig: getDefaultParserConfig(),
     enablePreviewZenMode: true,
+    enableMermaidZoom: true,
     markdownParser: 'markdown-it',
     breakOnSingleNewLine: true,
     enableTypographer: false,
