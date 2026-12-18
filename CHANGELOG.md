@@ -4,6 +4,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+### Improvements
+
+- **Row-level and column-0-anchored cell-level table diffs in inline diff preview** — `diffRenderedHtml` / `MarkdownEngine.parseDiffMD` previously treated every `<table>` as atomic, duplicating the entire table on any edit. Same-column standard tables now diff row-by-row (preserving unchanged rows), anchor multi-column rows into stacked cell-level diffs when column 0 is non-empty and identical with at least 50% of columns matching, and fall back to atomic table diffs on column-count mismatches, `colspan`/`rowspan`, or non-standard table structures ([#712](https://github.com/shd101wyy/crossnote/pull/712) by @tallavi).
+
 ## [0.9.50] - 2026-12-18
 
 ### Bug fixes
