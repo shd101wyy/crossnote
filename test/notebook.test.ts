@@ -257,5 +257,15 @@ describe('Notebook markdown-yo rendering', () => {
       true,
     );
     expect(includes(embed, '--math-inline-delim', '\\(', '\\)')).toBe(true);
+
+    // An empty string is the configuration's attributes: the WASM is given
+    // it, so the binary is too, rather than the default's.
+    const bare = await flagsOf({
+      enableHTML5Embed: true,
+      HTML5EmbedAudioAttributes: '',
+      HTML5EmbedVideoAttributes: '',
+    });
+    expect(includes(bare, '--html5-embed-audio-attrs', '')).toBe(true);
+    expect(includes(bare, '--html5-embed-video-attrs', '')).toBe(true);
   });
 });

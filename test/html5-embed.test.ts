@@ -87,5 +87,10 @@ describe('HTML5 embed', () => {
         'Here is a description of the content: b\n' +
         '</audio></p>\n',
     );
+
+    // A link that is not media goes through the plugin's own fallback.
+    expect(linkSyntax.md.render('[text](page.md)')).toBe(
+      '<p data-source-line="1"><a href="page.md">text</a></p>\n',
+    );
   });
 });

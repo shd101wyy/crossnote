@@ -135,6 +135,9 @@ describe('markdown-yo renders what markdown-it renders', () => {
 
   test.each(cases)('%s', async (_name, markdown, config = {}) => {
     const { it, yo } = await pair(config);
-    expect(await render(yo, markdown)).toBe(await render(it, markdown));
+    const expected = await render(it, markdown);
+    // Two empty pages would agree as well
+    expect(expected).toContain('<');
+    expect(await render(yo, markdown)).toBe(expected);
   });
 });

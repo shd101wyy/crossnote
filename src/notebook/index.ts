@@ -659,10 +659,11 @@ export class Notebook {
       if (opts.html5EmbedAllowHttp) {
         flags.push('--html5-embed-allow-http');
       }
-      if (opts.html5EmbedAudioAttributes) {
+      // An empty string is the configuration's attributes, not the default's
+      if (opts.html5EmbedAudioAttributes !== undefined) {
         flags.push('--html5-embed-audio-attrs', opts.html5EmbedAudioAttributes);
       }
-      if (opts.html5EmbedVideoAttributes) {
+      if (opts.html5EmbedVideoAttributes !== undefined) {
         flags.push('--html5-embed-video-attrs', opts.html5EmbedVideoAttributes);
       }
     }

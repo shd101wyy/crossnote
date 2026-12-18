@@ -1,5 +1,5 @@
 // tslint:disable-next-line no-implicit-dependencies
-import type { MarkdownIt, RendererRule } from 'markdown-it';
+import type { MarkdownIt } from 'markdown-it';
 import MarkdownItHtml5Embed from 'markdown-it-html5-embed';
 import { Notebook } from '../notebook';
 
@@ -39,10 +39,8 @@ export default (md: MarkdownIt, notebook: Notebook) => {
     // link's close: emphasis in the link text, a line break in it, an image
     // or a second link after it. The whole render failed there
     // (markdown-it-html5-embed 1.0.0). A link it would throw on stays a link.
-    const embedLinkOpen: RendererRule =
-      md.renderer.rules.link_open ??
-      ((tokens, idx, options, _env, self) =>
-        self.renderToken(tokens, idx, options));
+    // The plugin installed it just above, the link syntax being on.
+    const embedLinkOpen = md.renderer.rules.link_open!;
     md.renderer.rules.link_open = (tokens, idx, options, env, self) => {
       for (let i = idx + 1; i < tokens.length; i++) {
         if (tokens[i].type !== 'text' && tokens[i].type !== 'link_close') {
