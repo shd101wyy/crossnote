@@ -21,10 +21,10 @@ export interface SecurityPolicy {
    * link policy. Image, iframe, form, and SVG URLs follow their own rules.
    *
    * Supply scheme names without a colon. Names are case-insensitive and
-   * duplicates are ignored. Invalid names and the reserved schemes
+   * duplicates are ignored. Invalid names and the reserved schemes —
    * `javascript`, `vbscript`, `data`, `command`, `blob`, `filesystem`,
-   * `file`, `vscode`, and `vscode-insiders` cause notebook creation to throw
-   * `TypeError`.
+   * `file`, and every scheme that begins with `vscode` — cause notebook
+   * creation to throw `TypeError`.
    *
    * The host must validate the final URI before opening it with a registered
    * handler.
@@ -40,9 +40,13 @@ const RESERVED_SCHEMES = new Set([
   'blob',
   'filesystem',
   'file',
-  'vscode',
-  'vscode-insiders',
 ]);
+/**
+ * The schemes of VS Code reach the workbench itself: a command, a file of
+ * its resources — and `vscode-remote` makes it connect to the host a link
+ * names. No other application has a scheme that begins with `vscode`.
+ */
+const RESERVED_SCHEME_PREFIX = 'vscode';
 
 /** Validate and snapshot a policy so caller mutations cannot change it. */
 export function normalizeSecurityPolicy(
@@ -53,15 +57,17 @@ export function normalizeSecurityPolicy(
     throw new TypeError('additionalLinkSchemes must be an array');
   }
   const normalized = Array.from(schemes, (scheme: string) => {
+    const name = typeof scheme === 'string' ? scheme.toLowerCase() : '';
     if (
       typeof scheme !== 'string' ||
       scheme !== scheme.trim() ||
       !/^[a-z][a-z0-9+.-]*$/i.test(scheme) ||
-      RESERVED_SCHEMES.has(scheme.toLowerCase())
+      RESERVED_SCHEMES.has(name) ||
+      name.startsWith(RESERVED_SCHEME_PREFIX)
     ) {
       throw new TypeError('Invalid or reserved additional link scheme');
     }
-    return scheme.toLowerCase();
+    return name;
   });
   return Object.freeze({
     additionalLinkSchemes: Object.freeze([...new Set(normalized)]),
