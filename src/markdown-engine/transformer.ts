@@ -618,9 +618,9 @@ export async function transformMarkdown(
 
   let lastOpeningCodeBlockFence: string | null = null;
   // null when not inside a `:::name … :::` block; 'code' when the inner
-  // content is a code/diagram fence (markdown-it consumes it via the
-  // colon_fence plugin); 'html-div' when we rewrote the markers as raw HTML
-  // <div>/</div> (pandoc / markdown-yo path for non-code names).
+  // content is a code/diagram fence (markdown-it and markdown-yo consume it);
+  // 'html-div' when we rewrote the markers as raw HTML <div>/</div> (pandoc
+  // path for non-code names).
   let colonFenceState: null | 'code' | 'html-div' = null;
   let colonFenceMarkerLen = 0;
   let inMathDisplayBlock = false;
@@ -706,17 +706,16 @@ export async function transformMarkdown(
       //                              consumes the block via the colon_fence
       //                              plugin; we just inject {data-source-line}
       //                              for preview sync.
-      //   2. :::<other-name>       — Pandoc-style fenced div.  For pandoc /
-      //                              markdown-yo we rewrite the open/close
-      //                              markers as raw HTML <div>/</div> so the
-      //                              non-markdown-it parsers don't render the
-      //                              colons as literal text (#2275).  Blank
+      //   2. :::<other-name>       — Pandoc-style fenced div.  For pandoc we
+      //                              rewrite the open/close markers as raw
+      //                              HTML <div>/</div> so it doesn't render
+      //                              the colons as literal text (#2275).  Blank
       //                              lines around the rewritten markers keep
       //                              the inner content parsing as markdown.
       //
-      // Markdown-it's own colon_fence plugin handles the div case for the
-      // markdown-it parser (it emits <div class="…">) so we leave the markup
-      // intact in that path.
+      // Markdown-it (its colon_fence plugin) and markdown-yo (its colonFence
+      // option) render both cases themselves, so the markup is left intact
+      // in those paths.
       //
       // This section must run before the backtick-fence section so that
       // backtick fences inside a colon block are treated as content.
@@ -741,9 +740,9 @@ export async function transformMarkdown(
           const langMatch = afterColons.match(/^([^\s{]+)/);
           const lang = (langMatch?.[1] ?? '').toLowerCase();
           const isCodeLang = COLON_FENCE_CODE_LANGUAGES.has(lang);
-          if (markdownParser !== 'markdown-it' && !isCodeLang) {
-            // Pandoc / markdown-yo fenced-div path — rewrite as HTML so the
-            // non-markdown-it parsers don't print `:::name` literally.
+          if (markdownParser === 'pandoc' && !isCodeLang) {
+            // Pandoc fenced-div path — rewrite as HTML so pandoc doesn't
+            // print `:::name` literally.
             const blockInfo = parseBlockInfo(afterColons);
             const classes = (
               blockInfo.attributes['class'] ?? blockInfo.language
@@ -1797,8 +1796,9 @@ export async function transformMarkdown(
         );
 
         // Handle #tag syntax: replace #tag-name with <a class="tag">
-        // when enableTagSyntax is on.  Only needed for non-markdown-it
-        // parsers (markdown-it handles it via the tag plugin).
+        // when enableTagSyntax is on.  Only needed for pandoc: markdown-it
+        // (its tag plugin) and markdown-yo (its tag option) render the tag
+        // themselves.
         //
         // The tag must be preceded by whitespace, punctuation, or line
         // start (not word chars, /, &, ?), AND must not be inside any
@@ -1811,10 +1811,7 @@ export async function transformMarkdown(
         //     contains a `#fragment`)
         // Track these ranges first and skip any candidate whose offset
         // falls inside one.
-        if (
-          notebook.config.enableTagSyntax &&
-          markdownParser !== 'markdown-it'
-        ) {
+        if (notebook.config.enableTagSyntax && markdownParser === 'pandoc') {
           const skipRanges: Array<[number, number]> = [];
           const collect = (re: RegExp) => {
             re.lastIndex = 0;

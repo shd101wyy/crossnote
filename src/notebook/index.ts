@@ -2,6 +2,7 @@ import { Mutex } from 'async-mutex';
 import * as caseAnything from 'case-anything';
 import ignore, { type Ignore } from 'ignore';
 import { execFileSync } from 'child_process';
+import { unescape } from 'html-escaper';
 import MarkdownIt, {
   type MarkdownIt as MarkdownItInstance,
   type Token,
@@ -30,7 +31,9 @@ import useMarkdownItMath from '../custom-markdown-it-features/math';
 import useMarkdownItSourceMap from '../custom-markdown-it-features/sourcemap';
 import useMarkdownItTag from '../custom-markdown-it-features/tag';
 import useMarkdownItWidget from '../custom-markdown-it-features/widget';
-import useMarkdownItWikilink from '../custom-markdown-it-features/wikilink';
+import useMarkdownItWikilink, {
+  resolveWikilinkTarget,
+} from '../custom-markdown-it-features/wikilink';
 import {
   isAdditionalLinkUrl,
   normalizeSecurityPolicy,
@@ -564,7 +567,9 @@ export class Notebook {
   }
 
   /**
-   * Build markdown-yo render options from the current notebook config.
+   * Build markdown-yo render options from the current notebook config: what
+   * `initMarkdownIt` loads unconditionally is on, and what it gates on a
+   * config entry follows that entry.
    */
   public buildMarkdownYoOptions(isForPreview: boolean): RenderOptions {
     const c = this.config;
@@ -572,6 +577,7 @@ export class Notebook {
       html: true,
       typographer: !!c.enableTypographer,
       breaks: !!c.breakOnSingleNewLine,
+      linkify: !!c.enableLinkify,
       // Always-on features in crossnote (plugins loaded unconditionally)
       subscript: true,
       superscript: true,
@@ -581,38 +587,90 @@ export class Notebook {
       abbr: true,
       admonition: true,
       callout: true,
+      codeBlockRole: true,
+      attributes: true,
+      colonFence: true,
+      embedding: true,
+      // The `validateLink` wrapper of `initMarkdownIt` (vscode-mpe#2241)
+      svgDataUri: true,
       // Conditional features
       emoji: !!c.enableEmojiSyntax,
       wikilink: !!c.enableWikiLinkSyntax,
+      wikilinkGithubStyle: !!c.useGitHubStylePipedLink,
       critic: !!c.enableCriticMarkupSyntax,
+      tag: !!c.enableTagSyntax,
+      html5Embed: !!c.enableHTML5Embed,
+      html5EmbedUseImageSyntax: !!c.HTML5EmbedUseImageSyntax,
+      html5EmbedUseLinkSyntax: !!c.HTML5EmbedUseLinkSyntax,
+      html5EmbedAllowHttp: !!c.HTML5EmbedIsAllowedHttp,
+      html5EmbedAudioAttributes: c.HTML5EmbedAudioAttributes,
+      html5EmbedVideoAttributes: c.HTML5EmbedVideoAttributes,
       math: c.mathRenderingOption !== 'None',
+      mathInlineDelimiters: c.mathInlineDelimiters,
+      mathBlockDelimiters: c.mathBlockDelimiters,
       sourceMap: isForPreview,
     };
   }
 
   /**
-   * Convert markdown-yo RenderOptions to CLI flags for the native binary.
+   * Convert markdown-yo RenderOptions to CLI flags for the native binary
+   * (`markdownYoBinaryPath`). Every option has a flag since markdown-yo
+   * 0.0.36, `breaks` included; an older binary takes a flag it does not know
+   * for a file name and fails.
    */
-  private buildMarkdownYoBinaryArgs(opts: RenderOptions): string[] {
+  public buildMarkdownYoBinaryArgs(opts: RenderOptions): string[] {
     const flags: string[] = [];
     if (opts.html) flags.push('--html');
     if (opts.typographer) flags.push('--typographer');
+    if (opts.breaks) flags.push('--breaks');
+    if (opts.linkify) flags.push('--linkify');
     if (opts.commonmark) flags.push('--commonmark');
     if (opts.subscript) flags.push('--subscript');
     if (opts.superscript) flags.push('--superscript');
     if (opts.mark) flags.push('--mark');
     if (opts.math) flags.push('--math');
+    for (const [openTag, closeTag] of opts.mathInlineDelimiters ?? []) {
+      flags.push('--math-inline-delim', openTag, closeTag);
+    }
+    for (const [openTag, closeTag] of opts.mathBlockDelimiters ?? []) {
+      flags.push('--math-block-delim', openTag, closeTag);
+    }
     if (opts.emoji) flags.push('--emoji');
     if (opts.wikilink) flags.push('--wikilink');
+    if (opts.wikilinkGithubStyle) flags.push('--wikilink-github-style');
     if (opts.critic) flags.push('--critic');
     if (opts.abbr) flags.push('--abbr');
     if (opts.deflist) flags.push('--deflist');
     if (opts.admonition) flags.push('--admonition');
     if (opts.callout) flags.push('--callout');
     if (opts.footnote) flags.push('--footnote');
+    if (opts.tag) flags.push('--tag');
+    if (opts.attributes) flags.push('--attributes');
+    if (opts.colonFence) flags.push('--colon-fence');
+    // The embed's flags go with the embed: they say nothing while it is off.
+    if (opts.html5Embed) {
+      flags.push('--html5-embed');
+      if (opts.html5EmbedUseImageSyntax === false) {
+        flags.push('--no-html5-embed-image-syntax');
+      }
+      if (opts.html5EmbedUseLinkSyntax) {
+        flags.push('--html5-embed-link-syntax');
+      }
+      if (opts.html5EmbedAllowHttp) {
+        flags.push('--html5-embed-allow-http');
+      }
+      // An empty string is the configuration's attributes, not the default's
+      if (opts.html5EmbedAudioAttributes !== undefined) {
+        flags.push('--html5-embed-audio-attrs', opts.html5EmbedAudioAttributes);
+      }
+      if (opts.html5EmbedVideoAttributes !== undefined) {
+        flags.push('--html5-embed-video-attrs', opts.html5EmbedVideoAttributes);
+      }
+    }
+    if (opts.embedding) flags.push('--embedding');
+    if (opts.svgDataUri) flags.push('--svg-data-uri');
+    if (opts.codeBlockRole) flags.push('--code-block-role');
     if (opts.sourceMap) flags.push('--source-map');
-    // Note: the `breaks` option (breakOnSingleNewLine) is not supported by the
-    // native binary CLI and is silently ignored when using markdownYoBinaryPath.
     // Read from stdin
     flags.push('-');
     return flags;
@@ -665,46 +723,60 @@ export class Notebook {
 
   /**
    * Post-process markdown-yo HTML output:
-   * - Render math expressions with KaTeX (when mathRenderingOption is 'KaTeX')
-   * - Append file extension to wikilink hrefs
+   * - Render math with KaTeX (when mathRenderingOption is 'KaTeX'): markdown-yo
+   *   renders a formula as the `mathjax-exps` placeholder whatever the
+   *   rendering option, so here it becomes what the markdown-it rule renders
+   *   while it parses
+   * - Resolve wikilinks: markdown-yo writes the target as written and marks
+   *   the link with class="wikilink"; it becomes the link the markdown-it
+   *   rule renders
    */
   private postProcessMarkdownYo(html: string): string {
-    // Post-process math: replace <span class="mathjax-exps">$...$</span>
-    // and <div class="mathjax-exps">$$...$$</div> with KaTeX-rendered HTML
     if (this.config.mathRenderingOption === 'KaTeX') {
+      // The placeholder holds the formula between its delimiters: a block
+      // pair or an inline pair of the configuration.
+      const delimiters = [
+        ...this.config.mathBlockDelimiters,
+        ...this.config.mathInlineDelimiters,
+      ];
       html = html.replace(
-        /<(span|div) class="mathjax-exps">(\${1,2})([\s\S]*?)\2<\/\1>/g,
-        (_match, _tag, delim, content) => {
-          const displayMode = delim === '$$';
+        /<(span|div) class="mathjax-exps">([\s\S]*?)<\/\1>/g,
+        (match, tag: string, text: string) => {
+          const source = unescape(text);
+          const pair = delimiters.find(
+            ([openTag, closeTag]) =>
+              source.startsWith(openTag) &&
+              source.endsWith(closeTag) &&
+              source.length >= openTag.length + closeTag.length,
+          );
+          if (!pair) {
+            return match;
+          }
           return parseMath({
-            content: content.trim(),
-            openTag: delim,
-            closeTag: delim,
-            displayMode,
+            content: source
+              .slice(pair[0].length, source.length - pair[1].length)
+              .trim(),
+            openTag: pair[0],
+            closeTag: pair[1],
+            // markdown-yo renders a display formula as a div, an inline one
+            // as a span, as the placeholder of the markdown-it rule does
+            displayMode: tag === 'div',
             renderingOption: this.config.mathRenderingOption,
             katexConfig: this.config.katexConfig,
           });
         },
       );
-    } else if (this.config.mathRenderingOption === 'MathJax') {
-      // MathJax mode: normalize newlines in math content to spaces
-      html = html.replace(
-        /<(span|div) class="mathjax-exps">(\${1,2})([\s\S]*?)\2<\/\1>/g,
-        (_match, tag, delim, content) => {
-          const normalized = content.replace(/\n/g, ' ').trim();
-          const text = delim + normalized + delim;
-          return `<${tag} class="mathjax-exps">${text}</${tag}>`;
-        },
-      );
     }
 
-    // Post-process wikilinks: append file extension to href
     if (this.config.enableWikiLinkSyntax) {
       html = html.replace(
-        /<a href="([^"]*)"( class="wikilink")/g,
-        (_match, href, classAttr) => {
-          const processed = this.processWikilink(href);
-          return `<a href="${processed.link}"${classAttr}`;
+        /<a href="([^"]*)" class="wikilink">/g,
+        (_match, href: string) => {
+          const { href: resolved } = resolveWikilinkTarget(
+            this,
+            unescape(href),
+          );
+          return `<a href="${this.md.utils.escapeHtml(resolved)}">`;
         },
       );
     }

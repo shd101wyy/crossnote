@@ -10,8 +10,10 @@ let
       sha256 = "1s2gr5rcyqvpr58vxdcb095mdhblij9bfzaximrva2243aal3dgx";
     })
     {
-      # pure-eval (nix develop) has no builtins.currentSystem
-      system = builtins.currentSystem or "x86_64-linux";
+      # pure-eval (nix develop) has no builtins.currentSystem: the flake
+      # passes the host's system in through `pkgs` (the fallback it used
+      # instead gave macOS and arm64 a Linux x86_64 Node)
+      system = pkgs.stdenv.hostPlatform.system;
     };
 in
 with pkgs;
