@@ -17,6 +17,7 @@ export const utility = {
   uploadImage,
 };
 export * from './code-chunk/code-chunk-data';
+export { isDollarMathSpan } from './custom-markdown-it-features/math';
 export * from './markdown-engine';
 export * from './markdown-engine/transformer';
 export * from './notebook';
