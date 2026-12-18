@@ -4,13 +4,17 @@ import MarkdownItEmoji from 'markdown-it-emoji';
 // eslint-disable-next-line @typescript-eslint/ban-ts-comment
 // @ts-expect-error
 import fullEmoji from 'markdown-it-emoji/lib/data/full.json' with { type: 'json' };
+import { withUtilsAssign } from '../lib/utils-assign';
 import { Notebook } from '../notebook';
 import { fontawesomeObject, isFontawesomebrand } from './fontawesome';
 
 export default (md: MarkdownIt, notebook: Notebook) => {
-  md.use(MarkdownItEmoji, {
-    defs: { ...fullEmoji, ...fontawesomeObject },
-  });
+  // The plugin merges its options with `md.utils.assign`.
+  md.use((instance: MarkdownIt) =>
+    MarkdownItEmoji(withUtilsAssign(instance), {
+      defs: { ...fullEmoji, ...fontawesomeObject },
+    }),
+  );
 
   md.renderer.rules.emoji = (tokens, idx) => {
     const token = tokens[idx];

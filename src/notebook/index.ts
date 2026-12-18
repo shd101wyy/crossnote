@@ -457,10 +457,6 @@ export class Notebook {
 
     useMarkdownItLinkify(md);
 
-    // `markdown-it-emoji` and `markdown-it-html5-embed` merge their options
-    // with `md.utils.assign`, a helper markdown-it 15 removed.
-    Object.assign(md.utils, { assign: Object.assign });
-
     // markdown-it extensions
     md.use(MarkdownItFootnote);
     md.use(MarkdownItSub);

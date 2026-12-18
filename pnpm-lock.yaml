@@ -144,10 +144,10 @@ importers:
         specifier: ^4.2.0
         version: 4.4.2
       linkify-it:
-        specifier: ^6.1.0
+        specifier: 6.1.0
         version: 6.1.0
       markdown-it:
-        specifier: ^15.0.3
+        specifier: 15.0.3
         version: 15.0.3
       markdown-it-abbr:
         specifier: ^1.0.4

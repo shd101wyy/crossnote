@@ -4,6 +4,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+### Bug fixes
+
+- **A fresh install opens a notebook again** — since markdown-it 15.1.0 (2026-12-15), `npm install crossnote` failed every `Notebook.init` with `TypeError: Cannot add property assign, object is not extensible`: crossnote wrote a helper back onto `md.utils` for `markdown-it-emoji` and `markdown-it-html5-embed`, and 15.1 freezes that object, while a lockfile still held 15.0.3. The two plugins get the instance with a copy of `utils` now, and `markdown-it` (15.0.3) and `linkify-it` (6.1.0) are pinned to the versions the suite runs on — with 6.1.2 two links that crossnote makes were lost — until the move to 15.1.0 is made ([#704](https://github.com/shd101wyy/crossnote/issues/704)) ([#705](https://github.com/shd101wyy/crossnote/pull/705) by @shd101wyy).
+
 ## [0.9.48] - 2026-12-18
 
 ### Features
