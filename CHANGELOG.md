@@ -4,6 +4,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+### Bug fixes
+
+- **The Image Helper copies an image again in the preview** — "Browse file" and the drop area of the Image Helper did nothing in VS Code 1.95 and later: the preview gave the extension the file's `path`, which the page of a webview no longer has (Electron 32 took `File.path` away), so no image was copied, no link was inserted and no error was shown. A file goes as its bytes now, and the extension writes them into the folder of the images — in VS Code for the Web as well, where the box never worked ([#710](https://github.com/shd101wyy/crossnote/pull/710) by @shd101wyy; fixes [#709](https://github.com/shd101wyy/crossnote/issues/709)).
+
 ## [0.9.49] - 2026-12-18
 
 ### Security

@@ -10,6 +10,34 @@ import { ImageUploader } from '../../notebook';
 import PreviewContainer from '../containers/preview';
 import { t } from '../lib/i18n';
 
+/**
+ * Hand files to the extension, which copies them next to the note and links
+ * them. A file goes as its bytes: a webview is given no path for a file of
+ * its page (Electron 32 took `File.path` away from VS Code 1.95 on, and
+ * VS Code for the Web never had it).
+ *
+ * The list is taken before a file is read: the `FileList` of an input is
+ * emptied in place when the input is cleared, which its `change` handler
+ * does without waiting for the reads. A file that cannot be read is left
+ * out; the others still go.
+ */
+export async function copyFilesToNote(
+  files: ArrayLike<File>,
+  sourceUri: string,
+  postMessage: (command: string, args?: unknown[]) => void,
+): Promise<void> {
+  for (const file of Array.from(files)) {
+    try {
+      postMessage('pasteImageFile', [
+        sourceUri,
+        { name: file.name, data: await file.arrayBuffer() },
+      ]);
+    } catch (error) {
+      console.error(error);
+    }
+  }
+}
+
 export default function ImageHelper() {
   const {
     postMessage,
@@ -53,13 +81,12 @@ export default function ImageHelper() {
     (event: DragEvent) => {
       event.preventDefault();
       event.stopPropagation();
-      // paste
-      const files = event.dataTransfer.files;
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i] as { path?: string };
-        if (file && file.path) {
-          postMessage('pasteImageFile', [sourceUri.current, file.path]);
-        }
+      if (sourceUri.current) {
+        void copyFilesToNote(
+          event.dataTransfer.files,
+          sourceUri.current,
+          postMessage,
+        );
       }
       setShowImageHelper(false);
     },
@@ -154,15 +181,12 @@ export default function ImageHelper() {
                     multiple={true}
                     ref={imagePasterInput}
                     onChange={(event) => {
-                      const files = event.target.files ?? [];
-                      for (let i = 0; i < files.length; i++) {
-                        const file = files[i] as { path?: string };
-                        if (file && file.path) {
-                          postMessage('pasteImageFile', [
-                            sourceUri.current,
-                            file.path,
-                          ]);
-                        }
+                      if (sourceUri.current) {
+                        void copyFilesToNote(
+                          event.target.files ?? [],
+                          sourceUri.current,
+                          postMessage,
+                        );
                       }
                       event.target.value = '';
                     }}
