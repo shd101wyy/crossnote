@@ -15,18 +15,26 @@ import { t } from '../lib/i18n';
  * them. A file goes as its bytes: a webview is given no path for a file of
  * its page (Electron 32 took `File.path` away from VS Code 1.95 on, and
  * VS Code for the Web never had it).
+ *
+ * The list is taken before a file is read: the `FileList` of an input is
+ * emptied in place when the input is cleared, which its `change` handler
+ * does without waiting for the reads. A file that cannot be read is left
+ * out; the others still go.
  */
-async function copyFilesToNote(
+export async function copyFilesToNote(
   files: ArrayLike<File>,
   sourceUri: string,
   postMessage: (command: string, args?: unknown[]) => void,
 ): Promise<void> {
-  for (let i = 0; i < files.length; i++) {
-    const file = files[i];
-    postMessage('pasteImageFile', [
-      sourceUri,
-      { name: file.name, data: await file.arrayBuffer() },
-    ]);
+  for (const file of Array.from(files)) {
+    try {
+      postMessage('pasteImageFile', [
+        sourceUri,
+        { name: file.name, data: await file.arrayBuffer() },
+      ]);
+    } catch (error) {
+      console.error(error);
+    }
   }
 }
 
