@@ -31,14 +31,19 @@ describe('notebook host policy transport', () => {
     );
   });
 
-  test.each(['vscode', 'VSCode', 'vscode-insiders', 'VSCode-Insiders'])(
-    'rejects the reserved scheme %s at notebook creation',
-    async (scheme) => {
-      await expect(createNotebook(['zotero', scheme])).rejects.toThrow(
-        TypeError,
-      );
-    },
-  );
+  test.each([
+    'vscode',
+    'VSCode',
+    'vscode-insiders',
+    'VSCode-Insiders',
+    // the resources of VS Code: a link would make it connect to a host
+    'vscode-remote',
+    'VSCode-Remote',
+    'vscode-vfs',
+    'vscode-webview-resource',
+  ])('rejects the reserved scheme %s at notebook creation', async (scheme) => {
+    await expect(createNotebook(['zotero', scheme])).rejects.toThrow(TypeError);
+  });
 
   test('preserves only the HTML anchor during server-side preview rendering', async () => {
     const href = 'web3://example/item';
