@@ -223,11 +223,11 @@ markdownParser: markdown-yo
 markdownYoBinaryPath: /path/to/markdown-yo
 ```
 
-Supports `$HOME` and `~` variable substitution. The `breakOnSingleNewLine` option is not supported by the native binary CLI and is silently ignored when this path is set.
+Supports `$HOME` and `~` variable substitution. Every option crossnote gives the WASM module is passed to the binary as a flag, so the binary has to be markdown-yo 0.0.36 or newer: an older one takes a flag it does not know for a file name and fails.
 
 ### Supported Features
 
-markdown-yo supports CommonMark, GFM tables, strikethrough, and these extensions: subscript, superscript, mark/highlight, math ($..$ / $$..$$), emoji shortcodes, wikilinks, CriticMarkup, abbreviations, definition lists, admonitions, callouts, footnotes, source maps, and line breaks.
+markdown-yo supports CommonMark, GFM tables, strikethrough, and these extensions: subscript, superscript, mark/highlight, math (with the configured delimiters), emoji shortcodes, wikilinks, CriticMarkup, abbreviations, definition lists, admonitions, callouts, footnotes, source maps, line breaks, HTML5 embeds, tags, `:::` fences, `{…}` attributes, embedded markdown and SVG data URIs. It is meant to render the HTML that crossnote's markdown-it setup renders: `test/markdown-yo-parity.test.ts` renders cases through `parseMD` with both parsers and expects the same.
 
 ## Development
 
