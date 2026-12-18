@@ -4,6 +4,8 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+## [0.9.49] - 2026-12-18
+
 ### Security
 
 - **Every scheme of VS Code is reserved in `securityPolicy.additionalLinkSchemes`** — a host could approve `vscode-remote`, `vscode-vfs` or `vscode-webview-resource`, which the reserved list did not name, and a link of a note kept in the preview with `vscode-remote://…` would have VS Code connect to the host the link names once opened. A scheme that begins with `vscode` is refused with a `TypeError` now, as `javascript`, `file` and `vscode` were; no other application has such a scheme ([#706](https://github.com/shd101wyy/crossnote/pull/706) by @shd101wyy).
