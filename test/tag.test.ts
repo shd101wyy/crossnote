@@ -211,7 +211,7 @@ describe('Tag syntax', () => {
     expect(html).toContain('#world');
   });
 
-  it('renders #tag via transformer for markdown-yo parser', async () => {
+  it('renders #tag for the markdown-yo parser', async () => {
     const notebookYo = await Notebook.init({
       notebookPath: path.resolve(__dirname, './markdown/test-files'),
       config: {
@@ -267,7 +267,7 @@ describe('Tag syntax', () => {
     expect(html).toContain('href="tag://parent%2Fchild"');
   });
 
-  it('transformer skips #tag inside markdown image alt text (markdown-yo)', async () => {
+  it('#tag inside markdown image alt text is not a tag (markdown-yo)', async () => {
     // Regression: the transformer used to wrap `<a class="tag">` inside
     // `![alt #bug](img.png)` because the regex didn't know about
     // markdown link/image ranges, producing malformed HTML.
@@ -292,7 +292,7 @@ describe('Tag syntax', () => {
     expect(html).not.toContain('class="tag"');
   });
 
-  it('transformer skips #tag inside markdown link text (markdown-yo)', async () => {
+  it('#tag inside markdown link text is not a tag (markdown-yo)', async () => {
     const notebookYo = await Notebook.init({
       notebookPath: path.resolve(__dirname, './markdown/test-files'),
       config: {
@@ -310,10 +310,9 @@ describe('Tag syntax', () => {
     expect(html).not.toContain('class="tag"');
   });
 
-  it('transformer skips #id inside {...} block-attributes (markdown-yo)', async () => {
-    // For non-markdown-it parsers the tag substitution happens in the
-    // transformer regex.  Make sure the curly-bracket attribute span
-    // injected on every heading is not turned into a tag.
+  it('#id inside {...} block-attributes is not a tag (markdown-yo)', async () => {
+    // Make sure the curly-bracket attribute span injected on every heading
+    // is not turned into a tag.
     const notebookYo = await Notebook.init({
       notebookPath: path.resolve(__dirname, './markdown/test-files'),
       config: {

@@ -187,7 +187,7 @@ describe('::: fenced div (pandoc transformer rewrite)', () => {
   });
 });
 
-describe('::: fenced div (markdown-yo transformer rewrite)', () => {
+describe('::: fenced div (markdown-yo)', () => {
   let notebook: Notebook;
   beforeAll(async () => {
     notebook = await makeNotebook('markdown-yo');

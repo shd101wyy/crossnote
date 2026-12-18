@@ -211,89 +211,6 @@ export interface HTMLTemplateOption {
 }
 
 /**
- * Normalize code blocks produced by markdown-yo to the data-role="codeBlock"
- * format expected by all render enhancers (code-block-styling, fenced-diagrams,
- * fenced-math, fenced-code-chunks).
- *
- * markdown-yo outputs: <pre><code class="language-xxx">code</code></pre>
- * Enhancers expect:    <pre data-role="codeBlock" data-info="xxx"
- *                           data-parsed-info="..." data-normalized-info="...">
- *                        code
- *                      </pre>
- */
-function normalizeMarkdownYoCodeBlocks($: CheerioAPI): void {
-  $('pre:not([data-role="codeBlock"])').each((_i, pre) => {
-    const $pre = $(pre);
-    const $code = $pre.children('code').first();
-    if (!$code.length) return;
-
-    // Extract language from class="language-xxx" or "lang-xxx"
-    const classes = ($code.attr('class') ?? '').split(/\s+/);
-    let language = '';
-    for (const cls of classes) {
-      const m = cls.match(/^(?:language|lang)-(.+)$/);
-      if (m) {
-        language = m[1];
-        break;
-      }
-    }
-
-    const code = $code.text(); // decoded text
-    const parsedInfo = parseBlockInfo(language);
-    const normalizedInfo = normalizeBlockInfo(parsedInfo);
-
-    // NOTE: .attr() adds to existing attributes; .html() only replaces inner
-    // content. Any data-source-line set by markdown-yo's native sourceMap
-    // feature is preserved on the <pre> element.
-    $pre
-      .attr('data-role', 'codeBlock')
-      .attr('data-info', language)
-      .attr('data-parsed-info', JSON.stringify(parsedInfo))
-      .attr('data-normalized-info', JSON.stringify(normalizedInfo))
-      .html(escape(code));
-  });
-}
-
-/**
- * Normalize headings produced by markdown-yo.
- *
- * The transformer appends `{#id .class data-source-line="N"}` to headings for
- * markdown-it's attrs plugin. markdown-yo does not understand this syntax and
- * renders it as literal text. Strip the trailing `{...}` block and apply the
- * encoded attributes to the heading element instead.
- */
-function normalizeMarkdownYoHeadings($: CheerioAPI): void {
-  $('h1, h2, h3, h4, h5, h6').each((_i, heading) => {
-    const $h = $(heading);
-    const rawHtml = $h.html() ?? '';
-    // Match a trailing {…} block at end of heading content
-    const match = rawHtml.match(/^([\s\S]*?)\s*(\{[^{}]+\})\s*$/);
-    if (!match) return;
-
-    try {
-      const attrs = parseBlockAttributes(match[2]);
-      // Restore heading content without the {…} block
-      $h.html(match[1]);
-
-      if (attrs['id']) {
-        $h.attr('id', String(attrs['id']));
-      }
-      if (attrs['class']) {
-        $h.addClass(String(attrs['class']));
-      }
-      // Apply all remaining attributes (e.g. data-source-line)
-      for (const [key, val] of Object.entries(attrs)) {
-        if (key !== 'id' && key !== 'class' && key !== 'ignore') {
-          $h.attr(key, String(val));
-        }
-      }
-    } catch {
-      // Leave heading as-is if attribute parsing fails
-    }
-  });
-}
-
-/**
  * Whether a `pandoc --version` output names a pandoc that understands
  * `--math-method`, which pandoc 3.11 introduced to replace the — now
  * deprecated, but still functional — `--mathjax` and `--katex` flags.
@@ -4046,17 +3963,6 @@ sidebarTOCBtn.addEventListener('click', function(event) {
      * resolve image paths and render code block.
      */
     const $ = cheerio.load(html);
-
-    // markdown-yo outputs standard <pre><code class="language-xxx"> elements.
-    // Normalize them to the data-role="codeBlock" format expected by all
-    // render enhancers (code-block-styling, fenced-diagrams, fenced-math, etc.)
-    // Also normalize headings: strip the {#id .class data-source-line="N"}
-    // suffix appended by the transformer (markdown-it attrs syntax) and apply
-    // those attributes directly to the heading elements.
-    if (this.notebook.config.markdownParser === 'markdown-yo') {
-      normalizeMarkdownYoCodeBlocks($);
-      normalizeMarkdownYoHeadings($);
-    }
 
     // The speaker notes that are markdown are rendered before the page is
     // enhanced, so that the markup an enhancer makes is not read as markdown
