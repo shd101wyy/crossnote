@@ -35,4 +35,57 @@ describe('HTML5 embed', () => {
       '<p data-source-line="1"><a href="a.mp3">title</a></p>',
     );
   });
+
+  test('with the link syntax on, a plain image keeps its alt text', async () => {
+    const linkSyntax = await Notebook.init({
+      notebookPath: tmp,
+      config: {
+        markdownParser: 'markdown-it',
+        enableHTML5Embed: true,
+        HTML5EmbedUseLinkSyntax: true,
+      },
+    });
+
+    // The plugin shares one fallback renderer between its two overrides:
+    // applied for both syntaxes at once, it rendered every image that is not
+    // a video with an empty alt.
+    expect(linkSyntax.md.render('![alt](a.png)').trim()).toBe(
+      '<p data-source-line="1"><img src="a.png" alt="alt"></p>',
+    );
+    // Each syntax still embeds.
+    expect(linkSyntax.md.render('![](v.mp4)')).toContain('<video');
+    expect(linkSyntax.md.render('[clip](a.mp3)')).toContain('<audio');
+  });
+
+  test('with the link syntax on, a media link the plugin throws on stays a link', async () => {
+    const linkSyntax = await Notebook.init({
+      notebookPath: tmp,
+      config: {
+        markdownParser: 'markdown-it',
+        enableHTML5Embed: true,
+        HTML5EmbedUseLinkSyntax: true,
+      },
+    });
+
+    // The plugin's clearTokens walks from a media link to the end of the
+    // paragraph and throws on anything but a text token and the link's
+    // close, so emphasis in the link, or an image after it, failed the
+    // whole render (markdown-it-html5-embed 1.0.0).
+    expect(linkSyntax.md.render('[**bold** clip](a.mp3)')).toBe(
+      '<p data-source-line="1"><a href="a.mp3"><strong>bold</strong> clip</a></p>\n',
+    );
+    expect(linkSyntax.md.render('[clip](a.mp3) ![alt](a.png)')).toBe(
+      '<p data-source-line="1"><a href="a.mp3">clip</a> <img src="a.png" alt="alt"></p>\n',
+    );
+
+    // A media link that clearTokens gets through still embeds; the one
+    // before it does not.
+    expect(linkSyntax.md.render('[a](a.mp3) [b](a.mp3)')).toBe(
+      '<p data-source-line="1"><a href="a.mp3">a</a> <audio controls preload="metadata">\n' +
+        '<source type="audio/mpeg" src="a.mp3"></source>\n' +
+        'Your browser does not support playing HTML5 audio. You can <a href="a.mp3" download>download a copy of the audio file</a> instead.\n' +
+        'Here is a description of the content: b\n' +
+        '</audio></p>\n',
+    );
+  });
 });
