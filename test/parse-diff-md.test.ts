@@ -119,11 +119,16 @@ describe('MarkdownEngine.parseDiffMD', () => {
     expect($('li.mpe-diff-removed').attr('data-source-line')).toBeUndefined();
     expect($('li.mpe-diff-added').text()).toContain('Added item');
 
-    // Atomic code block and table stay paired removed + added.
+    // Atomic code block stays paired removed + added; same-column table diffs
+    // in place with col-0-anchored cell diff (`a`: `1` -> `2`).
     expect($('pre.mpe-diff-removed')).toHaveLength(1);
     expect($('pre.mpe-diff-added')).toHaveLength(1);
-    expect($('table.mpe-diff-removed')).toHaveLength(1);
-    expect($('table.mpe-diff-added')).toHaveLength(1);
+    expect($('table.mpe-diff-modified')).toHaveLength(1);
+    expect($('table.mpe-diff-removed')).toHaveLength(0);
+    expect($('table.mpe-diff-added')).toHaveLength(0);
+    expect($('table tr.mpe-diff-modified')).toHaveLength(1);
+    expect($('table .mpe-diff-cell-removed').text()).toBe('1');
+    expect($('table .mpe-diff-cell-added').text()).toBe('2');
 
     // Unchanged trailing KaTeX math stays unmarked.
     expect($('.katex-display').length).toBeGreaterThanOrEqual(1);
@@ -557,5 +562,54 @@ describe('MarkdownEngine.parseDiffMD', () => {
     expect(elapsed).toBeLessThan(10_000);
     const $ = cheerio.load(result.html, null, false);
     expect($('p.mpe-diff-modified')).toHaveLength(count / 20);
+  });
+
+  test('diffs same-column Markdown tables row/cell-wise and falls back to atomic on column mismatch or spans', async () => {
+    const oldMd = [
+      '| Name | Role | Status |',
+      '| --- | --- | --- |',
+      '| Alice | Eng | Draft |',
+      '| Bob | Eng | Draft |',
+      '| Carol | PM | Done |',
+      '',
+      '| A | B |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      '',
+    ].join('\n');
+
+    const newMd = [
+      '| Name | Role | Status |',
+      '| --- | --- | --- |',
+      '| Alice | Eng | Done |',
+      '| Bob | Staff | Shipped |',
+      '| Dave | PM | Done |',
+      '| Eve | QA | New |',
+      '',
+      '| A | B | C |',
+      '| --- | --- | --- |',
+      '| 1 | 2 | 3 |',
+      '',
+    ].join('\n');
+
+    const { engine } = await createEngine(newMd);
+    const result = await engine.parseDiffMD(oldMd, newMd, DEFAULT_OPTIONS);
+    const $ = cheerio.load(result.html, null, false);
+
+    // First table (3 columns on both sides) diffs in place.
+    const modifiedTable = $('table.mpe-diff-modified');
+    expect(modifiedTable).toHaveLength(1);
+    // Alice: col 0 + Role match (2/3 >= 50%) -> cell diff on Status only.
+    const modRows = modifiedTable.find('tbody > tr.mpe-diff-modified');
+    expect(modRows).toHaveLength(1);
+    expect(modRows.find('.mpe-diff-cell-removed').text()).toBe('Draft');
+    expect(modRows.find('.mpe-diff-cell-added').text()).toBe('Done');
+    // Bob (<50% match), Carol->Dave (col 0 changed), and added Eve stay row-atomic.
+    expect(modifiedTable.find('tbody > tr.mpe-diff-removed')).toHaveLength(2);
+    expect(modifiedTable.find('tbody > tr.mpe-diff-added')).toHaveLength(3);
+
+    // Second table (2 columns -> 3 columns) falls back to atomic.
+    expect($('table.mpe-diff-removed')).toHaveLength(1);
+    expect($('table.mpe-diff-added')).toHaveLength(1);
   });
 });
