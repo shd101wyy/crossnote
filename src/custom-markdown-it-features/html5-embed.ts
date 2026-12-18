@@ -1,6 +1,7 @@
 // tslint:disable-next-line no-implicit-dependencies
 import type { MarkdownIt } from 'markdown-it';
 import MarkdownItHtml5Embed from 'markdown-it-html5-embed';
+import { withUtilsAssign } from '../lib/utils-assign';
 import { Notebook } from '../notebook';
 
 const optionsFromConfig = (notebook: Notebook) => ({
@@ -21,18 +22,22 @@ export default (md: MarkdownIt, notebook: Notebook) => {
   }
 
   const { html5embed } = optionsFromConfig(notebook);
-  md.use(MarkdownItHtml5Embed, {
-    html5embed: { ...html5embed, useLinkSyntax: false },
-  });
+  md.use((instance: MarkdownIt) =>
+    MarkdownItHtml5Embed(withUtilsAssign(instance), {
+      html5embed: { ...html5embed, useLinkSyntax: false },
+    }),
+  );
 
   if (html5embed.useLinkSyntax) {
     // The plugin keeps one fallback renderer for the two rules it overrides,
     // so with both syntaxes on a plain image fell back to the token renderer
     // and lost its alt text (markdown-it-html5-embed 1.0.0). Applied once per
     // syntax, each override keeps its own.
-    md.use(MarkdownItHtml5Embed, {
-      html5embed: { ...html5embed, useImageSyntax: false },
-    });
+    md.use((instance: MarkdownIt) =>
+      MarkdownItHtml5Embed(withUtilsAssign(instance), {
+        html5embed: { ...html5embed, useImageSyntax: false },
+      }),
+    );
 
     // The plugin's clearTokens walks from a media link's first child to the
     // end of the paragraph and throws on anything but a text token and the
