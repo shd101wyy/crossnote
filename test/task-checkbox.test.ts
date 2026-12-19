@@ -220,6 +220,12 @@ describe('a task checkbox anywhere in a line', () => {
         ],
       ],
       ['in a file with CRLF line endings', 'a\r\nb [ ]\r\n', [[2, 2, false]]],
+      // The transformer's own checkbox: its line is counted as VS Code counts.
+      [
+        'a task list item on the line after one that ends with a lone CR',
+        'a\rb\n- [x] task\n',
+        [[3, 2, true]],
+      ],
       [
         'after front matter',
         '---\ntitle: note\n---\na [ ] b\n',
