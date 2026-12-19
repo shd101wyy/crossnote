@@ -374,7 +374,7 @@ export interface NotebookConfig {
    *
    * For example, `[["$", "$"]]` will render `$x$` as inline math.
    *
-   * @default [['$', '$']]
+   * @default [['$', '$'], ['\\(', '\\)']]
    */
   mathInlineDelimiters: string[][];
   /**
@@ -382,7 +382,7 @@ export interface NotebookConfig {
    *
    * For example, `[["$$", "$$"]]` will render `$$x$$` as block math.
    *
-   * @default [['$$', '$$']]
+   * @default [['$$', '$$'], ['\\[', '\\]']]
    */
   mathBlockDelimiters: string[][];
   /**
@@ -529,13 +529,13 @@ export interface NotebookConfig {
   /**
    * The audio attributes for HTML5 embed.
    *
-   * @default `controls preload="metadata"`
+   * @default `controls preload="metadata" width="320"`
    */
   HTML5EmbedAudioAttributes: string;
   /**
    * The video attributes for HTML5 embed.
    *
-   * @default `controls preload="metadata"`
+   * @default `controls preload="metadata" width="320" height="240"`
    */
   HTML5EmbedVideoAttributes: string;
   /**
@@ -773,8 +773,14 @@ export function getDefaultNotebookConfig(): NotebookConfig {
     useGitHubStylePipedLink: false,
     protocolsWhiteList: 'http://, https://, atom://, file://, mailto:, tel:',
     mathRenderingOption: 'KaTeX',
-    mathInlineDelimiters: [['$', '$']],
-    mathBlockDelimiters: [['$$', '$$']],
+    mathInlineDelimiters: [
+      ['$', '$'],
+      ['\\(', '\\)'],
+    ],
+    mathBlockDelimiters: [
+      ['$$', '$$'],
+      ['\\[', '\\]'],
+    ],
     mathRenderingOnlineService: 'https://latex.codecogs.com/gif.latex',
     mathjaxScriptSrc: 'https://cdn.jsdelivr.net/npm/mathjax@4/tex-mml-chtml.js',
     codeBlockTheme: 'auto.css',
@@ -797,8 +803,9 @@ export function getDefaultNotebookConfig(): NotebookConfig {
     HTML5EmbedUseImageSyntax: true,
     HTML5EmbedUseLinkSyntax: false,
     HTML5EmbedIsAllowedHttp: false,
-    HTML5EmbedAudioAttributes: 'controls preload="metadata"',
-    HTML5EmbedVideoAttributes: 'controls preload="metadata"',
+    HTML5EmbedAudioAttributes: 'controls preload="metadata" width="320"',
+    HTML5EmbedVideoAttributes:
+      'controls preload="metadata" width="320" height="240"',
     puppeteerWaitForTimeout: 0,
     puppeteerArgs: [],
     plantumlServer: '',

@@ -36,6 +36,18 @@ describe('HTML5 embed', () => {
     );
   });
 
+  // The sizes the VS Code extension always gave its players are the default
+  // of crossnote itself now, so that a host that is not the extension shows
+  // the same page.
+  test('a player has the default width and height', () => {
+    expect(render('![](v.mp4)')).toContain(
+      '<video controls preload="metadata" width="320" height="240"',
+    );
+    expect(render('![](a.mp3)')).toContain(
+      '<audio controls preload="metadata" width="320"',
+    );
+  });
+
   test('with the link syntax on, a plain image keeps its alt text', async () => {
     const linkSyntax = await Notebook.init({
       notebookPath: tmp,
@@ -81,7 +93,7 @@ describe('HTML5 embed', () => {
     // A media link that clearTokens gets through still embeds; the one
     // before it does not.
     expect(linkSyntax.md.render('[a](a.mp3) [b](a.mp3)')).toBe(
-      '<p data-source-line="1"><a href="a.mp3">a</a> <audio controls preload="metadata">\n' +
+      '<p data-source-line="1"><a href="a.mp3">a</a> <audio controls preload="metadata" width="320">\n' +
         '<source type="audio/mpeg" src="a.mp3"></source>\n' +
         'Your browser does not support playing HTML5 audio. You can <a href="a.mp3" download>download a copy of the audio file</a> instead.\n' +
         'Here is a description of the content: b\n' +

@@ -145,11 +145,18 @@ describe('Notebook markdown-yo rendering', () => {
       html5EmbedUseImageSyntax: true,
       html5EmbedUseLinkSyntax: false,
       html5EmbedAllowHttp: false,
-      html5EmbedAudioAttributes: 'controls preload="metadata"',
-      html5EmbedVideoAttributes: 'controls preload="metadata"',
+      html5EmbedAudioAttributes: 'controls preload="metadata" width="320"',
+      html5EmbedVideoAttributes:
+        'controls preload="metadata" width="320" height="240"',
       math: true,
-      mathInlineDelimiters: [['$', '$']],
-      mathBlockDelimiters: [['$$', '$$']],
+      mathInlineDelimiters: [
+        ['$', '$'],
+        ['\\(', '\\)'],
+      ],
+      mathBlockDelimiters: [
+        ['$$', '$$'],
+        ['\\[', '\\]'],
+      ],
       sourceMap: true,
     });
 

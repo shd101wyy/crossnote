@@ -615,6 +615,22 @@ describe('Math rendering with MathJax', () => {
   });
 });
 
+// The delimiters of the VS Code extension were the default of no other host:
+// `\(…\)` and `\[…\]` were text in `crossnote serve`, in the CLI and in an
+// export made without the extension.
+describe('Math rendering with the default delimiters', () => {
+  it('renders `\\(…\\)` as inline and `\\[…\\]` as block math', async () => {
+    const notebook = await Notebook.init({
+      notebookPath: path.resolve(__dirname, './markdown/test-files'),
+      config: { markdownParser: 'markdown-it' },
+    });
+    expect(formulasOf(notebook, 'so \\(x\\) is')).toEqual(['x']);
+    expect(
+      notebook.renderMarkdown('\\[ x \\]', { isForPreview: true }),
+    ).toContain('katex-display');
+  });
+});
+
 describe('Math rendering with custom delimiters', () => {
   // The fix iterates `mathBlockDelimiters` / `mathInlineDelimiters`
   // from notebook config (same source the inline rule reads), so
