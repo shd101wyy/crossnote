@@ -302,12 +302,17 @@ describe('Currency dollar signs', () => {
     ['$5 a $10', false],
     // A space on either side of the formula, and before the closer alone
     // (vscode-mpe#2534) — but not before the closer of prose between two
-    // signs.
+    // signs, nor when a word follows the closer: it reads as the opener of
+    // another variable.
     ['$ x $', true],
     ['$x $', true],
     ['$a + b $', true],
+    ['$a b $', false],
     ['$HOME or $PATH', false],
+    ['$HOME $PATH', false],
     ['$5 $', false],
+    // An amount and a TeX sign are a formula there too.
+    ['$5 - $', true],
     // A letter outside the BMP is two UTF-16 code units.
     ['\u{1D445}$ abc \u{1D445}$, ok', false],
     // A letter with a decomposed (combining) accent.
@@ -498,6 +503,11 @@ describe('Inline math with a space before its closer', () => {
   it('keeps prose between two signs as text', () => {
     expect(formulas('use $HOME or $PATH')).toEqual([]);
     expect(render('use $HOME or $PATH')).toContain('use $HOME or $PATH');
+  });
+
+  it('keeps two variables in a row as text', () => {
+    expect(formulas('echo $HOME $PATH')).toEqual([]);
+    expect(render('echo $HOME $PATH')).toContain('echo $HOME $PATH');
   });
 });
 
