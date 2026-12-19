@@ -112,13 +112,16 @@ const ORIGINAL_ID_ATTR = 'data-original-id';
  */
 const MAX_ALIGNED_BLOCK_PAIRS = 4000;
 /**
- * A table with more rows than this is diffed as one block, as every table
- * was. The diff by rows reads and writes every row apart, which costs many
- * times the diff of the whole table — measured at 2.3 s for 5,000 rows and
- * 27 s for 40,000 — while a table of this size takes a fraction of a second.
- * A table that is diffed by rows has every run of its rows aligned exactly.
+ * A table with more rows, or more cells, than this is diffed as one block, as
+ * every table was. The diff by rows reads and writes every row apart and
+ * compares the cells of two rows to pair them, which costs many times the
+ * diff of the whole table — measured at 2.3 s for 5,000 rows and 27 s for
+ * 40,000, and at 14 s for 300 rows of 500 cells — while a table within both
+ * bounds takes a fraction of a second. A table that is diffed by rows has
+ * every run of its rows aligned exactly.
  */
 const MAX_DIFFED_TABLE_ROWS = 300;
+const MAX_DIFFED_TABLE_CELLS = 10000;
 const ORIGINAL_CHUNK_ID_ATTR = 'data-original-chunk-id';
 /** Prefix of the ids of an `<svg>`/`<math>` tree in a removed block. */
 const REMOVED_ID_PREFIX = 'mpe-diff-removed-';
@@ -647,6 +650,13 @@ function inspectTableStructure(
     } else if (cells.length !== columnCount) {
       return null;
     }
+  }
+  // Every cell of a row is compared with a cell of another to pair the two.
+  if (
+    columnCount !== null &&
+    rows.length * columnCount > MAX_DIFFED_TABLE_CELLS
+  ) {
+    return null;
   }
 
   return columnCount === null ? null : { columnCount, mode, hasThead };

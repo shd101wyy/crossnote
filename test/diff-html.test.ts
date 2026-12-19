@@ -786,6 +786,28 @@ describe('diffRenderedHtml', () => {
     expect($('tr.mpe-diff-modified')).toHaveLength(0);
   });
 
+  test('diffs a wide table as one block', () => {
+    // 200 rows of 60 cells: within the bound of rows, beyond the bound of
+    // cells. To pair two rows every cell of one is compared with a cell of
+    // the other.
+    const row = (value: string, i: number) =>
+      `<tr>${Array.from(
+        { length: 60 },
+        (_, c) => `<td>${c === 59 ? value : `c${i}-${c}`}</td>`,
+      ).join('')}</tr>`;
+    const table = (value: string) =>
+      `<table><tbody>${Array.from({ length: 200 }, (_, i) =>
+        row(i === 199 ? value : `v${i}`, i),
+      ).join('')}</tbody></table>`;
+    const $ = cheerio.load(
+      diffRenderedHtml(table('old'), table('new')),
+      null,
+      false,
+    );
+    expect($('table.mpe-diff-removed')).toHaveLength(1);
+    expect($('tr.mpe-diff-modified')).toHaveLength(0);
+  });
+
   test('keeps single-column table edits row-atomic while preserving unchanged rows', () => {
     const oldHtml =
       '<table><thead><tr><th>Item</th></tr></thead><tbody><tr><td>Keep</td></tr><tr><td>Old</td></tr></tbody></table>';
