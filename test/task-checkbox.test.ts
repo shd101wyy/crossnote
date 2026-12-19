@@ -43,13 +43,21 @@ describe('a task checkbox anywhere in a line', () => {
   };
 
   /** The checkboxes of the page the preview renders, with what they name. */
+  type PreviewOptions = {
+    useRelativeFilePath: boolean;
+    isForPreview: boolean;
+    hideFrontMatter: boolean;
+  };
+
   const checkboxesOf = async (
     markdown: string,
     file = 'note.md',
     of: Notebook = notebook,
-    options: typeof OPTIONS = OPTIONS,
+    options: PreviewOptions = OPTIONS,
   ): Promise<Checkbox[]> => {
-    const { html } = await of.getNoteMarkdownEngine(file).parseMD(markdown, options);
+    const { html } = await of
+      .getNoteMarkdownEngine(file)
+      .parseMD(markdown, options);
     const $ = load(html);
     return $('input.task-list-item-checkbox')
       .map((_, element) => {
@@ -76,7 +84,7 @@ describe('a task checkbox anywhere in a line', () => {
     markdown: string,
     file = 'note.md',
     of?: Notebook,
-    options?: typeof OPTIONS,
+    options?: PreviewOptions,
   ): Promise<Array<[number, number, boolean]>> =>
     (await checkboxesOf(markdown, file, of, options))
       .filter(
@@ -300,9 +308,9 @@ describe('a task checkbox anywhere in a line', () => {
         ],
       ],
     ])('%s', async (_name, body, expected) => {
-      expect(await located(FRONT_MATTER + body, 'note.md', code, SHOWN)).toEqual(
-        expected,
-      );
+      expect(
+        await located(FRONT_MATTER + body, 'note.md', code, SHOWN),
+      ).toEqual(expected);
     });
 
     test('the front matter itself has none', async () => {
@@ -337,7 +345,9 @@ describe('a task checkbox anywhere in a line', () => {
         .getNoteMarkdownEngine('note.md')
         .parseMD(markdown, OPTIONS);
       const $ = load(html);
-      expect($('summary.callout-title input.task-list-item-checkbox')).toHaveLength(1);
+      expect(
+        $('summary.callout-title input.task-list-item-checkbox'),
+      ).toHaveLength(1);
       expect(
         $('summary.callout-title input.task-list-item-checkbox').attr(
           'data-source-line',
@@ -354,7 +364,9 @@ describe('a task checkbox anywhere in a line', () => {
         isForPreview: true,
         sourceLines: sourceLines as string[],
       });
-      return load(html)('input.task-list-item-checkbox').attr('data-source-line');
+      return load(html)('input.task-list-item-checkbox').attr(
+        'data-source-line',
+      );
     };
 
     test('are where its line and column are read', async () => {

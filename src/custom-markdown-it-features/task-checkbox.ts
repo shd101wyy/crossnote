@@ -231,12 +231,12 @@ export default (md: MarkdownIt, notebook: Notebook) => {
       .sourceMap
       ? state.src.split('\n')
       : null;
-    const env: { sourceLines?: unknown; sourceLinesBefore?: unknown } =
-      state.env;
-    const noteLines: unknown[] | undefined = Array.isArray(env.sourceLines)
-      ? env.sourceLines
+    const noteLines: unknown[] | undefined = Array.isArray(
+      state.env.sourceLines,
+    )
+      ? state.env.sourceLines
       : undefined;
-    const before = linesBefore(env.sourceLinesBefore);
+    const before = linesBefore(state.env.sourceLinesBefore);
     let row: number | null = null; // the line of the table row being read
     let after = 0; // where in it the cell before ended
 

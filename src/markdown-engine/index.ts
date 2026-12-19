@@ -26,7 +26,6 @@ import { parseBlockInfo } from '../lib/block-info/parse-block-info';
 import { cssForStyle } from '../lib/css-for-style';
 import { mapAbsoluteCssUrls } from '../lib/css-urls';
 import { jsonForScript } from '../lib/json-for-script';
-import {
 import { joinLinesKeepingBreaks, splitLinesKeepingBreaks } from '../lib/lines';
 import {
   assertExportMayFill,

@@ -142,7 +142,7 @@ html_inline, entity`. A rule registered after `image` is reached only after
 ## Review
 
 The security review of the first head found no vulnerability and four ways a
- click reached another line than the one clicked, each fixed with a test:
+click reached another line than the one clicked, each fixed with a test:
 
 1. A front matter shown as code is parsed before the lines of the note, as
    more lines than it has. The engine passes how many (`sourceLinesBefore`),
@@ -156,7 +156,7 @@ The security review of the first head found no vulnerability and four ways a
    checkboxes named line 1. The rule passes over what is parsed inline.
 
 Also: a checkbox is given a line only where the lines of the note are given,
-   and a line of them that is not a string is passed over.
+and a line of them that is not a string is passed over.
 
 Left as it was: the `data-source-line` of a block token (a heading, a
 paragraph) is still off by the lines of a front matter shown as code — it
