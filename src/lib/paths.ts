@@ -11,7 +11,10 @@ import * as path from 'path';
  * resolved: the two sides have to be compared as written for the same disk,
  * or a directory reached through a link (`/tmp` on macOS) would take its own
  * missing files for outside ones. A link whose target is missing stands for
- * that target: it is where a write to it lands.
+ * that target: it is where a write to it lands. A chain of more than forty
+ * links, or one that leads back to itself, is judged by the nearest directory
+ * that exists: the system reads no such chain, so nothing is written through
+ * it.
  */
 export function isPathInsideDirectory(
   parentDirectoryPath: string,
