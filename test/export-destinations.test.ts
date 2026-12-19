@@ -213,6 +213,32 @@ describe('where an export of a notebook that is not trusted writes', () => {
       expect(fs.readFileSync(exported, 'utf-8')).toContain(refusal);
     });
 
+    test('the pages of a PDF imported into a preview are kept unjudged', async () => {
+      // A preview keeps them in a directory of crossnote's own, outside the
+      // notebook by design.
+      const notebookPath = newNotebook();
+      const { engine } = await setup(
+        false,
+        notebookPath,
+        '@import "doc.pdf"\n',
+      );
+      fs.writeFileSync(path.join(notebookPath, 'doc.pdf'), '%PDF-1.4\n%%EOF\n');
+      const toSVGMarkdown = jest
+        .spyOn(PDF, 'toSVGMarkdown')
+        .mockResolvedValue('');
+      try {
+        await engine.parseMD('@import "doc.pdf"\n', {
+          isForPreview: true,
+          useRelativeFilePath: false,
+          hideFrontMatter: false,
+        });
+        expect(toSVGMarkdown).toHaveBeenCalledTimes(1);
+        expect(toSVGMarkdown.mock.calls[0][1]?.mayWrite).toBeUndefined();
+      } finally {
+        toSVGMarkdown.mockRestore();
+      }
+    });
+
     // The image folder is a setting, and may be the directory itself.
     test.each([
       [

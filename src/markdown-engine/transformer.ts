@@ -394,7 +394,12 @@ async function loadFile(
     const svgMarkdown = await PDF.toSVGMarkdown(localFilePath, {
       markdownDirectoryPath: fileDirectoryPath,
       svgDirectoryPath: imageDirectoryPath,
-      mayWrite: (file) => assertExportMayWrite(notebook, file),
+      // The pages are judged where they are written when that is a folder of
+      // the notebook, the folder of images of an export; a preview keeps them
+      // in a directory of crossnote's own, which is no file of a note's.
+      mayWrite: imageDirectoryPath
+        ? (file) => assertExportMayWrite(notebook, file)
+        : undefined,
     });
     return svgMarkdown;
   } else if (filePath.match(/^https?:\/\//)) {
