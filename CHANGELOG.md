@@ -4,6 +4,8 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+## [0.9.51] - 2026-12-19
+
 ### Features
 
 - **A task checkbox anywhere in a line, `enableTaskCheckboxSyntax`** — `[ ]`, `[x]` and `[X]` were checkboxes at the start of a list item only; the VS Code extension made them anywhere by rewriting the note in front of the parser. With the option on (it is off by default) the parser makes them anywhere in prose, and a click hands a host the line and the column of the marker (`data-source-line`, `data-checkbox-offset`; `toggleTaskCheckbox` toggles it in the text of a note, `toggleTaskCheckboxLine` in a line). Exports show the checkboxes; `markdown-yo` and pandoc do not get the feature ([#717](https://github.com/shd101wyy/crossnote/pull/717) by @shd101wyy).
