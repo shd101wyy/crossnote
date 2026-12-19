@@ -379,28 +379,29 @@ pre span.token.table {
     rgba(248, 81, 73, 0.28)
   );
 
-  // Modified list containers delegate diff markers to their individual `<li>`
-  // items so unchanged siblings do not inherit an outer diff bar.
-  .mpe-diff-added,
-  .mpe-diff-removed,
-  .mpe-diff-modified:not(ul):not(ol) {
+  // Modified list and table containers delegate diff markers to their
+  // individual items/rows/cells so unchanged siblings do not inherit an outer
+  // diff bar.
+  .mpe-diff-added:not(tr):not(td):not(th),
+  .mpe-diff-removed:not(tr):not(td):not(th),
+  .mpe-diff-modified:not(ul):not(ol):not(table):not(tr):not(td):not(th) {
     border-left: 3px solid transparent;
     padding-left: 0.6em;
     border-radius: 2px;
   }
 
-  .mpe-diff-added {
+  .mpe-diff-added:not(tr):not(td):not(th) {
     background-color: var(--mpe-diff-added-bg);
     border-left-color: var(--mpe-diff-added-border);
   }
 
-  .mpe-diff-removed {
+  .mpe-diff-removed:not(tr):not(td):not(th) {
     background-color: var(--mpe-diff-removed-bg);
     border-left-color: var(--mpe-diff-removed-border);
     opacity: 0.9;
   }
 
-  .mpe-diff-modified:not(ul):not(ol) {
+  .mpe-diff-modified:not(ul):not(ol):not(table):not(tr):not(td):not(th) {
     border-left-color: var(--mpe-diff-modified-border);
   }
 
@@ -429,6 +430,59 @@ pre span.token.table {
   pre.mpe-diff-removed,
   table.mpe-diff-removed {
     outline: 1px solid var(--mpe-diff-removed-border);
+  }
+
+  // Row-level and cell-level table diffs. Clear theme zebra-striping on the
+  // `<tr>` itself and paint the translucent diff tint once on the cells so
+  // alpha does not double-stack; use an inset shadow on the first cell so the
+  // left indicator bar works reliably under `border-collapse: collapse`.
+  table thead tr.mpe-diff-added,
+  table tbody tr.mpe-diff-added,
+  table tr.mpe-diff-added,
+  table thead tr.mpe-diff-removed,
+  table tbody tr.mpe-diff-removed,
+  table tr.mpe-diff-removed {
+    background-color: transparent;
+  }
+
+  table tr.mpe-diff-added > td,
+  table tr.mpe-diff-added > th {
+    background-color: var(--mpe-diff-added-bg);
+  }
+
+  table tr.mpe-diff-added > td:first-child,
+  table tr.mpe-diff-added > th:first-child {
+    box-shadow: inset 3px 0 0 var(--mpe-diff-added-border);
+  }
+
+  table tr.mpe-diff-removed {
+    opacity: 0.9;
+  }
+
+  table tr.mpe-diff-removed > td,
+  table tr.mpe-diff-removed > th {
+    background-color: var(--mpe-diff-removed-bg);
+  }
+
+  table tr.mpe-diff-removed > td:first-child,
+  table tr.mpe-diff-removed > th:first-child {
+    box-shadow: inset 3px 0 0 var(--mpe-diff-removed-border);
+  }
+
+  table tr.mpe-diff-modified > td:first-child,
+  table tr.mpe-diff-modified > th:first-child {
+    box-shadow: inset 3px 0 0 var(--mpe-diff-modified-border);
+  }
+
+  .mpe-diff-cell-removed,
+  .mpe-diff-cell-added {
+    border-left-width: 2px;
+    padding: 1px 6px;
+    border-radius: 2px;
+  }
+
+  .mpe-diff-cell-removed + .mpe-diff-cell-added {
+    margin-top: 3px;
   }
 
   img.mpe-diff-added {

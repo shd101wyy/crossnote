@@ -690,4 +690,418 @@ describe('diffRenderedHtml', () => {
       $('li.mpe-diff-added input.task-list-item-checkbox').attr('disabled'),
     ).toBeUndefined();
   });
+
+  test('diffs same-column table rows and relocates source lines on removed rows', () => {
+    const oldHtml = [
+      '<table data-source-line="1">',
+      '<thead data-source-line="1"><tr data-source-line="1"><th data-source-line="1">Name</th><th data-source-line="1">Status</th></tr></thead>',
+      '<tbody data-source-line="3">',
+      '<tr data-source-line="3"><td data-source-line="3">Keep</td><td data-source-line="3">OK</td></tr>',
+      '<tr data-source-line="4"><td data-source-line="4">Drop</td><td data-source-line="4">Old</td></tr>',
+      '<tr data-source-line="5"><td data-source-line="5">Tail</td><td data-source-line="5">Done</td></tr>',
+      '</tbody>',
+      '</table>',
+    ].join('\n');
+
+    const newHtml = [
+      '<table data-source-line="1">',
+      '<thead data-source-line="1"><tr data-source-line="1"><th data-source-line="1">Name</th><th data-source-line="1">Status</th></tr></thead>',
+      '<tbody data-source-line="3">',
+      '<tr data-source-line="3"><td data-source-line="3">Keep</td><td data-source-line="3">OK</td></tr>',
+      '<tr data-source-line="4"><td data-source-line="4">Insert</td><td data-source-line="4">New</td></tr>',
+      '<tr data-source-line="5"><td data-source-line="5">Tail</td><td data-source-line="5">Done</td></tr>',
+      '</tbody>',
+      '</table>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    expect($('table')).toHaveLength(1);
+    expect($('table').hasClass('mpe-diff-modified')).toBe(true);
+    expect($('thead tr').hasClass('mpe-diff-block')).toBe(false);
+
+    const bodyRows = $('tbody > tr');
+    expect(bodyRows).toHaveLength(4);
+
+    expect(bodyRows.eq(0).hasClass('mpe-diff-block')).toBe(false);
+    expect(bodyRows.eq(0).attr('data-source-line')).toBe('3');
+
+    // Different col 0 ("Drop" vs "Insert") stays row-atomic.
+    expect(bodyRows.eq(1).hasClass('mpe-diff-removed')).toBe(true);
+    expect(bodyRows.eq(1).attr('data-diff-side')).toBe('original');
+    expect(bodyRows.eq(1).attr('data-original-line')).toBe('4');
+    expect(bodyRows.eq(1).attr('data-source-line')).toBeUndefined();
+    expect(bodyRows.eq(1).find('[data-source-line]')).toHaveLength(0);
+    expect(bodyRows.eq(1).find('td').eq(0).attr('data-original-line')).toBe(
+      '4',
+    );
+
+    expect(bodyRows.eq(2).hasClass('mpe-diff-added')).toBe(true);
+    expect(bodyRows.eq(2).attr('data-diff-side')).toBe('modified');
+    expect(bodyRows.eq(2).attr('data-source-line')).toBe('4');
+
+    // Unchanged trailing row keeps modified source line.
+    expect(bodyRows.eq(3).hasClass('mpe-diff-block')).toBe(false);
+    expect(bodyRows.eq(3).attr('data-source-line')).toBe('5');
+  });
+
+  test('pairs a long run of changed rows of a wide table', () => {
+    // Four columns and 100 rows whose last two cells changed: column 0 is
+    // the same and half of the columns match, so every row is paired.
+    const rows = (changed: boolean) =>
+      Array.from(
+        { length: 100 },
+        (_, i) =>
+          `<tr><td>k${i}</td><td>s${i}</td><td>${
+            changed ? 'new' : 'old'
+          }${i}</td><td>${changed ? 'x' : 'y'}${i}</td></tr>`,
+      ).join('');
+    const $ = cheerio.load(
+      diffRenderedHtml(
+        `<table><tbody>${rows(false)}</tbody></table>`,
+        `<table><tbody>${rows(true)}</tbody></table>`,
+      ),
+      null,
+      false,
+    );
+    expect($('tbody > tr')).toHaveLength(100);
+    expect($('tr.mpe-diff-modified')).toHaveLength(100);
+    expect($('tr.mpe-diff-removed, tr.mpe-diff-added')).toHaveLength(0);
+  });
+
+  test('diffs a table of many rows as one block', () => {
+    // Diffed by rows, a table of this size would cost more than the page.
+    const table = (value: string) =>
+      `<table><tbody>${Array.from(
+        { length: 301 },
+        (_, i) =>
+          `<tr><td>k${i}</td><td>${i === 300 ? value : `v${i}`}</td></tr>`,
+      ).join('')}</tbody></table>`;
+    const $ = cheerio.load(
+      diffRenderedHtml(table('old'), table('new')),
+      null,
+      false,
+    );
+    expect($('table.mpe-diff-removed')).toHaveLength(1);
+    expect($('table.mpe-diff-added')).toHaveLength(1);
+    expect($('tr.mpe-diff-modified')).toHaveLength(0);
+  });
+
+  test('diffs a wide table as one block', () => {
+    // 200 rows of 60 cells: within the bound of rows, beyond the bound of
+    // cells. To pair two rows every cell of one is compared with a cell of
+    // the other.
+    const row = (value: string, i: number) =>
+      `<tr>${Array.from(
+        { length: 60 },
+        (_, c) => `<td>${c === 59 ? value : `c${i}-${c}`}</td>`,
+      ).join('')}</tr>`;
+    const table = (value: string) =>
+      `<table><tbody>${Array.from({ length: 200 }, (_, i) =>
+        row(i === 199 ? value : `v${i}`, i),
+      ).join('')}</tbody></table>`;
+    const $ = cheerio.load(
+      diffRenderedHtml(table('old'), table('new')),
+      null,
+      false,
+    );
+    expect($('table.mpe-diff-removed')).toHaveLength(1);
+    expect($('tr.mpe-diff-modified')).toHaveLength(0);
+  });
+
+  test('keeps single-column table edits row-atomic while preserving unchanged rows', () => {
+    const oldHtml =
+      '<table><thead><tr><th>Item</th></tr></thead><tbody><tr><td>Keep</td></tr><tr><td>Old</td></tr></tbody></table>';
+    const newHtml =
+      '<table><thead><tr><th>Item</th></tr></thead><tbody><tr><td>Keep</td></tr><tr><td>New</td></tr></tbody></table>';
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    expect($('table.mpe-diff-modified')).toHaveLength(1);
+    const bodyRows = $('tbody > tr');
+    expect(bodyRows).toHaveLength(3);
+    expect(bodyRows.eq(0).hasClass('mpe-diff-block')).toBe(false);
+    expect(bodyRows.eq(1).hasClass('mpe-diff-removed')).toBe(true);
+    expect(bodyRows.eq(1).text()).toBe('Old');
+    expect(bodyRows.eq(2).hasClass('mpe-diff-added')).toBe(true);
+    expect(bodyRows.eq(2).text()).toBe('New');
+    expect($('tr.mpe-diff-modified')).toHaveLength(0);
+  });
+
+  test('enforces strict column-0 anchor on 2-column tables', () => {
+    const oldHtml = [
+      '<table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody>',
+      '<tr><td>timeout</td><td>30s</td></tr>',
+      '<tr><td>Auth</td><td>Done</td></tr>',
+      '<tr><td></td><td>old-blank-key</td></tr>',
+      '</tbody></table>',
+    ].join('\n');
+    const newHtml = [
+      '<table><thead><tr><th>Key</th><th>Value</th></tr></thead><tbody>',
+      '<tr><td>timeout</td><td>60s</td></tr>',
+      '<tr><td>Billing</td><td>Done</td></tr>',
+      '<tr><td></td><td>new-blank-key</td></tr>',
+      '</tbody></table>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    expect($('table.mpe-diff-modified')).toHaveLength(1);
+
+    // Row 1 ("timeout"): col 0 identical -> anchored cell-level diff in col 1.
+    const modifiedRows = $('tbody > tr.mpe-diff-modified');
+    expect(modifiedRows).toHaveLength(1);
+    const cells = modifiedRows.eq(0).children('td');
+    expect(cells.eq(0).text()).toBe('timeout');
+    expect(cells.eq(0).hasClass('mpe-diff-modified')).toBe(false);
+    expect(cells.eq(1).hasClass('mpe-diff-modified')).toBe(true);
+    expect(cells.eq(1).find('.mpe-diff-cell-removed').text()).toBe('30s');
+    expect(cells.eq(1).find('.mpe-diff-cell-added').text()).toBe('60s');
+
+    // Row 2 ("Auth" -> "Billing" with shared "Done") and Row 3 (empty col 0):
+    // must NOT anchor; stay red row + green row.
+    expect($('tbody > tr.mpe-diff-removed')).toHaveLength(2);
+    expect($('tbody > tr.mpe-diff-added')).toHaveLength(2);
+  });
+
+  test('applies >= 50% and col-0 anchoring boundaries on 3-column and 4-column tables', () => {
+    const oldHtml = [
+      '<table><thead><tr><th>ID</th><th>Role</th><th>City</th></tr></thead><tbody>',
+      // 2/3 match with col 0 -> anchor (cell diff on City)
+      '<tr><td>alice</td><td>Eng</td><td>NYC</td></tr>',
+      // 1/3 match (< 50%) even though col 0 matches -> row-atomic
+      '<tr><td>bob</td><td>Eng</td><td>NYC</td></tr>',
+      // 2/3 match but col 0 changed -> row-atomic
+      '<tr><td>carol</td><td>PM</td><td>SF</td></tr>',
+      '</tbody></table>',
+    ].join('\n');
+    const newHtml = [
+      '<table><thead><tr><th>ID</th><th>Role</th><th>City</th></tr></thead><tbody>',
+      '<tr><td>alice</td><td>Eng</td><td>LA</td></tr>',
+      '<tr><td>bob</td><td>Staff</td><td>Boston</td></tr>',
+      '<tr><td>dave</td><td>PM</td><td>SF</td></tr>',
+      '</tbody></table>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    expect($('table.mpe-diff-modified')).toHaveLength(1);
+
+    // Only alice is cell-diffed.
+    const modRows = $('tbody > tr.mpe-diff-modified');
+    expect(modRows).toHaveLength(1);
+    expect(modRows.eq(0).children('td').eq(0).text()).toBe('alice');
+    expect(
+      modRows.eq(0).children('td').eq(1).hasClass('mpe-diff-modified'),
+    ).toBe(false);
+    expect(
+      modRows.eq(0).children('td').eq(2).find('.mpe-diff-cell-removed').text(),
+    ).toBe('NYC');
+    expect(
+      modRows.eq(0).children('td').eq(2).find('.mpe-diff-cell-added').text(),
+    ).toBe('LA');
+
+    // bob (<50%) and carol->dave (col 0 changed) stay row-atomic.
+    expect($('tbody > tr.mpe-diff-removed')).toHaveLength(2);
+    expect($('tbody > tr.mpe-diff-added')).toHaveLength(2);
+
+    // 4-column table: 2/4 (50%) with col 0 matching anchors; 1/4 does not.
+    const old4 = [
+      '<table><thead><tr><th>A</th><th>B</th><th>C</th><th>D</th></tr></thead><tbody>',
+      '<tr><td>r1</td><td>keep</td><td>old1</td><td>old2</td></tr>',
+      '<tr><td>r2</td><td>x1</td><td>x2</td><td>x3</td></tr>',
+      '</tbody></table>',
+    ].join('\n');
+    const new4 = [
+      '<table><thead><tr><th>A</th><th>B</th><th>C</th><th>D</th></tr></thead><tbody>',
+      '<tr><td>r1</td><td>keep</td><td>new1</td><td>new2</td></tr>',
+      '<tr><td>r2</td><td>y1</td><td>y2</td><td>y3</td></tr>',
+      '</tbody></table>',
+    ].join('\n');
+
+    const $4 = cheerio.load(diffRenderedHtml(old4, new4), null, false);
+    expect($4('tbody > tr.mpe-diff-modified')).toHaveLength(1);
+    const r1Cells = $4('tbody > tr.mpe-diff-modified').eq(0).children('td');
+    expect(r1Cells.eq(1).hasClass('mpe-diff-modified')).toBe(false);
+    expect(r1Cells.eq(2).find('.mpe-diff-cell-removed').text()).toBe('old1');
+    expect(r1Cells.eq(2).find('.mpe-diff-cell-added').text()).toBe('new1');
+    expect(r1Cells.eq(3).find('.mpe-diff-cell-removed').text()).toBe('old2');
+    expect(r1Cells.eq(3).find('.mpe-diff-cell-added').text()).toBe('new2');
+    expect($4('tbody > tr.mpe-diff-removed')).toHaveLength(1);
+    expect($4('tbody > tr.mpe-diff-added')).toHaveLength(1);
+  });
+
+  test('handles header edits, header-only tables, bare-tr tables, empty cells, and attr-only cell changes', () => {
+    // Header cell edit anchored on col 0 + empty<->filled cell + align-only change.
+    const oldHtml = [
+      '<table>',
+      '<thead><tr><th>Name</th><th>OldHeader</th></tr></thead>',
+      '<tbody>',
+      '<tr><td>row1</td><td></td></tr>',
+      '<tr><td>row2</td><td>cleared</td></tr>',
+      '<tr><td>row3</td><td style="text-align:left">same</td></tr>',
+      '</tbody></table>',
+    ].join('\n');
+    const newHtml = [
+      '<table>',
+      '<thead><tr><th>Name</th><th>NewHeader</th></tr></thead>',
+      '<tbody>',
+      '<tr><td>row1</td><td>filled</td></tr>',
+      '<tr><td>row2</td><td></td></tr>',
+      '<tr><td>row3</td><td style="text-align:right">same</td></tr>',
+      '</tbody></table>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    expect(
+      $('thead tr.mpe-diff-modified th')
+        .eq(1)
+        .find('.mpe-diff-cell-removed')
+        .text(),
+    ).toBe('OldHeader');
+    expect(
+      $('thead tr.mpe-diff-modified th')
+        .eq(1)
+        .find('.mpe-diff-cell-added')
+        .text(),
+    ).toBe('NewHeader');
+
+    const bodyRows = $('tbody > tr');
+    // row1: empty -> filled emits only .mpe-diff-cell-added
+    expect(bodyRows.eq(0).find('.mpe-diff-cell-removed')).toHaveLength(0);
+    expect(bodyRows.eq(0).find('.mpe-diff-cell-added').text()).toBe('filled');
+    // row2: cleared -> empty emits only .mpe-diff-cell-removed
+    expect(bodyRows.eq(1).find('.mpe-diff-cell-removed').text()).toBe(
+      'cleared',
+    );
+    expect(bodyRows.eq(1).find('.mpe-diff-cell-added')).toHaveLength(0);
+    // row3: alignment-only change keeps modified cell without duplicating text
+    expect(
+      bodyRows.eq(2).children('td').eq(1).hasClass('mpe-diff-modified'),
+    ).toBe(true);
+    expect(bodyRows.eq(2).find('.mpe-diff-cell-removed')).toHaveLength(0);
+    expect(bodyRows.eq(2).find('.mpe-diff-cell-added')).toHaveLength(0);
+    expect(bodyRows.eq(2).children('td').eq(1).text()).toBe('same');
+
+    // Header-only table adding first body row and deleting all body rows back.
+    const headerOnly =
+      '<table><thead><tr><th>A</th><th>B</th></tr></thead></table>';
+    const withBody =
+      '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>';
+
+    const $addedBody = cheerio.load(
+      diffRenderedHtml(headerOnly, withBody),
+      null,
+      false,
+    );
+    expect($addedBody('table.mpe-diff-modified')).toHaveLength(1);
+    expect($addedBody('tbody > tr.mpe-diff-added')).toHaveLength(1);
+
+    const $removedBody = cheerio.load(
+      diffRenderedHtml(withBody, headerOnly),
+      null,
+      false,
+    );
+    expect($removedBody('table.mpe-diff-modified')).toHaveLength(1);
+    expect($removedBody('tbody > tr.mpe-diff-removed')).toHaveLength(1);
+
+    // Bare <tr> table (no thead/tbody).
+    const bareOld = '<table><tr><td>k</td><td>1</td></tr></table>';
+    const bareNew = '<table><tr><td>k</td><td>2</td></tr></table>';
+    const $bare = cheerio.load(diffRenderedHtml(bareOld, bareNew), null, false);
+    expect($bare('table.mpe-diff-modified')).toHaveLength(1);
+    expect($bare('tr.mpe-diff-modified .mpe-diff-cell-removed').text()).toBe(
+      '1',
+    );
+    expect($bare('tr.mpe-diff-modified .mpe-diff-cell-added').text()).toBe('2');
+  });
+
+  test('prepares removed subtrees inside modified table cells (SVG ids, HTML ids, MathJax, checkboxes)', () => {
+    const oldHtml = [
+      '<table><thead><tr><th>K</th><th>V</th></tr></thead><tbody>',
+      '<tr><td>svg</td><td><span id="badge">old</span><svg id="icon"><defs><g id="p"></g></defs><use href="#p"></use></svg></td></tr>',
+      '<tr><td>math</td><td><span class="mathjax-exps">$a + b$</span></td></tr>',
+      '<tr><td>task</td><td><input class="task-list-item-checkbox" type="checkbox"> todo</td></tr>',
+      '</tbody></table>',
+    ].join('\n');
+    const newHtml = [
+      '<table><thead><tr><th>K</th><th>V</th></tr></thead><tbody>',
+      '<tr><td>svg</td><td><span id="badge">new</span><svg id="icon"><defs><g id="p"></g></defs><use href="#p"></use></svg></td></tr>',
+      '<tr><td>math</td><td><span class="mathjax-exps">$a + c$</span></td></tr>',
+      '<tr><td>task</td><td><input class="task-list-item-checkbox" type="checkbox" checked=""> done</td></tr>',
+      '</tbody></table>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+    expect($('[id="badge"]')).toHaveLength(1);
+    expect($('.mpe-diff-cell-removed span').attr('data-original-id')).toBe(
+      'badge',
+    );
+    expect($('.mpe-diff-cell-removed svg').attr('id')).toBe(
+      'mpe-diff-removed-icon',
+    );
+    expect($('.mpe-diff-cell-removed use').attr('href')).toBe(
+      '#mpe-diff-removed-p',
+    );
+    expect($('.mpe-diff-cell-added svg').attr('id')).toBe('icon');
+
+    expect($('.mpe-diff-cell-removed .mathjax-exps').text()).toBe('$a + b$');
+    expect($('.mpe-diff-cell-added .mathjax-exps').text()).toBe('$a + c$');
+    expect($('.mathjax-exps del, .mathjax-exps ins')).toHaveLength(0);
+
+    expect(
+      $('.mpe-diff-cell-removed input.task-list-item-checkbox').attr(
+        'disabled',
+      ),
+    ).toBeDefined();
+    expect(
+      $('.mpe-diff-cell-added input.task-list-item-checkbox').attr('disabled'),
+    ).toBeUndefined();
+  });
+
+  test('falls back to atomic table diff on column mismatch, spans, or non-standard structure', () => {
+    const cases: Array<[string, string, string]> = [
+      [
+        'column count mismatch',
+        '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
+        '<table><thead><tr><th>A</th><th>B</th><th>C</th></tr></thead><tbody><tr><td>1</td><td>2</td><td>3</td></tr></tbody></table>',
+      ],
+      [
+        'colspan > 1',
+        '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td colspan="2">merged</td></tr></tbody></table>',
+        '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
+      ],
+      [
+        'rowspan > 1',
+        '<table><tbody><tr><td rowspan="2">A</td><td>1</td></tr><tr><td>2</td></tr></tbody></table>',
+        '<table><tbody><tr><td rowspan="2">A</td><td>1</td></tr><tr><td>3</td></tr></tbody></table>',
+      ],
+      [
+        'tfoot present',
+        '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody><tfoot><tr><td>t</td><td>1</td></tr></tfoot></table>',
+        '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>3</td></tr></tbody><tfoot><tr><td>t</td><td>1</td></tr></tfoot></table>',
+      ],
+      [
+        'caption present',
+        '<table><caption>Cap</caption><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
+        '<table><caption>Cap</caption><tbody><tr><td>1</td><td>3</td></tr></tbody></table>',
+      ],
+      [
+        'irregular row lengths',
+        '<table><tbody><tr><td>1</td><td>2</td></tr><tr><td>3</td></tr></tbody></table>',
+        '<table><tbody><tr><td>1</td><td>2</td></tr><tr><td>4</td></tr></tbody></table>',
+      ],
+      [
+        'mismatched thead presence',
+        '<table><thead><tr><th>A</th><th>B</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table>',
+        '<table><tbody><tr><td>A</td><td>B</td></tr><tr><td>1</td><td>3</td></tr></tbody></table>',
+      ],
+    ];
+
+    for (const [label, orig, mod] of cases) {
+      const $ = cheerio.load(diffRenderedHtml(orig, mod), null, false);
+      expect({
+        label,
+        removed: $('table.mpe-diff-removed').length,
+        added: $('table.mpe-diff-added').length,
+        modified: $('table.mpe-diff-modified').length,
+      }).toEqual({ label, removed: 1, added: 1, modified: 0 });
+    }
+  });
 });

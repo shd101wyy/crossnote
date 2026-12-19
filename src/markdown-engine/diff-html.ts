@@ -98,11 +98,30 @@ const BLOCK_TAG_LIST = [
 ];
 const BLOCK_CHILD_SELECTOR = BLOCK_TAG_LIST.join(', ');
 
+const NON_TEXT_CONTENT_SELECTOR =
+  'img, svg, math, input, hr, iframe, video, audio, canvas, object, embed';
+
 const LINE_ATTR = 'data-source-line';
 const LINES_ATTR = 'data-source-lines';
 const ORIGINAL_LINE_ATTR = 'data-original-line';
 const ORIGINAL_LINES_ATTR = 'data-original-lines';
 const ORIGINAL_ID_ATTR = 'data-original-id';
+/**
+ * A run of deleted and inserted blocks up to this many pairs is aligned
+ * exactly; a longer one is written as deleted, then inserted.
+ */
+const MAX_ALIGNED_BLOCK_PAIRS = 4000;
+/**
+ * A table with more rows, or more cells, than this is diffed as one block, as
+ * every table was. The diff by rows reads and writes every row apart and
+ * compares the cells of two rows to pair them, which costs many times the
+ * diff of the whole table — measured at 2.3 s for 5,000 rows and 27 s for
+ * 40,000, and at 14 s for 300 rows of 500 cells — while a table within both
+ * bounds takes a fraction of a second. A table that is diffed by rows has
+ * every run of its rows aligned exactly.
+ */
+const MAX_DIFFED_TABLE_ROWS = 300;
+const MAX_DIFFED_TABLE_CELLS = 10000;
 const ORIGINAL_CHUNK_ID_ATTR = 'data-original-chunk-id';
 /** Prefix of the ids of an `<svg>`/`<math>` tree in a removed block. */
 const REMOVED_ID_PREFIX = 'mpe-diff-removed-';
@@ -137,6 +156,25 @@ interface DiffRun<T> {
   items: T[];
 }
 
+interface TableStructureMeta {
+  columnCount: number;
+  mode: 'sectioned' | 'bare';
+  hasThead: boolean;
+}
+
+interface TableCellEntry {
+  signature: string;
+  innerSignature: string;
+  innerHtml: string;
+  isEmpty: boolean;
+}
+
+interface TableRowEntry {
+  signature: string;
+  html: string;
+  cells: TableCellEntry[];
+}
+
 interface TopLevelEntry {
   tagName: string;
   signature: string;
@@ -144,6 +182,7 @@ interface TopLevelEntry {
   wordSet: Set<string>;
   isAtomic: boolean;
   hasBlockChildren: boolean;
+  tableMeta: TableStructureMeta | null;
 }
 
 /**
@@ -492,6 +531,148 @@ function computeSignature($: CheerioAPI, node: AnyNode): string {
   return $.html($clone);
 }
 
+function computeInnerSignature($: CheerioAPI, el: Element): string {
+  const $clone = $(el).clone();
+  $clone.find(`[${LINE_ATTR}], [${LINES_ATTR}]`).each((_, desc: Element) => {
+    $(desc).removeAttr(LINE_ATTR);
+    $(desc).removeAttr(LINES_ATTR);
+  });
+  return $clone.html() ?? '';
+}
+
+function hasNonUnitSpan(el: Element): boolean {
+  const colspan = el.attribs['colspan'];
+  if (colspan !== undefined && !/^\s*1\s*$/.test(colspan)) {
+    return true;
+  }
+  const rowspan = el.attribs['rowspan'];
+  if (rowspan !== undefined && !/^\s*1\s*$/.test(rowspan)) {
+    return true;
+  }
+  return false;
+}
+
+function hasNonWhitespaceTextChild(el: Element): boolean {
+  return el.children.some(
+    (child: AnyNode) => isTextNode(child) && child.data.trim().length > 0,
+  );
+}
+
+/**
+ * Inspect whether a `<table>` has a uniform column count and standard section
+ * structure (`<thead>`/`<tbody>` or bare `<tr>` rows) without `colspan` or
+ * `rowspan` merges. Returns `null` for irregular tables so they fall back to
+ * atomic table diffing.
+ */
+function inspectTableStructure(
+  $el: cheerio.Cheerio<Element>,
+): TableStructureMeta | null {
+  const tableEl = $el.get(0);
+  if (!tableEl || hasNonWhitespaceTextChild(tableEl)) {
+    return null;
+  }
+
+  const directElements = tableEl.children.filter(isElementNode);
+  if (directElements.length === 0) {
+    return null;
+  }
+
+  let mode: 'sectioned' | 'bare';
+  let hasThead = false;
+  const rows: Element[] = [];
+
+  if (
+    directElements.every(
+      (child: Element) => child.tagName.toLowerCase() === 'tr',
+    )
+  ) {
+    mode = 'bare';
+    rows.push(...directElements);
+  } else {
+    mode = 'sectioned';
+    let theadCount = 0;
+    let tbodyCount = 0;
+    for (const section of directElements) {
+      const sectionTag = section.tagName.toLowerCase();
+      if (sectionTag === 'thead') {
+        theadCount += 1;
+        if (theadCount > 1 || tbodyCount > 0) {
+          return null;
+        }
+      } else if (sectionTag === 'tbody') {
+        tbodyCount += 1;
+        if (tbodyCount > 1) {
+          return null;
+        }
+      } else {
+        return null;
+      }
+      if (hasNonWhitespaceTextChild(section)) {
+        return null;
+      }
+      for (const child of section.children.filter(isElementNode)) {
+        if (child.tagName.toLowerCase() !== 'tr') {
+          return null;
+        }
+        rows.push(child);
+      }
+    }
+    hasThead = theadCount === 1;
+  }
+
+  if (rows.length === 0) {
+    return null;
+  }
+  if (rows.length > MAX_DIFFED_TABLE_ROWS) {
+    return null;
+  }
+
+  let columnCount: number | null = null;
+  for (const row of rows) {
+    if (hasNonWhitespaceTextChild(row)) {
+      return null;
+    }
+    const cells = row.children.filter(isElementNode);
+    if (cells.length === 0) {
+      return null;
+    }
+    for (const cell of cells) {
+      const cellTag = cell.tagName.toLowerCase();
+      if (cellTag !== 'td' && cellTag !== 'th') {
+        return null;
+      }
+      if (hasNonUnitSpan(cell)) {
+        return null;
+      }
+    }
+    if (columnCount === null) {
+      columnCount = cells.length;
+    } else if (cells.length !== columnCount) {
+      return null;
+    }
+  }
+  // Every cell of a row is compared with a cell of another to pair the two.
+  if (
+    columnCount !== null &&
+    rows.length * columnCount > MAX_DIFFED_TABLE_CELLS
+  ) {
+    return null;
+  }
+
+  return columnCount === null ? null : { columnCount, mode, hasThead };
+}
+
+function canDiffTables(orig: TopLevelEntry, mod: TopLevelEntry): boolean {
+  if (!orig.tableMeta || !mod.tableMeta) {
+    return false;
+  }
+  return (
+    orig.tableMeta.columnCount === mod.tableMeta.columnCount &&
+    orig.tableMeta.mode === mod.tableMeta.mode &&
+    orig.tableMeta.hasThead === mod.tableMeta.hasThead
+  );
+}
+
 function isAtomicElement(
   tagName: string,
   $el: cheerio.Cheerio<Element>,
@@ -531,6 +712,7 @@ function extractEntries(html: string): TopLevelEntry[] {
         wordSet: buildWordSet(node.data),
         isAtomic: false,
         hasBlockChildren: false,
+        tableMeta: null,
       });
       continue;
     }
@@ -548,6 +730,7 @@ function extractEntries(html: string): TopLevelEntry[] {
       wordSet: buildWordSet($el.text()),
       isAtomic: isAtomicElement(tagName, $el),
       hasBlockChildren: $el.find(BLOCK_CHILD_SELECTOR).length > 0,
+      tableMeta: tagName === 'table' ? inspectTableStructure($el) : null,
     });
   }
 
@@ -785,6 +968,14 @@ function getPairScore(orig: TopLevelEntry, mod: TopLevelEntry): number {
     const { similarity } = computeWordStats(orig.wordSet, mod.wordSet);
     return 0.5 + similarity * 0.5;
   }
+  if (
+    orig.tagName === 'table' &&
+    mod.tagName === 'table' &&
+    canDiffTables(orig, mod)
+  ) {
+    const { similarity } = computeWordStats(orig.wordSet, mod.wordSet);
+    return 0.5 + similarity * 0.5;
+  }
   if (!hasInlineDiffCompatibleStructure(orig, mod)) {
     return 0;
   }
@@ -795,6 +986,268 @@ function getPairScore(orig: TopLevelEntry, mod: TopLevelEntry): number {
   return isSimilarProse(similarity, intersection)
     ? Math.max(similarity, 0.01)
     : 0;
+}
+
+function markTableRowHtml(
+  rowHtml: string,
+  side: 'original' | 'modified',
+): string {
+  const diffClass =
+    side === 'original'
+      ? 'mpe-diff-block mpe-diff-removed'
+      : 'mpe-diff-block mpe-diff-added';
+  const $ = cheerio.load(
+    `<table><tbody>${rowHtml}</tbody></table>`,
+    null,
+    false,
+  );
+  const $tr = $('tr').first();
+  if ($tr.length === 0) {
+    return markBlockHtml(rowHtml, side);
+  }
+  $tr.addClass(diffClass);
+  $tr.attr('data-diff-side', side);
+  if (side === 'original') {
+    prepareRemovedSubtree($, $tr);
+  }
+  return $.html($tr);
+}
+
+function extractTableRows($: CheerioAPI, container: Element): TableRowEntry[] {
+  const rows: TableRowEntry[] = [];
+  for (const rowEl of container.children.filter(isElementNode)) {
+    if (rowEl.tagName.toLowerCase() !== 'tr') {
+      continue;
+    }
+    const cells: TableCellEntry[] = [];
+    for (const cellEl of rowEl.children.filter(isElementNode)) {
+      const $cell = $(cellEl);
+      cells.push({
+        signature: computeSignature($, cellEl),
+        innerSignature: computeInnerSignature($, cellEl),
+        innerHtml: $cell.html() ?? '',
+        isEmpty:
+          $cell.text().trim().length === 0 &&
+          $cell.find(NON_TEXT_CONTENT_SELECTOR).length === 0,
+      });
+    }
+    rows.push({
+      signature: computeSignature($, rowEl),
+      html: $.html(rowEl),
+      cells,
+    });
+  }
+  return rows;
+}
+
+/**
+ * Score whether two table rows of identical column count (`>= 2`) represent
+ * the same row edited in place. Uses column 0 as a strict row anchor (must be
+ * non-empty and identical) and requires at least half of all columns to match
+ * identically; otherwise returns `0` so rows stay atomic (red row + green row).
+ */
+function getRowPairScore(orig: TableRowEntry, mod: TableRowEntry): number {
+  const colCount = orig.cells.length;
+  if (colCount < 2 || colCount !== mod.cells.length) {
+    return 0;
+  }
+  if (
+    orig.cells[0].isEmpty ||
+    orig.cells[0].signature !== mod.cells[0].signature
+  ) {
+    return 0;
+  }
+  let matches = 1;
+  for (let c = 1; c < colCount; c += 1) {
+    if (orig.cells[c].signature === mod.cells[c].signature) {
+      matches += 1;
+    }
+  }
+  if (matches < Math.ceil(colCount / 2)) {
+    return 0;
+  }
+  return matches / colCount;
+}
+
+function emitModifiedRow(
+  origRow: TableRowEntry,
+  modRow: TableRowEntry,
+): string {
+  const $mod = cheerio.load(
+    `<table><tbody>${modRow.html}</tbody></table>`,
+    null,
+    false,
+  );
+  const $tr = $mod('tr').first();
+  const trEl = $tr.get(0);
+  if (!trEl) {
+    return `${markTableRowHtml(origRow.html, 'original')}\n${markTableRowHtml(modRow.html, 'modified')}`;
+  }
+
+  const modCellEls = trEl.children.filter(isElementNode);
+  if (modCellEls.length !== origRow.cells.length) {
+    return `${markTableRowHtml(origRow.html, 'original')}\n${markTableRowHtml(modRow.html, 'modified')}`;
+  }
+
+  for (let c = 0; c < modCellEls.length; c += 1) {
+    const origCell = origRow.cells[c];
+    const modCell = modRow.cells[c];
+    if (origCell.signature === modCell.signature) {
+      continue;
+    }
+
+    const $cell = $mod(modCellEls[c]);
+    $cell.addClass('mpe-diff-modified');
+    $cell.attr('data-diff-side', 'modified');
+
+    if (
+      origCell.innerSignature === modCell.innerSignature ||
+      (origCell.isEmpty && modCell.isEmpty)
+    ) {
+      continue;
+    }
+
+    $cell.empty();
+    if (!origCell.isEmpty) {
+      $cell.append(
+        '<div class="mpe-diff-cell-removed mpe-diff-removed" data-diff-side="original"></div>',
+      );
+      const $removed = $cell.children('.mpe-diff-cell-removed').last();
+      $removed.html(origCell.innerHtml);
+      prepareRemovedSubtree($mod, $removed);
+    }
+    if (!modCell.isEmpty) {
+      $cell.append(
+        '<div class="mpe-diff-cell-added mpe-diff-added" data-diff-side="modified"></div>',
+      );
+      $cell.children('.mpe-diff-cell-added').last().html(modCell.innerHtml);
+    }
+  }
+
+  $tr.addClass('mpe-diff-block mpe-diff-modified');
+  $tr.attr('data-diff-side', 'modified');
+  return $mod.html($tr);
+}
+
+function diffTableRowSequences(
+  originalRows: TableRowEntry[],
+  modifiedRows: TableRowEntry[],
+): string {
+  const runs = diffSequence(
+    originalRows,
+    modifiedRows,
+    (row: TableRowEntry) => row.signature,
+  );
+
+  const chunks: string[] = [];
+  for (let idx = 0; idx < runs.length; idx += 1) {
+    const run = runs[idx];
+    if (run.type === 'equal') {
+      for (const row of run.items) {
+        chunks.push(row.html);
+      }
+      continue;
+    }
+
+    if (run.type === 'delete') {
+      const next = runs[idx + 1];
+      if (next && next.type === 'insert') {
+        chunks.push(
+          ...alignDeleteInsertRun(run.items, next.items, {
+            // A table has at most MAX_DIFFED_TABLE_ROWS rows, so this is
+            // every run of its rows: a long run of changed rows is still
+            // paired row by row, not written as all deleted, then all
+            // inserted.
+            maxPairs: MAX_DIFFED_TABLE_ROWS * MAX_DIFFED_TABLE_ROWS,
+            getScore: getRowPairScore,
+            emitPaired: emitModifiedRow,
+            emitDeleted: (row: TableRowEntry) =>
+              markTableRowHtml(row.html, 'original'),
+            emitInserted: (row: TableRowEntry) =>
+              markTableRowHtml(row.html, 'modified'),
+          }),
+        );
+        idx += 1;
+      } else {
+        for (const row of run.items) {
+          chunks.push(markTableRowHtml(row.html, 'original'));
+        }
+      }
+      continue;
+    }
+
+    for (const row of run.items) {
+      chunks.push(markTableRowHtml(row.html, 'modified'));
+    }
+  }
+
+  return chunks.join('\n');
+}
+
+function diffTableContainers(
+  originalHtml: string,
+  modifiedHtml: string,
+): string {
+  const $orig = cheerio.load(originalHtml, null, false);
+  const $mod = cheerio.load(modifiedHtml, null, false);
+  const $origTable = $orig.root().children().first();
+  const $modTable = $mod.root().children().first();
+
+  const origMeta = inspectTableStructure($origTable);
+  const modMeta = inspectTableStructure($modTable);
+  const origTableEl = $origTable.get(0);
+  const modTableEl = $modTable.get(0);
+
+  if (
+    !origMeta ||
+    !modMeta ||
+    !origTableEl ||
+    !modTableEl ||
+    origMeta.columnCount !== modMeta.columnCount ||
+    origMeta.mode !== modMeta.mode ||
+    origMeta.hasThead !== modMeta.hasThead
+  ) {
+    return `${markBlockHtml(originalHtml, 'original')}\n${markBlockHtml(modifiedHtml, 'modified')}`;
+  }
+
+  if (origMeta.mode === 'bare') {
+    const origRows = extractTableRows($orig, origTableEl);
+    const modRows = extractTableRows($mod, modTableEl);
+    $modTable.html(diffTableRowSequences(origRows, modRows));
+  } else {
+    const findSection = (
+      tableEl: Element,
+      tag: 'thead' | 'tbody',
+    ): Element | undefined =>
+      tableEl.children
+        .filter(isElementNode)
+        .find((child: Element) => child.tagName.toLowerCase() === tag);
+
+    const origThead = findSection(origTableEl, 'thead');
+    const modThead = findSection(modTableEl, 'thead');
+    if (origThead && modThead) {
+      const origHeadRows = extractTableRows($orig, origThead);
+      const modHeadRows = extractTableRows($mod, modThead);
+      $mod(modThead).html(diffTableRowSequences(origHeadRows, modHeadRows));
+    }
+
+    const origTbody = findSection(origTableEl, 'tbody');
+    const modTbody = findSection(modTableEl, 'tbody');
+    const origBodyRows = origTbody ? extractTableRows($orig, origTbody) : [];
+    const modBodyRows = modTbody ? extractTableRows($mod, modTbody) : [];
+    if (origBodyRows.length > 0 || modBodyRows.length > 0) {
+      const diffedBody = diffTableRowSequences(origBodyRows, modBodyRows);
+      if (modTbody) {
+        $mod(modTbody).html(diffedBody);
+      } else {
+        $modTable.append(`<tbody>${diffedBody}</tbody>`);
+      }
+    }
+  }
+
+  $modTable.addClass('mpe-diff-block mpe-diff-modified');
+  $modTable.attr('data-diff-side', 'modified');
+  return $mod.html();
 }
 
 function diffListContainers(
@@ -829,32 +1282,50 @@ function emitModifiedPair(orig: TopLevelEntry, mod: TopLevelEntry): string {
   if (LIST_TAGS.has(orig.tagName) && orig.tagName === mod.tagName) {
     return diffListContainers(orig.html, mod.html);
   }
+  if (
+    orig.tagName === 'table' &&
+    mod.tagName === 'table' &&
+    canDiffTables(orig, mod)
+  ) {
+    return diffTableContainers(orig.html, mod.html);
+  }
   if (getPairScore(orig, mod) > 0) {
     return applyInlineDiffToModifiedElement(orig.html, mod.html);
   }
   return `${markBlockHtml(orig.html, 'original')}\n${markBlockHtml(mod.html, 'modified')}`;
 }
 
-function emitDeleteInsertPair(
-  deleted: TopLevelEntry[],
-  inserted: TopLevelEntry[],
+function alignDeleteInsertRun<T>(
+  deleted: T[],
+  inserted: T[],
+  options: {
+    getScore: (orig: T, mod: T) => number;
+    emitPaired: (orig: T, mod: T) => string;
+    emitDeleted: (item: T) => string;
+    emitInserted: (item: T) => string;
+    /** Up to this many deleted × inserted pairs are aligned exactly; a longer run is written as deleted, then inserted. */
+    maxPairs: number;
+  },
 ): string[] {
+  const { getScore, emitPaired, emitDeleted, emitInserted, maxPairs } = options;
   const dLen = deleted.length;
   const iLen = inserted.length;
 
   if (dLen === 1 && iLen === 1) {
-    return [emitModifiedPair(deleted[0], inserted[0])];
+    return getScore(deleted[0], inserted[0]) > 0
+      ? [emitPaired(deleted[0], inserted[0])]
+      : [emitDeleted(deleted[0]), emitInserted(inserted[0])];
   }
 
   // Optimal order-preserving alignment maximizing total similarity over
-  // pairable blocks (bounded to avoid quadratic blowup on giant runs).
-  if (dLen * iLen <= 4000) {
+  // pairable items (bounded to avoid quadratic blowup on giant runs).
+  if (dLen * iLen <= maxPairs) {
     const scores: number[][] = Array.from({ length: dLen }, () =>
       new Array<number>(iLen).fill(0),
     );
     for (let d = 0; d < dLen; d += 1) {
       for (let i = 0; i < iLen; i += 1) {
-        scores[d][i] = getPairScore(deleted[d], inserted[i]);
+        scores[d][i] = getScore(deleted[d], inserted[i]);
       }
     }
 
@@ -877,36 +1348,42 @@ function emitDeleteInsertPair(
     while (d < dLen && i < iLen) {
       const score = scores[d][i];
       if (score > 0 && dp[d][i] === score + dp[d + 1][i + 1]) {
-        output.push(emitModifiedPair(deleted[d], inserted[i]));
+        output.push(emitPaired(deleted[d], inserted[i]));
         d += 1;
         i += 1;
       } else if (dp[d + 1][i] >= dp[d][i + 1]) {
-        output.push(markBlockHtml(deleted[d].html, 'original'));
+        output.push(emitDeleted(deleted[d]));
         d += 1;
       } else {
-        output.push(markBlockHtml(inserted[i].html, 'modified'));
+        output.push(emitInserted(inserted[i]));
         i += 1;
       }
     }
     while (d < dLen) {
-      output.push(markBlockHtml(deleted[d].html, 'original'));
+      output.push(emitDeleted(deleted[d]));
       d += 1;
     }
     while (i < iLen) {
-      output.push(markBlockHtml(inserted[i].html, 'modified'));
+      output.push(emitInserted(inserted[i]));
       i += 1;
     }
     return output;
   }
 
-  return [
-    ...deleted.map((item: TopLevelEntry) =>
-      markBlockHtml(item.html, 'original'),
-    ),
-    ...inserted.map((item: TopLevelEntry) =>
-      markBlockHtml(item.html, 'modified'),
-    ),
-  ];
+  return [...deleted.map(emitDeleted), ...inserted.map(emitInserted)];
+}
+
+function emitDeleteInsertPair(
+  deleted: TopLevelEntry[],
+  inserted: TopLevelEntry[],
+): string[] {
+  return alignDeleteInsertRun(deleted, inserted, {
+    maxPairs: MAX_ALIGNED_BLOCK_PAIRS,
+    getScore: getPairScore,
+    emitPaired: emitModifiedPair,
+    emitDeleted: (item: TopLevelEntry) => markBlockHtml(item.html, 'original'),
+    emitInserted: (item: TopLevelEntry) => markBlockHtml(item.html, 'modified'),
+  });
 }
 
 function diffEntrySequences(
