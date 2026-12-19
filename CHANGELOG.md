@@ -8,6 +8,12 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 - **Tables are diffed by rows in the inline diff preview** — `diffRenderedHtml` treated every `<table>` as one block, so the edit of one cell showed the whole table twice. A table at the top level of a note whose columns did not change is diffed row by row now, and two rows of it whose first cells are the same and not empty, and at least half of whose cells are equal, are diffed cell by cell. A table of more than 300 rows or 10,000 cells (its header row included), one with merged cells or an unusual structure, and one inside a list item or a quote is diffed as one block, as before ([#712](https://github.com/shd101wyy/crossnote/pull/712) by @tallavi).
 
+### Bug fixes
+
+- **`[[#Heading]]` links to the note it is written in** — a wikilink that named no file resolved to one named `.md.md`, so a click on it looked for that file instead of the heading of the note. It leads to the note itself now and is no mention of another note; `![[#Heading]]`, a part of the note that is not embedded, says so in the page ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
+- **A heading is found as it reads in a wikilink** — `[[note#Setup guide]]` kept the fragment as written while the anchor's id is `setup-guide`, and the line of such a heading was not found on a click; it is looked for once more by its id ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
+- **A backlink lands on its paragraph** — the Backlinks panel wrote `#L<n>` with a zero-based line, and a click landed one line above it. `lineFragment` and `parseLineFragment` are exported, so that a host writes and reads the line the same way ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
+
 ## [0.9.50] - 2026-12-18
 
 ### Bug fixes
