@@ -6,6 +6,7 @@ import type * as vscode from 'vscode';
 import { SHA256 } from 'crypto-js';
 import { MarkdownEngineOutput, Notebook, utility } from '../index';
 import { jsonForScript } from '../lib/json-for-script';
+import { isPathInsideDirectory, untrustedNotebookRefusal } from '../lib/paths';
 import { NotebookConfig, WebviewConfig } from '../notebook';
 import { constructGraphView } from '../notebook/graph-view';
 import {
@@ -82,6 +83,13 @@ export interface ServeOptions {
   crossnoteBuildDirectory?: string;
   /** Override the global config directory (tests). */
   globalConfigDirectory?: string;
+  /**
+   * Whether the user vouches for the files of the directories. While it is
+   * `false` no `.crossnote` of theirs is read and a file of a note that is
+   * outside its directory is refused, as in a notebook the VS Code extension
+   * opens in Restricted Mode. Default `true`.
+   */
+  trusted?: boolean;
 }
 
 export interface ServeServer {
@@ -163,6 +171,7 @@ export async function startServeServer(
       vscode: options.vscode,
       vscodeSettingsPath: options.vscodeSettingsPath,
       globalConfigDirectory: options.globalConfigDirectory,
+      trusted: options.trusted,
     });
   const rootDirectory = rootDirectories[0];
 
@@ -207,11 +216,19 @@ export async function startServeServer(
     return pathToFileURL(filePath).href;
   });
 
+  // While the directories are not trusted, a link inside one to a file
+  // outside it gives none: a file the server reads is judged as the engine
+  // judges a file a note names, links resolved.
+  function withinRoot(root: string, filePath: string): boolean {
+    return (
+      isPathWithinRoot(root, filePath) &&
+      (options.trusted !== false || isPathInsideDirectory(root, filePath))
+    );
+  }
+
   function rootIndexOf(absolutePath: string): number {
     const resolved = path.resolve(absolutePath);
-    return rootDirectories.findIndex((root) =>
-      isPathWithinRoot(root, resolved),
-    );
+    return rootDirectories.findIndex((root) => withinRoot(root, resolved));
   }
 
   function notebookForFile(absolutePath: string): Notebook | null {
@@ -640,8 +657,18 @@ export async function startServeServer(
             vscodeSettingsPath: options.vscodeSettingsPath,
             globalConfigDirectory: options.globalConfigDirectory,
             crossnoteBuildDirectory: buildDirectory,
+            trusted: options.trusted,
           });
           const outputFile = await nonConflictingWikiPath(rootDirectory);
+          // The file the server itself writes is judged as a file a note
+          // names is: a link in the directory to a file outside it, one that
+          // is not there yet included, gives no file to write. This throws
+          // into the `catch` below.
+          if (!withinRoot(rootDirectory, outputFile)) {
+            throw new Error(
+              untrustedNotebookRefusal('Not written', outputFile),
+            );
+          }
           await fs.promises.writeFile(outputFile, result.html, 'utf-8');
           const failureNote =
             result.failures.length > 0
@@ -777,6 +804,7 @@ export async function startServeServer(
           '/files',
           urlPath,
           Number.isInteger(preferredRoot) ? preferredRoot : null,
+          withinRoot,
         );
         if (file) {
           serveFileFromPath(response, file);

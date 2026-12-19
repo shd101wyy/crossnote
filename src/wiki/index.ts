@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type * as vscode from 'vscode';
 import { jsonForScript } from '../lib/json-for-script';
+import { isPathInsideDirectory } from '../lib/paths';
 import { MarkdownEngine, MarkdownEngineOutput } from '../markdown-engine';
 import type { WebviewConfig } from '../notebook';
 import { previewHostShimScript } from '../serve/preview-host-shim';
@@ -64,7 +65,8 @@ function toPosixPath(filePath: string): string {
 export interface BuildWikiOptions {
   /**
    * Directories to include — like a VS Code multi-root workspace, each keeps
-   * its own `.crossnote` config while the global config layer is shared.
+   * its own `.crossnote` config while the directories are trusted
+   * (`#trusted`); the global config layer is shared.
    */
   directories: string[];
   /** Load config from VS Code user settings on top of the global config. */
@@ -75,6 +77,13 @@ export interface BuildWikiOptions {
   globalConfigDirectory?: string;
   /** Override the crossnote build directory (tests). */
   crossnoteBuildDirectory?: string;
+  /**
+   * Whether the user vouches for the files of the directories. While it is
+   * `false` no `.crossnote` of theirs is read and a file of a note that is
+   * outside its directory is refused, as in a notebook the VS Code extension
+   * opens in Restricted Mode. Default `true`.
+   */
+  trusted?: boolean;
   /**
    * Progress callback, called after each rendered note. `rendered`/`total`
    * count the notes of the root currently being processed.
@@ -154,6 +163,12 @@ export async function buildWiki(
     options.crossnoteBuildDirectory ?? getCrossnoteBuildDirectory(),
   );
   setCrossnoteBuildDirectory(buildDirectory);
+  const trusted = options.trusted !== false;
+  // A directory that is not trusted gives no file from outside it: every file
+  // the wiki reads from one is judged as the engine judges the address of an
+  // image, links resolved.
+  const mayReadFrom = (root: string, file: string): boolean =>
+    trusted || isPathInsideDirectory(root, file);
 
   const { rootDirectories, notebooks } = await createNotebooksForDirectories(
     options.directories,
@@ -161,6 +176,7 @@ export async function buildWiki(
       vscode: options.vscode,
       vscodeSettingsPath: options.vscodeSettingsPath,
       globalConfigDirectory: options.globalConfigDirectory,
+      trusted: options.trusted,
     },
   );
 
@@ -180,18 +196,22 @@ export async function buildWiki(
   // Token registry: one entry per distinct asset file, filled by the
   // addFileProtocol mapper while the templates are generated.
   const assetIds = new Map<string, string>(); // absolute path → token id
+  // The root a tokenized file was found under: what it names inside is
+  // judged against it. The build directory is crossnote's own (null).
+  const assetRoots = new Map<string, string | null>();
   let assetCounter = 0;
-  const tokenFor = (filePath: string): string => {
+  const tokenFor = (filePath: string, root: string | null): string => {
     const resolved = path.resolve(filePath);
     let id = assetIds.get(resolved);
     if (id === undefined) {
       id = String(assetCounter++);
       assetIds.set(resolved, id);
+      assetRoots.set(resolved, root);
     }
     return `${ASSET_TOKEN_PREFIX}${id}`;
   };
 
-  const dataUriForImage = (filePath: string): string | null => {
+  const dataUriForImage = (root: string, filePath: string): string | null => {
     const extension = path.extname(filePath).toLowerCase().slice(1);
     const mime = IMAGE_MIME_TYPES[extension];
     if (!mime) {
@@ -210,6 +230,12 @@ export async function buildWiki(
       // Invalid percent-encoding — the literal path is all we have.
     }
     for (const candidate of candidates) {
+      // Each path that is read is judged where it is read, as the engine
+      // judges the address of an image. The decoded path is not the one the
+      // engine judged.
+      if (!mayReadFrom(root, candidate)) {
+        continue;
+      }
       try {
         const base64 = fs.readFileSync(candidate).toString('base64');
         return `data:${mime};base64,${base64}`;
@@ -250,31 +276,36 @@ export async function buildWiki(
         if (relativeToBuild.startsWith('dependencies/reveal/css/theme/')) {
           return `${THEME_TOKEN_PREFIX}reveal`;
         }
-        return tokenFor(cleanPath);
+        return tokenFor(cleanPath, null);
       }
       for (const root of rootDirectories) {
         if (!isPathWithinRoot(root, cleanPath)) {
           continue;
         }
+        // Everything else (note links, …) keeps a root-relative path, which
+        // the shell resolves against the wiki payload on click. A file a
+        // directory that is not trusted gives, and an image that could not
+        // be read, keep it too: no address of the machine is carried along.
+        const relative = `/${toPosixPath(path.relative(root, cleanPath))}`;
+        if (!mayReadFrom(root, cleanPath)) {
+          return relative;
+        }
         if (isImagePath(cleanPath)) {
           // Images must be final in the note HTML itself — the webview's
           // sanitizer would strip an unknown asset-token scheme.
-          const dataUri = dataUriForImage(cleanPath);
+          const dataUri = dataUriForImage(root, cleanPath);
           if (dataUri) {
             return dataUri;
           }
-          return addFileProtocol(cleanPath);
+          return relative;
         }
         if (
           SCRIPT_STYLE_EXTENSIONS.has(path.extname(cleanPath).toLowerCase())
         ) {
           // Workspace js/css (@import files) — inlined like build assets.
-          return tokenFor(cleanPath);
+          return tokenFor(cleanPath, root);
         }
-        // Everything else (note links, …) keeps a root-relative path, which
-        // the shell resolves against the wiki payload on click.
-        const relative = path.relative(root, cleanPath);
-        return `/${toPosixPath(relative)}`;
+        return relative;
       }
       return addFileProtocol(cleanPath);
     },
@@ -375,9 +406,14 @@ export async function buildWiki(
 
   const assets: Record<string, string> = {};
   for (const [filePath, id] of assetIds) {
+    // What a stylesheet of a directory names is judged like the stylesheet.
+    const root = assetRoots.get(filePath) ?? null;
     assets[id] =
       path.extname(filePath).toLowerCase() === '.css'
-        ? await readStylesheetWithInlinedUrls(filePath)
+        ? await readStylesheetWithInlinedUrls(
+            filePath,
+            (asset) => root === null || mayReadFrom(root, asset),
+          )
         : await fs.promises.readFile(filePath, 'utf-8').catch(() => '');
   }
   // The graph view page, assembled by the shell from these bundles.
@@ -715,9 +751,13 @@ async function fetchRemoteImage(url: string): Promise<string | null> {
 /**
  * Read a stylesheet and inline every `url(...)` it references (fonts,
  * images) as data URIs. Inlined stylesheets have no base URL inside a wiki
- * note document, so relative references would otherwise break.
+ * note document, so relative references would otherwise break. A reference
+ * `mayRead` refuses is left as it is written.
  */
-async function readStylesheetWithInlinedUrls(cssPath: string): Promise<string> {
+async function readStylesheetWithInlinedUrls(
+  cssPath: string,
+  mayRead: (assetPath: string) => boolean = () => true,
+): Promise<string> {
   let css: string;
   try {
     css = await fs.promises.readFile(cssPath, 'utf-8');
@@ -742,6 +782,9 @@ async function readStylesheetWithInlinedUrls(cssPath: string): Promise<string> {
         dataUri = '';
         try {
           const assetPath = path.resolve(directory, decodeURIComponent(ref));
+          if (!mayRead(assetPath)) {
+            return match;
+          }
           const extension = path.extname(assetPath).toLowerCase().slice(1);
           const mime =
             IMAGE_MIME_TYPES[extension] ??

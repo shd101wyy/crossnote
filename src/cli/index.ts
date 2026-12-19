@@ -29,6 +29,9 @@ Global options:
                     (default: the build output next to this CLI bundle). Host
                     applications that bundle the CLI elsewhere pass their own
                     copy here.
+  --untrusted       Treat the directories as not vouched for: no .crossnote
+                    of theirs is read, and a file of a note that is outside
+                    its directory is refused.
   -h, --help        Show this help.
 
 serve options:
@@ -134,6 +137,7 @@ const SHARED_VALUE_FLAGS: Record<string, string> = {
 
 const SHARED_BOOLEAN_FLAGS: Record<string, string> = {
   '--vscode': 'vscode',
+  '--untrusted': 'untrusted',
 };
 
 interface ParsedServeArgs {
@@ -144,6 +148,8 @@ interface ParsedServeArgs {
   vscodeSettingsPath?: string;
   buildDirectory?: string;
   json?: boolean;
+  /** `false` with `--untrusted`, otherwise absent: the server is trusted. */
+  trusted?: boolean;
 }
 
 export function parseServeArgs(argv: string[]): ParsedServeArgs | null {
@@ -172,6 +178,7 @@ export function parseServeArgs(argv: string[]): ParsedServeArgs | null {
     // Kept raw; startServeServer resolves it against the cwd.
     buildDirectory: parsed.values.buildDirectory as string | undefined,
     json: parsed.values.json as boolean | undefined,
+    trusted: parsed.values.untrusted ? false : undefined,
   };
 }
 
@@ -181,6 +188,8 @@ interface ParsedBuildWikiArgs {
   vscode?: boolean;
   vscodeSettingsPath?: string;
   buildDirectory?: string;
+  /** `false` with `--untrusted`, otherwise absent: the directories are trusted. */
+  trusted?: boolean;
 }
 
 export function parseBuildWikiArgs(argv: string[]): ParsedBuildWikiArgs | null {
@@ -202,7 +211,23 @@ export function parseBuildWikiArgs(argv: string[]): ParsedBuildWikiArgs | null {
     vscode: parsed.values.vscode as boolean | undefined,
     vscodeSettingsPath: parsed.values.vscodeSettingsPath as string | undefined,
     buildDirectory: parsed.values.buildDirectory as string | undefined,
+    trusted: parsed.values.untrusted ? false : undefined,
   };
+}
+
+/**
+ * The config layers `serve` says it reads: the workspace layer is not read
+ * while the directories are not trusted.
+ */
+export function configLayers(options: {
+  vscode?: boolean;
+  trusted?: boolean;
+}): string[] {
+  return [
+    ...(options.vscode ? ['vscode'] : []),
+    'global',
+    ...(options.trusted === false ? [] : ['workspace']),
+  ];
 }
 
 async function resolveDirectories(
@@ -246,6 +271,7 @@ async function serve(argv: string[]): Promise<void> {
     // bundles the CLI elsewhere passes its own copy via --build-dir.
     crossnoteBuildDirectory:
       parsed.buildDirectory ?? path.resolve(__dirname, '../'),
+    trusted: parsed.trusted,
   });
 
   if (parsed.json) {
@@ -264,9 +290,7 @@ async function serve(argv: string[]): Promise<void> {
     for (const root of server.rootDirectories) {
       console.log(`  root:    ${root}`);
     }
-    console.log(
-      `  config: ${parsed.vscode ? 'vscode + global + workspace' : 'global + workspace'}`,
-    );
+    console.log(`  config: ${configLayers(parsed).join(' + ')}`);
     console.log(`  app:     ${server.url}`);
     console.log(`  (press Ctrl+C to stop)`);
   }
@@ -310,6 +334,7 @@ async function buildWikiCommand(argv: string[]): Promise<void> {
     vscodeSettingsPath: parsed.vscodeSettingsPath,
     crossnoteBuildDirectory:
       parsed.buildDirectory ?? path.resolve(__dirname, '../'),
+    trusted: parsed.trusted,
     onProgress: ({ rendered, total, root }) => {
       if (root !== lastRoot) {
         if (lastRoot !== null) {

@@ -326,6 +326,179 @@ describe('crossnote build-wiki', () => {
   });
 });
 
+describe('a wiki built from a directory that is not trusted', () => {
+  let directory: string;
+  let buildDirectory: string;
+  let globalConfigDirectory: string;
+
+  beforeAll(() => {
+    // What a notebook that is not trusted refuses: the directory's own
+    // configuration, and a file of a note that is outside the directory.
+    directory = mkdirSync('crossnote-build-wiki-untrusted');
+    fs.mkdirSync(path.join(directory, '.crossnote'));
+    fs.writeFileSync(
+      path.join(directory, '.crossnote', 'config.js'),
+      '({ enableTypographer: true })',
+    );
+    const outsideFile = path.join(
+      mkdirSync('crossnote-build-wiki-outside'),
+      'secret.txt',
+    );
+    fs.writeFileSync(outsideFile, 'TOP SECRET outside the notebook');
+    const importPath = path
+      .relative(directory, outsideFile)
+      .split(path.sep)
+      .join('/');
+    fs.writeFileSync(
+      path.join(directory, 'index.md'),
+      `# Home\n\n"quoted"\n\n@import "${importPath}"\n`,
+    );
+    buildDirectory = mkdirSync('crossnote-build-wiki-untrusted-build');
+    writeFakeBuildDirectory(buildDirectory);
+    globalConfigDirectory = path.join(
+      mkdirSync('crossnote-build-wiki-untrusted-global'),
+      'crossnote',
+    );
+  });
+
+  const build = (trusted?: boolean) =>
+    buildWiki({
+      directories: [directory],
+      crossnoteBuildDirectory: buildDirectory,
+      globalConfigDirectory,
+      trusted,
+    });
+
+  test('reads no config and no file of the directory', async () => {
+    const result = await build(false);
+    expect(result.failures).toEqual([]);
+    expect(result.html).not.toContain('TOP SECRET');
+    expect(result.html).not.toContain('“quoted”');
+  });
+
+  test('a directory is trusted unless the host says otherwise', async () => {
+    const result = await build();
+    expect(result.html).toContain('TOP SECRET');
+    expect(result.html).toContain('“quoted”');
+  });
+});
+
+// An image from outside the directory, named so that the path is read twice:
+// once by the engine, which finds a name inside the directory, and once more
+// by the wiki's mapper, which decodes it to the file outside. A link inside
+// the directory to a file outside it. A script and a stylesheet of the
+// directory, reached through a link to each, and what the stylesheet names.
+// A directory that is not trusted gives no file from outside it, whichever
+// way the wiki comes to it: an image, a script, a stylesheet, and what a
+// stylesheet names. The rest of the stylesheet is still read.
+describe('a wiki built from a directory that is not trusted reads no file from outside it', () => {
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const INSIDE_PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhQGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const OUTSIDE = [
+    PNG.toString('base64'),
+    'SECRETJS',
+    'SECRETCSS',
+    Buffer.from('SECRETWOFF').toString('base64'),
+  ];
+  let directory: string;
+  let buildDirectory: string;
+  let globalConfigDirectory: string;
+
+  beforeAll(() => {
+    const outer = mkdirSync('crossnote-build-wiki-images');
+    directory = path.join(outer, 'notes');
+    fs.mkdirSync(directory);
+    // `<directory>/../secret.png`, outside the directory.
+    fs.writeFileSync(path.join(outer, 'secret.png'), PNG);
+    const farther = mkdirSync('crossnote-build-wiki-images-outside');
+    fs.writeFileSync(path.join(farther, 'secret.js'), 'SECRETJS');
+    fs.writeFileSync(path.join(farther, 'secret.css'), 'SECRETCSS');
+    fs.writeFileSync(path.join(farther, 'secret.woff'), 'SECRETWOFF');
+    const links: Array<[string, string]> = [
+      ['link.png', path.join(outer, 'secret.png')],
+      ['linked.js', path.join(farther, 'secret.js')],
+      ['linked.css', path.join(farther, 'secret.css')],
+      ['linked-font.woff', path.join(farther, 'secret.woff')],
+    ];
+    for (const [name, target] of links) {
+      fs.symlinkSync(target, path.join(directory, name));
+    }
+    fs.writeFileSync(path.join(directory, 'inside.png'), INSIDE_PNG);
+    fs.writeFileSync(
+      path.join(directory, 'style.css'),
+      [
+        'body { background: url(inside.png); }',
+        'a { background: url(../secret.png); }',
+        'p { background: url(linked-font.woff); }',
+        '',
+      ].join('\n'),
+    );
+    fs.writeFileSync(
+      path.join(directory, 'index.md'),
+      [
+        '# Home',
+        '',
+        '![encoded](%252e%252e%252fsecret.png)',
+        '',
+        '<img src="%252e%252e%252fsecret.png">',
+        '',
+        '![linked](link.png)',
+        '',
+        // Links: an `@import` of a script or a stylesheet is dropped while
+        // script execution is off, as it is in a wiki.
+        '[js](linked.js)',
+        '',
+        '[css](linked.css)',
+        '',
+        '[style](style.css)',
+        '',
+      ].join('\n'),
+    );
+    buildDirectory = mkdirSync('crossnote-build-wiki-images-build');
+    writeFakeBuildDirectory(buildDirectory);
+    globalConfigDirectory = path.join(
+      mkdirSync('crossnote-build-wiki-images-global'),
+      'crossnote',
+    );
+  });
+
+  const build = (trusted?: boolean) =>
+    buildWiki({
+      directories: [directory],
+      crossnoteBuildDirectory: buildDirectory,
+      globalConfigDirectory,
+      trusted,
+    });
+
+  test('reads none of them, and the rest of the stylesheet still', async () => {
+    const result = await build(false);
+    expect(result.failures).toEqual([]);
+    for (const outside of OUTSIDE) {
+      expect(result.html).not.toContain(outside);
+    }
+    expect(result.html).not.toContain('SECRETWOFF');
+    expect(result.html).toContain(INSIDE_PNG.toString('base64'));
+    // A file that is refused is named as the other files of the directory
+    // are: by its path in the directory, which is all the wiki carries.
+    expect(result.html).toContain('/linked.js');
+    expect(result.html).not.toContain(directory);
+  });
+
+  test('reads them all while the directory is trusted', async () => {
+    const result = await build();
+    expect(result.failures).toEqual([]);
+    for (const outside of OUTSIDE) {
+      expect(result.html).toContain(outside);
+    }
+  });
+});
+
 describe('crossnote build-wiki CLI argument parsing', () => {
   test('parses -o/--output and shared options', () => {
     expect(parseBuildWikiArgs(['-o', 'out.html'])).toEqual({

@@ -1,5 +1,9 @@
 import * as path from 'path';
-import { parseServeArgs } from '../../src/cli';
+import {
+  configLayers,
+  parseBuildWikiArgs,
+  parseServeArgs,
+} from '../../src/cli';
 
 describe('crossnote CLI argument parsing', () => {
   test('defaults to no directories (caller uses cwd)', () => {
@@ -47,5 +51,27 @@ describe('crossnote CLI argument parsing', () => {
     expect(parseServeArgs(['--port'])).toBeNull();
     expect(parseServeArgs(['--nonsense'])).toBeNull();
     expect(parseServeArgs(['--help'])).toBeNull();
+  });
+
+  test('--untrusted is false trust on both commands, absent otherwise', () => {
+    expect(parseServeArgs(['--untrusted'])?.trusted).toBe(false);
+    expect(parseBuildWikiArgs(['notes', '--untrusted'])?.trusted).toBe(false);
+    expect(parseServeArgs([])?.trusted).toBeUndefined();
+    expect(parseBuildWikiArgs([])?.trusted).toBeUndefined();
+  });
+
+  test('the banner names the layers that are read', () => {
+    expect(configLayers({})).toEqual(['global', 'workspace']);
+    expect(configLayers({ vscode: true })).toEqual([
+      'vscode',
+      'global',
+      'workspace',
+    ]);
+    // No `.crossnote` of the directories is read while they are not trusted.
+    expect(configLayers({ trusted: false })).toEqual(['global']);
+    expect(configLayers({ vscode: true, trusted: false })).toEqual([
+      'vscode',
+      'global',
+    ]);
   });
 });
