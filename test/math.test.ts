@@ -313,6 +313,10 @@ describe('Currency dollar signs', () => {
     ['$5 $', false],
     // An amount and a TeX sign are a formula there too.
     ['$5 - $', true],
+    // A word after the closer, in a script that writes no space, is a word
+    // too. The formula renders when the opener has a space of its own.
+    ['$a $是', false],
+    ['$ x $是', true],
     // A letter outside the BMP is two UTF-16 code units.
     ['\u{1D445}$ abc \u{1D445}$, ok', false],
     // A letter with a decomposed (combining) accent.
