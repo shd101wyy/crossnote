@@ -5,7 +5,7 @@ import * as cheerio from 'cheerio';
 import { execFile } from 'child_process';
 import { copy } from 'copy-anything';
 import CryptoJS from 'crypto-js';
-import type { AnyNode, Element } from 'domhandler';
+import type { AnyNode, Element, Text } from 'domhandler';
 import * as fs from 'fs';
 import { escape } from 'html-escaper';
 import * as path from 'path';
@@ -408,6 +408,20 @@ function downloadedImageName(src: string): string {
 /**
  * The markdown engine that can be used to parse markdown and export files
  */
+
+/**
+ * The first thing a list item shows: an element, or text that is not blank.
+ * A loose item begins with a line break around its paragraph.
+ */
+function firstShown($element: Cheerio<AnyNode>): AnyNode | undefined {
+  return $element
+    .contents()
+    .filter(
+      (_, node) => node.type !== 'text' || (node as Text).data.trim() !== '',
+    )
+    .first()[0];
+}
+
 export class MarkdownEngine {
   /**
    * markdown file absolute path
@@ -1813,11 +1827,12 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         if (!$li[0].name.match(/^li$/i)) {
           return;
         }
-        let $first = $li.contents().first();
-        if ($first[0] && ($first[0] as Element).name === 'p') {
-          $first = $first.contents().first();
+        // A loose item wraps its content in a paragraph, after a line break.
+        let first = firstShown($li);
+        if (first && (first as Element).name === 'p') {
+          first = firstShown($(first));
         }
-        if ($first[0] === elem) {
+        if (first === elem) {
           $li.addClass('task-list-item');
           $elem.addClass('task-list-item-leading');
         }

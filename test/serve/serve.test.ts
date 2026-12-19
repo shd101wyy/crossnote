@@ -430,6 +430,28 @@ describe('crossnote serve', () => {
     expect(fs.readFileSync(file, 'utf-8')).toContain('- [ ] a task');
   });
 
+  test('clickTaskListCheckbox toggles the marker a click names on a line of several', async () => {
+    const file = path.join(workspace, 'tasks.md');
+    fs.writeFileSync(file, '| [x] | [ ] |\n|---|---|\n');
+    const text = () => fs.readFileSync(file, 'utf-8');
+
+    // The second marker of the first line: `[` is at column 8.
+    await postCommand(server, {
+      file,
+      command: 'clickTaskListCheckbox',
+      args: [file, 0, 8],
+    });
+    expect(text()).toBe('| [x] | [x] |\n|---|---|\n');
+
+    // An offset that names no marker edits nothing.
+    await postCommand(server, {
+      file,
+      command: 'clickTaskListCheckbox',
+      args: [file, 0, 3],
+    });
+    expect(text()).toBe('| [x] | [x] |\n|---|---|\n');
+  });
+
   test('watcher re-renders externally changed files', async () => {
     const file = path.join(workspace, 'notes', 'other.md');
     const sseDone = waitForSSE(

@@ -210,6 +210,7 @@ describe('a task checkbox anywhere in a line', () => {
           [1, 20, false],
         ],
       ],
+      ['before an inline embed', '[ ] task ![[other]]', [[1, 0, false]]],
       [
         'after a lone CR',
         'a\rb [ ]\r- [x] task\n',
@@ -289,8 +290,21 @@ describe('a task checkbox anywhere in a line', () => {
   // item's bullet; the webview marks the preview the same way.
   describe('in an export', () => {
     test('marks the checkbox that leads its item, and only it', async () => {
-      const markdown =
-        '- [x] done [ ] todo\n\n> - [ ] task\n\n- more [ ] here\n\n| [ ] | x |\n|---|---|\n';
+      const markdown = [
+        '- [x] done [ ] todo',
+        '',
+        '> - [ ] task',
+        '',
+        '- more [ ] here',
+        '',
+        '- [ ] first',
+        '',
+        '- [x] second',
+        '',
+        '| [ ] | x |',
+        '|---|---|',
+        '',
+      ].join('\n');
       const engine = notebook.getNoteMarkdownEngine('note.md');
       const { html: body } = await engine.parseMD(markdown, {
         useRelativeFilePath: false,
@@ -308,12 +322,13 @@ describe('a task checkbox anywhere in a line', () => {
         },
       );
       const $ = load(html);
-      expect($('input.task-list-item-checkbox')).toHaveLength(5);
-      expect($('li.task-list-item')).toHaveLength(2);
+      expect($('input.task-list-item-checkbox')).toHaveLength(7);
+      expect($('li.task-list-item')).toHaveLength(4);
       const leading = $('input.task-list-item-leading')
         .map((_, element) => $(element).parent().text().trim().split(/\s+/)[0])
         .get();
-      expect(leading).toEqual(['done', 'task']);
+      // The loose items' checkboxes lead inside their paragraph.
+      expect(leading).toEqual(['done', 'task', 'first', 'second']);
     });
   });
 
@@ -351,6 +366,17 @@ describe('a task checkbox anywhere in a line', () => {
       });
       expect(html).toContain('task-list-item-checkbox');
       expect(html).not.toContain('data-source-line');
+    });
+
+    // Between two stretches the transformer rewrote there is no saying where
+    // a marker stands in the line of the note.
+    test('a marker between two inline embeds', async () => {
+      expect(await located('a ![[other]] [ ] ![[other]] b\n')).toEqual([]);
+      const found = await checkboxesOf('a ![[other]] [ ] ![[other]] b\n');
+      // The marker is a checkbox still, shown; the embeds' are their own.
+      expect(found.filter((checkbox) => !checkbox.embedded)).toEqual([
+        expect.objectContaining({ line: null, offset: null, checked: false }),
+      ]);
     });
   });
 
