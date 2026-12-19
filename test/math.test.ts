@@ -300,9 +300,14 @@ describe('Currency dollar signs', () => {
     ['$i$th', true],
     ['R$ 10 e R$ 20', false],
     ['$5 a $10', false],
-    // A space on either side of the formula, and before the closer alone.
+    // A space on either side of the formula, and before the closer alone
+    // (vscode-mpe#2534) — but not before the closer of prose between two
+    // signs.
     ['$ x $', true],
-    ['$x $', false],
+    ['$x $', true],
+    ['$a + b $', true],
+    ['$HOME or $PATH', false],
+    ['$5 $', false],
     // A letter outside the BMP is two UTF-16 code units.
     ['\u{1D445}$ abc \u{1D445}$, ok', false],
     // A letter with a decomposed (combining) accent.
@@ -457,6 +462,42 @@ describe('Inline math with a space on either side', () => {
   it('keeps an amount with a space on either side of it as text', () => {
     expect(formulas('custa $ 5 $ hoje')).toEqual([]);
     expect(render('custa $ 5 $ hoje')).toContain('custa $ 5 $ hoje');
+  });
+});
+
+// Regression: vscode-mpe#2534. Since #545 a space before the closing `$`
+// alone kept the pair as text — Pandoc's rule for prose between two signs —
+// and `$a $` no longer rendered, though it does in VS Code's built-in
+// preview and with MathJax.
+describe('Inline math with a space before its closer', () => {
+  let notebook: Notebook;
+
+  beforeAll(async () => {
+    notebook = await Notebook.init({
+      notebookPath: path.resolve(__dirname, './markdown/test-files'),
+      config: { markdownParser: 'markdown-it' },
+    });
+  });
+
+  const render = (md: string) =>
+    notebook.renderMarkdown(md, { isForPreview: true });
+  const formulas = (md: string) => formulasOf(notebook, md);
+
+  it.each([
+    ['a letter', 'so $a $ is', 'a'],
+    ['TeX markup', 'the set $a + b $ is', 'a + b'],
+    ['a command', '$\\alpha $ is', '\\alpha'],
+  ])(
+    'renders a formula with a space before its closer: %s',
+    (_name, md, tex) => {
+      expect(formulas(md)).toEqual([tex]);
+      expect(render(md)).not.toContain('$');
+    },
+  );
+
+  it('keeps prose between two signs as text', () => {
+    expect(formulas('use $HOME or $PATH')).toEqual([]);
+    expect(render('use $HOME or $PATH')).toContain('use $HOME or $PATH');
   });
 });
 

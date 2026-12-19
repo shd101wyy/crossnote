@@ -51,11 +51,12 @@ const SPACE = /\s/;
  * - the span is prose about an amount: it starts with one (`$5`, `$ 5`),
  *   has a space and no TeX (`$5 to $10`); `$5$`, `$2x$` and `$1+1=2$` are
  *   still formulas;
- * - the closer follows a space, unless the opener has one too: `$ x $` is a
- *   formula with a space on either side of it, as in VS Code's built-in
- *   preview, while `$x $` and `$HOME or $PATH` are text (the rule of Pandoc
- *   for the closer alone) — or the closer precedes an amount
- *   (`$0.204 … US$ 0,0017`).
+ * - the closer follows a space and what is between are words — more than
+ *   one, with no TeX sign (`$HOME or $PATH`) — unless the opener has a space
+ *   too: `$ x $` is a formula with a space on either side of it, as in VS
+ *   Code's built-in preview. A formula with a space before its closer alone
+ *   (`$x $`, `$a + b $`) renders there too, and so it does here. Nor is the
+ *   pair math when the closer precedes an amount (`$0.204 … US$ 0,0017`).
  */
 export function isDollarMathSpan(
   src: string,
@@ -81,9 +82,17 @@ export function isDollarMathSpan(
   if (AMOUNT.test(content) && prose) {
     return false;
   }
-  // A space before the closer alone is Pandoc's rule for prose between two
-  // signs (`$HOME or $PATH`); on either side of the formula it is padding.
-  if (SPACE.test(src.charAt(close - 1)) && !SPACE.test(src.charAt(open + 1))) {
+  // A space before the closer alone leaves prose between two signs as text
+  // (`$HOME or $PATH`): what is between is words. On either side of a
+  // formula a space is padding, and one before its closer alone makes a
+  // formula of one word or of TeX (`$x $`, `$a + b $`) none the less.
+  const between = content.trim();
+  if (
+    SPACE.test(src.charAt(close - 1)) &&
+    !SPACE.test(src.charAt(open + 1)) &&
+    SPACE.test(between) &&
+    !TEX_CHARS.test(between)
+  ) {
     return false;
   }
   return !AMOUNT.test(src.slice(close + 1, close + 3));
