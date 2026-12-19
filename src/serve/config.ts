@@ -36,7 +36,8 @@ export function getGlobalConfigDirectory(): string {
 export interface ServerConfigOptions {
   /**
    * The directory being served. Its `.crossnote/` config is merged on top of
-   * the global one, mirroring the extension's merge order.
+   * the global one, mirroring the extension's merge order, while `trusted`
+   * is not `false`.
    */
   rootDirectory: string;
   /** Load `markdown-preview-enhanced.*` from VS Code user settings. */
@@ -180,8 +181,9 @@ export interface DirectoryNotebooks {
  * Shared bootstrap for everything that treats a list of directories like a
  * VS Code multi-root workspace (`crossnote serve`, `crossnote build-wiki`):
  * resolve and deduplicate the roots, then create one config context +
- * Notebook per root (each folder keeps its `.crossnote` config; the global
- * config layer is shared).
+ * Notebook per root (each folder keeps its `.crossnote` config while the
+ * directories are trusted — `options.trusted`; the global config layer is
+ * shared).
  */
 export async function createNotebooksForDirectories(
   directories: string[],

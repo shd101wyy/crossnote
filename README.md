@@ -161,7 +161,7 @@ with the writable parts removed.
 $ npx crossnote build-wiki [directory...]         # default output ./index.html
 $ crossnote build-wiki ~/notes -o ~/public/wiki.html
 $ crossnote build-wiki docs wiki --vscode         # reuse VS Code settings, too
-$ crossnote build-wiki ~/cloned-notes --untrusted # read nothing of theirs but the notes
+$ crossnote build-wiki ~/cloned-notes --untrusted # no .crossnote of theirs is read, no file of a note from outside it
 ```
 
 - Every note is the exact preview page the serve server renders, shown in a

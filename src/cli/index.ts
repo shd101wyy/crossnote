@@ -215,6 +215,21 @@ export function parseBuildWikiArgs(argv: string[]): ParsedBuildWikiArgs | null {
   };
 }
 
+/**
+ * The config layers `serve` says it reads: the workspace layer is not read
+ * while the directories are not trusted.
+ */
+export function configLayers(options: {
+  vscode?: boolean;
+  trusted?: boolean;
+}): string[] {
+  return [
+    ...(options.vscode ? ['vscode'] : []),
+    'global',
+    ...(options.trusted === false ? [] : ['workspace']),
+  ];
+}
+
 async function resolveDirectories(
   argvDirectories: string[],
 ): Promise<string[]> {
@@ -275,9 +290,7 @@ async function serve(argv: string[]): Promise<void> {
     for (const root of server.rootDirectories) {
       console.log(`  root:    ${root}`);
     }
-    console.log(
-      `  config: ${parsed.vscode ? 'vscode + global + workspace' : 'global + workspace'}`,
-    );
+    console.log(`  config: ${configLayers(parsed).join(' + ')}`);
     console.log(`  app:     ${server.url}`);
     console.log(`  (press Ctrl+C to stop)`);
   }

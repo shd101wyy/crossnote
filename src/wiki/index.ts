@@ -64,7 +64,8 @@ function toPosixPath(filePath: string): string {
 export interface BuildWikiOptions {
   /**
    * Directories to include — like a VS Code multi-root workspace, each keeps
-   * its own `.crossnote` config while the global config layer is shared.
+   * its own `.crossnote` config while the directories are trusted
+   * (`#trusted`); the global config layer is shared.
    */
   directories: string[];
   /** Load config from VS Code user settings on top of the global config. */

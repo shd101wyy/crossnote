@@ -1008,6 +1008,30 @@ describe('crossnote serve in a directory that is not trusted', () => {
     expect(html).not.toContain('TOP SECRET');
   });
 
+  test("a setting changed in the browser reloads the config, still without the directory's own", async () => {
+    const file = path.join(workspace, 'note.md');
+    const sseDone = waitForSSE(server, (m) => m.type === 'configChanged');
+    await postCommand(server, {
+      file,
+      command: 'setPreviewTheme',
+      args: [file, 'github-dark.css'],
+    });
+    expect((await sseDone).some((m) => m.type === 'configChanged')).toBe(true);
+
+    const response = await fetch(`${server.url}/api/config`);
+    const body = (await response.json()) as {
+      config: { previewTheme?: string; enableTypographer?: boolean };
+    };
+    expect(body.config.previewTheme).toBe('github-dark.css');
+    expect(body.config.enableTypographer).not.toBe(true);
+
+    const preview = await (
+      await fetch(`${server.url}/preview?file=${encodeURIComponent(file)}`)
+    ).text();
+    expect(preview).not.toContain('“quoted”');
+    expect(preview).not.toContain('TOP SECRET');
+  });
+
   test('exportStandaloneWiki keeps to the directory as well', async () => {
     const sseDone = waitForSSE(server, (m) => m.type === 'notification');
     await postCommand(server, {
