@@ -10,16 +10,29 @@ import * as path from 'path';
  * A path that does not exist is judged by its nearest directory that does,
  * resolved: the two sides have to be compared as written for the same disk,
  * or a directory reached through a link (`/tmp` on macOS) would take its own
- * missing files for outside ones.
+ * missing files for outside ones. A link whose target is missing stands for
+ * that target: it is where a write to it lands.
  */
 export function isPathInsideDirectory(
   parentDirectoryPath: string,
   filePath: string,
 ): boolean {
-  const realpath = (p: string): string => {
+  const realpath = (p: string, linksFollowed = 0): string => {
     try {
       return fs.realpathSync(p);
     } catch {
+      if (linksFollowed < 40) {
+        try {
+          if (fs.lstatSync(p).isSymbolicLink()) {
+            return realpath(
+              path.resolve(path.dirname(p), fs.readlinkSync(p)),
+              linksFollowed + 1,
+            );
+          }
+        } catch {
+          // Not a link: the path does not exist.
+        }
+      }
       const parent = path.dirname(p);
       return parent === p ? p : path.join(realpath(parent), path.basename(p));
     }

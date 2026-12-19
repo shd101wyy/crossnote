@@ -973,6 +973,11 @@ describe('crossnote serve in a directory that is not trusted', () => {
     const outsideNote = path.join(outside, 'linked.md');
     fs.writeFileSync(outsideNote, '# TOP SECRET LINKED NOTE\n');
     fs.symlinkSync(outsideNote, path.join(workspace, 'linked.md'));
+    // A link to a file that is not there yet: a write to it would create it.
+    fs.symlinkSync(
+      path.join(outside, 'created.md'),
+      path.join(workspace, 'created.md'),
+    );
     const importPath = path
       .relative(workspace, outsideFile)
       .split(path.sep)
@@ -1007,6 +1012,16 @@ describe('crossnote serve in a directory that is not trusted', () => {
       )}`,
     );
     expect(await preview.text()).not.toContain('TOP SECRET LINKED');
+  });
+
+  test('writes nothing through a link to a file that is not there yet', async () => {
+    const link = path.join(workspace, 'created.md');
+    await postCommand(server, {
+      file: link,
+      command: 'updateMarkdown',
+      args: [link, '# Written through a link\n'],
+    });
+    expect(fs.existsSync(String(fs.readlinkSync(link)))).toBe(false);
   });
 
   test("renders without the directory's own config and without a file from outside it", async () => {

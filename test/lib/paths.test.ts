@@ -64,4 +64,50 @@ describe('isPathInsideDirectory', () => {
 
     expect(isPathInsideDirectory(directory, link)).toBe(true);
   });
+
+  // A link to a file that is not there yet cannot be read, but a write to it
+  // lands where it points.
+  it('a link in the directory to a file that is not there yet is outside', () => {
+    if (process.platform === 'win32') {
+      return;
+    }
+    const link = path.join(directory, 'dangling.md');
+    symlinkSync(path.join('..', 'not-yet.md'), link);
+
+    expect(isPathInsideDirectory(directory, link)).toBe(false);
+  });
+
+  it('a file under a link in the directory to a directory that is not there yet is outside', () => {
+    if (process.platform === 'win32') {
+      return;
+    }
+    const link = path.join(directory, 'dangling-dir');
+    symlinkSync(path.join('..', 'not-yet-dir'), link);
+
+    expect(isPathInsideDirectory(directory, path.join(link, 'file.md'))).toBe(
+      false,
+    );
+  });
+
+  it('a link in the directory to a file of its own that is not there yet is inside', () => {
+    if (process.platform === 'win32') {
+      return;
+    }
+    const link = path.join(directory, 'own-dangling.md');
+    symlinkSync('not-yet-own.md', link);
+
+    expect(isPathInsideDirectory(directory, link)).toBe(true);
+  });
+
+  it('two links that lead to each other are judged where they stand', () => {
+    if (process.platform === 'win32') {
+      return;
+    }
+    const first = path.join(directory, 'each-other-a.md');
+    const second = path.join(directory, 'each-other-b.md');
+    symlinkSync('each-other-b.md', first);
+    symlinkSync('each-other-a.md', second);
+
+    expect(isPathInsideDirectory(directory, first)).toBe(true);
+  });
 });
