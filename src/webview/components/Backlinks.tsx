@@ -7,6 +7,7 @@ import { URI, Utils } from 'vscode-uri';
 import { Backlink } from '../../notebook';
 import PreviewContainer from '../containers/preview';
 import { t } from '../lib/i18n';
+import { lineFragment } from '../../lib/line-fragment';
 import { BacklinksOrderDirection, BacklinksOrderRecord } from '../lib/types';
 
 export default function Backlinks() {
@@ -171,7 +172,7 @@ export default function Backlinks() {
                       ...noteUri,
                       fragment:
                         typeof line === 'number'
-                          ? `L${line}`
+                          ? lineFragment(line)
                           : noteUri.fragment,
                     }).toString();
                     return (

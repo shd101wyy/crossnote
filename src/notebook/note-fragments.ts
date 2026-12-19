@@ -105,10 +105,21 @@ export function extractHeadings(
  *      HeadingIdGenerator so anchors like `#Setup` line up with how
  *      crossnote renders headings without explicit IDs.
  *
- * Returns -1 if no match.
+ * A heading written as it reads and not as its id — `[[note#Setup guide]]`
+ * for the anchor `setup-guide` — is looked for once more by its id. Returns
+ * -1 if no match.
  */
 export function findFragmentTargetLine(text: string, fragment: string): number {
   if (!fragment) return -1;
+  const line = findLine(text, fragment);
+  if (line >= 0 || fragment.startsWith('^')) {
+    return line;
+  }
+  const id = new HeadingIdGenerator().generateId(fragment);
+  return id && id !== fragment ? findLine(text, id) : line;
+}
+
+function findLine(text: string, fragment: string): number {
   const lines = text.split('\n');
 
   const blockMatch = fragment.match(/\^([a-zA-Z0-9_-]+)$/);

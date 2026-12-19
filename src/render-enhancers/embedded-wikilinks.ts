@@ -8,8 +8,11 @@ import {
 } from '../lib/paths';
 import { Notebook } from '../notebook';
 import { findFragmentTargetLine } from '../notebook/note-fragments';
-import HeadingIdGenerator from '../markdown-engine/heading-id-generator';
-import { importFileKey, importRefusal } from '../markdown-engine/transformer';
+import {
+  importFileKey,
+  importRefusal,
+  selfEmbedRefusal,
+} from '../markdown-engine/transformer';
 
 /**
  * File extensions where reading the file as a UTF-8 string and
@@ -58,6 +61,20 @@ const BINARY_EMBED_EXTENSIONS = new Set([
 
 const IMAGE_EMBED_RE = /^\.(apng|avif|gif|jpeg|jpg|png|svg|bmp|webp|emf)$/;
 
+/**
+ * An attribute of an embed, as the transformer wrote it. A note can write
+ * the element itself, with a value that is not percent-encoded: that is
+ * taken as it is, and the embed fails to find its file — instead of the
+ * rendering of the whole note failing.
+ */
+function embedAttribute(value: string | undefined): string {
+  try {
+    return decodeURIComponent(value ?? '');
+  } catch {
+    return value ?? '';
+  }
+}
+
 export default async function enhance(
   $: CheerioAPI,
   notebook: Notebook,
@@ -79,16 +96,23 @@ export default async function enhance(
     const attribs = (el as Element).attribs;
     if (!attribs) return;
 
-    const embedPath = decodeURIComponent(
-      attribs['data-wikilink-embed-path'] || '',
-    );
-    const embedText = decodeURIComponent(
-      attribs['data-wikilink-embed-text'] || '',
-    );
-    const blockRef = decodeURIComponent(
-      attribs['data-wikilink-embed-block-ref'] || '',
-    );
-    if (!embedPath) return;
+    const embedPath = embedAttribute(attribs['data-wikilink-embed-path']);
+    const embedText = embedAttribute(attribs['data-wikilink-embed-text']);
+    const blockRef = embedAttribute(attribs['data-wikilink-embed-block-ref']);
+    // `![[#heading]]` and `![[^block-id]]` name no file: a part of the note
+    // they stand in is not embedded.
+    if (!embedPath) {
+      const target =
+        blockRef && !embedText.includes(`^${blockRef}`)
+          ? `${embedText}^${blockRef}`
+          : embedText;
+      $(el).replaceWith(
+        `<div class="wikilink-embed-content wikilink-embed-error">${escape(
+          selfEmbedRefusal(target),
+        )}</div>`,
+      );
+      return;
+    }
 
     asyncFunctions.push(
       resolveEmbed(
@@ -207,14 +231,7 @@ async function resolveEmbed(
 
       if (fragment) {
         const lines = markdownContent.split('\n');
-        let lineIdx = findFragmentTargetLine(markdownContent, fragment);
-        if (lineIdx < 0 && !fragment.startsWith('^')) {
-          // Obsidian-style anchor (raw heading text, often capitalised).
-          // Retry against the slugified form so `#Colours` matches a
-          // heading whose generated slug is `colours`.
-          const slug = new HeadingIdGenerator().generateId(fragment);
-          lineIdx = findFragmentTargetLine(markdownContent, slug);
-        }
+        const lineIdx = findFragmentTargetLine(markdownContent, fragment);
         if (lineIdx >= 0) {
           if (fragment.startsWith('^')) {
             // Block: paragraph (contiguous non-blank lines) containing

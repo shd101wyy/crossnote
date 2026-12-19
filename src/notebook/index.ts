@@ -1045,6 +1045,11 @@ export class Notebook {
           if (ext && !this.config.markdownFileExtensions.includes(ext)) {
             continue;
           }
+          // A link to the note it is written in (`[[#heading]]`) names no
+          // other note: no edge in the graph, no entry in the backlinks.
+          if (!fileLink) {
+            continue;
+          }
 
           // Resolve to a notebook-relative file path (the index key)
           // and reattach the fragment for the URL embedded in the
@@ -1921,6 +1926,12 @@ export class Notebook {
       link = link.slice(0, blockRefIndex);
     }
 
+    // `[[#heading]]` and `[[^block-id]]` name no file: they lead to the note
+    // they are written in.
+    if (!link) {
+      return { link: '', text, hash, blockRef };
+    }
+
     // transform file name if needed
     const parsed = path.parse(link);
     let fileName = parsed.name;
@@ -1962,10 +1973,17 @@ export class Notebook {
    * @param link — the file portion of the link (after
    *   processWikilink, without fragment/hash/block-id)
    * @param currentNoteFilePath — the notebook-relative path of the
-   *   note containing this link
+   *   note containing this link. A link that names no file (`[[#heading]]`)
+   *   resolves to it as it is given — empty when no note is being rendered,
+   *   the link then has a bare fragment.
    * @returns notebook-root-relative file path
    */
   public resolveWikilink(link: string, currentNoteFilePath: string): string {
+    // A wikilink that names no file (`[[#heading]]`) leads to the note it is
+    // written in.
+    if (!link) {
+      return currentNoteFilePath;
+    }
     if (!path.extname(link)) {
       link = link + this.config.wikiLinkTargetFileExtension;
     }

@@ -195,6 +195,15 @@ export function importRefusal(
   return null;
 }
 
+/**
+ * Why `![[#heading]]` and `![[^block-id]]` are not embedded: they name no
+ * file, and a part of the note they stand in is not embedded. `target` is
+ * what the link names.
+ */
+export function selfEmbedRefusal(target: string): string {
+  return `A part of the note it is written in is not embedded: "![[${target}]]" names no file`;
+}
+
 const fileExtensionToLanguageMap = {
   vhd: 'vhdl',
   erl: 'erlang',
@@ -1440,6 +1449,11 @@ export async function transformMarkdown(
           try {
             // Throws into the `catch` below, which writes the error where the
             // import stands — before anything is read.
+            // `![[#heading]]` names no file: a part of the note it stands in
+            // is not embedded.
+            if (wikilinkImportMatch && !filePath) {
+              throw new Error(selfEmbedRefusal(wikilinkImportMatch[2]));
+            }
             if (outsideNotebook) {
               throw new Error(
                 untrustedNotebookRefusal('Not imported', filePath),
@@ -1774,8 +1788,10 @@ export async function transformMarkdown(
               ? ` data-wikilink-embed-block-ref="${encodeURIComponent(blockRef.slice(1))}"`
               : '';
 
-            // Markdown and other files: create wikilink-embed placeholder
-            return `<wikilink-embed class="wikilink-embed" data-wikilink-embed-path="${encodeURIComponent(embedLink)}" data-wikilink-embed-text="${encodeURIComponent(text)}"${blockRefAttr}></wikilink-embed>`;
+            // Markdown and other files: create wikilink-embed placeholder.
+            // An embed that names no file is refused by the enhancer with
+            // what it says as written, an alias included.
+            return `<wikilink-embed class="wikilink-embed" data-wikilink-embed-path="${encodeURIComponent(embedLink)}" data-wikilink-embed-text="${encodeURIComponent(link ? text : content)}"${blockRefAttr}></wikilink-embed>`;
           },
         );
         i = end + 1;
