@@ -4,6 +4,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+### Features
+
+- **A task checkbox anywhere in a line, `enableTaskCheckboxSyntax`** — `[ ]`, `[x]` and `[X]` were checkboxes at the start of a list item only; the VS Code extension made them anywhere by rewriting the note in front of the parser. With the option on (it is off by default) the parser makes them anywhere in prose, and a click hands a host the line and the column of the marker (`data-source-line`, `data-checkbox-offset`; `toggleTaskCheckboxLine` is exported). Exports show the checkboxes; `markdown-yo` and pandoc do not get the feature ([#717](https://github.com/shd101wyy/crossnote/pull/717) by @shd101wyy).
+
 ### Improvements
 
 - **Tables are diffed by rows in the inline diff preview** — `diffRenderedHtml` treated every `<table>` as one block, so the edit of one cell showed the whole table twice. A table at the top level of a note whose columns did not change is diffed row by row now, and two rows of it whose first cells are the same and not empty, and at least half of whose cells are equal, are diffed cell by cell. A table of more than 300 rows or 10,000 cells (its header row included), one with merged cells or an unusual structure, and one inside a list item or a quote is diffed as one block, as before ([#712](https://github.com/shd101wyy/crossnote/pull/712) by @tallavi).
@@ -15,9 +19,9 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 - **A backlink lands on its paragraph** — the Backlinks panel wrote `#L<n>` with a zero-based line, and a click landed one line above it. `lineFragment` and `parseLineFragment` are exported, so that a host writes and reads the line the same way ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
 - **A note that writes the element of an embed itself renders** — a `<wikilink-embed>` whose value is not percent-encoded made the decoding of it throw, and the rendering of the whole note failed; the value is taken as it is now, and the embed says that its file is not found ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
 - **An unclosed `\[` or `$$` at the start of a line is prose** — a line starting with a block delimiter was taken for the start of display math and every line after it was passed over as written when no closer followed, so block ids, embeds and imports in the rest of the note were not processed. A block is seen where a closer follows, as the parser reads one ([#716](https://github.com/shd101wyy/crossnote/pull/716) by @shd101wyy).
-
 - **An inline formula with a space before its closing `$` renders again** — `$a $` stayed text while `$ a$` and `$ x $` were formulas, since the currency dollar signs were kept out of inline math (#545). A space before the closing `$` leaves a pair as text when what is between are words, as in `$HOME or $PATH`, or when a word follows that `$`, as in `$HOME $PATH`; otherwise a formula of one word or with TeX in it (`$x $`, `$a + b $`) renders ([#714](https://github.com/shd101wyy/crossnote/pull/714) by @shd101wyy; Reported by @MZMTab in [vscode-mpe#2534](https://github.com/shd101wyy/vscode-markdown-preview-enhanced/issues/2534)).
 - **`crossnote serve` closes at once** — on Node 18 the server waited five seconds for a connection a browser keeps alive to time out on its own before it stopped; the connections are ended when it closes ([#720](https://github.com/shd101wyy/crossnote/pull/720) by @shd101wyy).
+- **The line of a block after a line that ends with a lone `\r` is right** — the transformer did not count a lone `\r` as a line break, as the parser and VS Code do, so every `data-source-line` after one was one too small ([#717](https://github.com/shd101wyy/crossnote/pull/717) by @shd101wyy).
 
 ### Changes
 

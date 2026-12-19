@@ -1,6 +1,6 @@
 # Checkboxes anywhere in a line — `enableTaskCheckboxSyntax`
 
-Status: **implemented** (crossnote PR open; the extension's half follows a release)
+Status: **implemented** (crossnote PR #717; the extension's half follows a release)
 
 ## Goal
 
@@ -132,9 +132,9 @@ html_inline, entity`. A rule registered after `image` is reached only after
 
 1. The option, the rule, the attributes, and tests on the shapes above — done.
 2. The renderer, the classes, the style, the list pass — done.
-3. The click in the webview — done; verified in a real VS Code with the
-   extension's half.
-4. The changelog — written when the PR is open.
+3. The click in the webview — done; to be tried in a real VS Code with the
+   extension's half, in the PR of the extension.
+4. The changelog — written in #717.
 5. In the extension: the setting turned on, the scan and its script deleted,
    `toggleTaskCheckboxLine` and `parseLineFragment` imported — after a release
    of crossnote.
