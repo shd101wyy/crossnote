@@ -91,7 +91,12 @@ describe('the MathJax of a page', () => {
       });
       expect(mathJaxConfig['tex']).not.toHaveProperty('ignoreHtmlClass');
       // The delimiters are the configuration's, as before.
-      expect(mathJaxConfig['tex']).toMatchObject({ inlineMath: [['$', '$']] });
+      expect(mathJaxConfig['tex']).toMatchObject({
+        inlineMath: [
+          ['$', '$'],
+          ['\\(', '\\)'],
+        ],
+      });
     }
   });
 

@@ -29,9 +29,10 @@ describe('a plugin that reads `md.utils.assign`', () => {
         undefined,
       );
       expect(notebook.renderMarkdown('a :smile: b\n')).toBe('<p>a 😄 b</p>\n');
-      // The embed plugin ran with its options merged: a video is embedded.
+      // The embed plugin ran with its options merged: a video is embedded,
+      // with the default size.
       expect(notebook.renderMarkdown('![](video.mp4)\n').trim()).toMatch(
-        /^<p><video controls preload="metadata">/,
+        /^<p><video controls preload="metadata" width="320" height="240">/,
       );
     } finally {
       fs.rmSync(notebookPath, { recursive: true, force: true });
