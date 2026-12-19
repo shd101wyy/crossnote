@@ -982,6 +982,9 @@ export async function startServeServer(
     close: async () => {
       watchers.forEach((watcher) => watcher.close());
       sse.dispose();
+      // On Node 18 `close` waits for a connection a browser keeps alive until
+      // it times out on its own, five seconds: the connections are ended here.
+      server.closeAllConnections?.();
       await new Promise<void>((resolve, reject) =>
         server.close((error) => (error ? reject(error) : resolve())),
       );

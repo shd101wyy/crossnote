@@ -1142,3 +1142,36 @@ describe('crossnote serve in a directory that is trusted', () => {
     expect(await file.text()).toBe('LINKED PNG');
   });
 });
+
+// Node 18's `server.close` waits for a connection a browser keeps alive until
+// it times out on its own: closing took five seconds, and a test suite that
+// closes a server in a hook of five seconds failed now and then.
+describe('the server closing', () => {
+  let workspace: string;
+  let server: ServeServer;
+
+  beforeAll(async () => {
+    workspace = mkdirSync('crossnote-serve-closing');
+    fs.writeFileSync(path.join(workspace, 'note.md'), '# Note\n');
+    const buildDirectory = mkdirSync('crossnote-serve-closing-build');
+    writeFakeBuildDirectory(buildDirectory);
+    server = await startServeServer({
+      directories: [workspace],
+      port: 0,
+      crossnoteBuildDirectory: buildDirectory,
+      globalConfigDirectory: path.join(
+        mkdirSync('crossnote-serve-closing-global'),
+        'crossnote',
+      ),
+    });
+  });
+
+  test('ends at once the connections a browser keeps alive', async () => {
+    const response = await fetch(`${server.url}/files/note.md`);
+    expect(await response.text()).toContain('# Note');
+
+    const started = Date.now();
+    await server.close();
+    expect(Date.now() - started).toBeLessThan(3000);
+  }, 15000);
+});
