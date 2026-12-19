@@ -2045,17 +2045,15 @@ const PreviewContainer = createContainer(() => {
     if (!previewElement.current) {
       return;
     }
-    // Every checkbox that names a line of this note — in a list item, or
-    // anywhere else (`enableTaskCheckboxSyntax`). An imported file has no
-    // line to name.
+    // Every checkbox of the page. The one that leads its item takes the place
+    // of its bullet; one in the middle of the item (`enableTaskCheckboxSyntax`)
+    // leaves the bullet where it is. An export is marked the same way by the
+    // engine.
     const checkboxes =
       previewElement.current.querySelectorAll<HTMLInputElement>(
-        'input.task-list-item-checkbox[data-source-line]',
+        'input.task-list-item-checkbox',
       );
     checkboxes.forEach((checkbox) => {
-      // The checkbox that leads its item takes the place of its bullet; one
-      // in the middle of the item (`enableTaskCheckboxSyntax`) leaves the
-      // bullet where it is. An export is marked the same way by the engine.
       let li = checkbox.parentElement;
       if (li && li.tagName !== 'LI') {
         li = li.parentElement;
@@ -2071,6 +2069,11 @@ const PreviewContainer = createContainer(() => {
         }
       }
 
+      // A checkbox that names no line of this note is not clicked: one of a
+      // list that was imported, which names no file to edit.
+      if (getDataSourceLine(checkbox) === null) {
+        return;
+      }
       // The wiki is a read-only snapshot, a translation is not the text of the
       // note, and an embedded note names the lines of its own file: there is
       // no line of this note to edit, so clicks are inert (CSS also disables

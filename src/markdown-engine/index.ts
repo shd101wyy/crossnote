@@ -423,6 +423,16 @@ function firstShown($element: Cheerio<AnyNode>): AnyNode | undefined {
     .first()[0];
 }
 
+/**
+ * A checkbox in the middle of a list item (`enableTaskCheckboxSyntax`) sits
+ * in the text: the themes pull every checkbox into the place of the bullet.
+ * The preview has the same rule in `styles/preview.less`.
+ */
+const CHECKBOX_IN_TEXT_STYLE = `html body input.task-list-item-checkbox:not(.task-list-item-leading) {
+  margin: 0 0.25em 0.15em 0.05em;
+  vertical-align: middle;
+}`;
+
 export class MarkdownEngine {
   /**
    * markdown file absolute path
@@ -1817,7 +1827,8 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     // it — the first thing in the item, its own or in its first paragraph.
     // A checkbox in the middle of an item (`enableTaskCheckboxSyntax`) is
     // left to the text, and so is the bullet.
-    if (html.indexOf('task-list-item-checkbox') >= 0) {
+    const hasCheckboxes = html.indexOf('task-list-item-checkbox') >= 0;
+    if (hasCheckboxes) {
       const $ = cheerio.load('<div>' + html + '</div>');
       $('.task-list-item-checkbox').each((index: number, elem: Element) => {
         const $elem = $(elem);
@@ -1850,6 +1861,9 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       return '';
     });
     styles = imports + styles;
+    if (hasCheckboxes) {
+      styles += '\n' + CHECKBOX_IN_TEXT_STYLE;
+    }
 
     html = `
   <!DOCTYPE html>

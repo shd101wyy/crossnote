@@ -2,21 +2,26 @@
  * `[ ]`, `[x]` and `[X]` anywhere in a line are task checkboxes when
  * `enableTaskCheckboxSyntax` is on: in prose, in a table cell, after the
  * bullet of a quoted list item. The parser says where a marker is not one —
- * code, a formula, a link, the alt text of an image. The task lists of GFM
- * are made by the transformer as before.
+ * code, a formula, a link, the text of a link, the alt text of an image, the
+ * value of an attribute. The task lists of GFM are made by the transformer as
+ * before.
  */
 
 import type { MarkdownIt, StateCore, Token } from 'markdown-it';
 import type { ExtendedMarkdownItOptions, Notebook } from '../notebook';
 
 const MARKER = /^\[[ xX]\]/;
-const CODE_ELEMENT = /^<\/?(code|pre)(?=[\s/>])/i;
+/** An element whose text a browser takes as it is written, not as markup. */
+const RAW_TEXT_ELEMENT =
+  /^<\/?(code|pre|script|style|textarea|title)(?=[\s/>])/i;
+/** What a marker is glued to in a word, a path or an address: it is theirs. */
+const GLUED = /[A-Za-z0-9_/]/;
 
 /** The tokens of an inline content, read as far as the last marker found them. */
 interface OpenElements {
   read: number;
-  code: number;
-  pre: number;
+  /** How many of each element are open. */
+  open: Record<string, number>;
 }
 
 /**
@@ -57,6 +62,8 @@ function contentEndsAt(
     let code = line.charCodeAt(i);
     if (
       code === 0x5c /* '\' */ &&
+      // One that the content has too (`\\`) is a character of the text.
+      content.charCodeAt(j) !== 0x5c &&
       line.charCodeAt(i + 1) === content.charCodeAt(j)
     ) {
       i += 1;
@@ -120,15 +127,102 @@ function linesBefore(value: unknown): number {
 }
 
 /** A checkbox back to the text it is written as. */
+function toText(token: Token): void {
+  token.type = 'text';
+  token.tag = '';
+  token.attrs = null;
+  token.meta = null;
+}
+
+/** The alt text of an image as it is written. */
 function asText(tokens: Token[]): void {
   for (const token of tokens) {
     if (token.type === 'image' && token.children) {
       asText(token.children);
     } else if (token.type === 'task_checkbox') {
-      token.type = 'text';
-      token.tag = '';
-      token.attrs = null;
-      token.meta = null;
+      toText(token);
+    }
+  }
+}
+
+/** Whether a child is text, or a checkbox that can be text again. */
+function isText(child: Token | undefined): boolean {
+  return child?.type === 'text' || child?.type === 'task_checkbox';
+}
+
+/**
+ * The children from `from` to `to` as one text token, a checkbox as the
+ * marker it is written as.
+ */
+function joinAsText(children: Token[], from: number, to: number): void {
+  const first = children[from];
+  for (let j = from + 1; j <= to; j += 1) {
+    if (children[j].type === 'task_checkbox') {
+      toText(children[j]);
+    }
+    first.content += children[j].content;
+  }
+  children.splice(from + 1, to - from);
+}
+
+/** The child of the run from `from` in which the character at `offset` of the run's text stands. */
+function childAt(children: Token[], from: number, offset: number): number {
+  let read = 0;
+  for (let j = from; isText(children[j]); j += 1) {
+    if (offset < read + children[j].content.length) {
+      return j;
+    }
+    read += children[j].content.length;
+  }
+  return -1;
+}
+
+/**
+ * The `{…}` of attributes after a heading, a link or an image is read by
+ * `curly_bracket_attributes` from text tokens. A marker in it is the value of
+ * an attribute: such checkboxes are turned back into their marker and joined
+ * to the text of the block. After a heading the block ends the heading's
+ * text (`trailing`); after a link or an image it opens the text that follows.
+ */
+function uncheckInAttributes(children: Token[], trailing: boolean): void {
+  if (trailing) {
+    // The run of text at the end of the heading.
+    let from = children.length;
+    while (from > 0 && isText(children[from - 1])) {
+      from -= 1;
+    }
+    const text = children
+      .slice(from)
+      .map((child) => child.content)
+      .join('');
+    const match = text.match(/\{([^}]+)\}\s*$/);
+    if (!match) {
+      return;
+    }
+    const at = childAt(children, from, text.length - match[0].length);
+    if (at >= 0 && children[at].type === 'text') {
+      joinAsText(children, at, children.length - 1);
+    }
+    return;
+  }
+  for (let j = 1; j < children.length; j += 1) {
+    const child = children[j];
+    const before = children[j - 1];
+    if (
+      child.type !== 'text' ||
+      !child.content.startsWith('{') ||
+      (before.type !== 'link_close' && before.type !== 'image')
+    ) {
+      continue;
+    }
+    let text = '';
+    let end = j;
+    for (; isText(children[end]); end += 1) {
+      text += children[end].content;
+      if (/^\{[^}]+\}/.test(text)) {
+        joinAsText(children, j, end);
+        break;
+      }
     }
   }
 }
@@ -137,35 +231,44 @@ export default (md: MarkdownIt, notebook: Notebook) => {
   const openElements = new WeakMap<Token[], OpenElements>();
 
   /**
-   * Whether the marker stands inside a `<code>` or `<pre>` element that is
-   * still open: its text is shown as written. The tokens pushed so far are
-   * read once, so a paragraph of markers costs what the paragraph costs.
+   * Whether the marker stands inside an element whose text is shown as
+   * written — `<code>`, `<pre>`, `<style>`… — that is still open. The tokens
+   * pushed so far are read once, so a paragraph of markers costs what the
+   * paragraph costs.
    */
-  const inOpenCodeElement = (tokens: Token[]): boolean => {
-    let open = openElements.get(tokens);
-    if (!open) {
-      open = { read: 0, code: 0, pre: 0 };
-      openElements.set(tokens, open);
+  const inOpenRawTextElement = (tokens: Token[]): boolean => {
+    let counted = openElements.get(tokens);
+    if (!counted) {
+      counted = { read: 0, open: Object.create(null) };
+      openElements.set(tokens, counted);
     }
-    for (; open.read < tokens.length; open.read += 1) {
-      const token = tokens[open.read];
+    const { open } = counted;
+    for (; counted.read < tokens.length; counted.read += 1) {
+      const token = tokens[counted.read];
       if (token.type !== 'html_inline') {
         continue;
       }
-      const element = CODE_ELEMENT.exec(token.content);
+      const element = RAW_TEXT_ELEMENT.exec(token.content);
       if (!element) {
         continue;
       }
-      const name = element[1].toLowerCase() as 'code' | 'pre';
+      const name = element[1].toLowerCase();
       open[name] =
-        token.content[1] === '/' ? Math.max(open[name] - 1, 0) : open[name] + 1;
+        token.content[1] === '/'
+          ? Math.max((open[name] ?? 0) - 1, 0)
+          : (open[name] ?? 0) + 1;
     }
-    return open.code > 0 || open.pre > 0;
+    return Object.values(open).some((count) => count > 0);
   };
 
   md.inline.ruler.after('image', 'task_checkbox', (state, silent) => {
+    // Another rule scanning the text — the label of a link — reads a marker
+    // as the brackets it is written with, and the text of a link is text:
+    // `[a [ ] b](c.md)` is a link, as it is with the option off.
     if (
       !notebook.config.enableTaskCheckboxSyntax ||
+      silent ||
+      state.linkLevel > 0 ||
       state.src.charCodeAt(state.pos) !== 0x5b /* '[' */
     ) {
       return false;
@@ -185,16 +288,15 @@ export default (md: MarkdownIt, notebook: Notebook) => {
       prev === '!' ||
       prev === '[' ||
       prev === ']' ||
-      inOpenCodeElement(state.tokens)
+      GLUED.test(prev) ||
+      inOpenRawTextElement(state.tokens)
     ) {
       return false;
     }
 
-    if (!silent) {
-      const token = state.push('task_checkbox', 'input', 0);
-      token.content = marker;
-      token.meta = { offset: state.pos };
-    }
+    const token = state.push('task_checkbox', 'input', 0);
+    token.content = marker;
+    token.meta = { offset: state.pos };
     state.pos += 3;
     return true;
   });
@@ -240,7 +342,8 @@ export default (md: MarkdownIt, notebook: Notebook) => {
     let row: number | null = null; // the line of the table row being read
     let after = 0; // where in it the cell before ended
 
-    for (const token of state.tokens) {
+    for (let i = 0; i < state.tokens.length; i += 1) {
+      const token = state.tokens[i];
       if (token.type === 'tr_open' && token.map) {
         row = token.map[0];
         after = 0;
@@ -249,6 +352,10 @@ export default (md: MarkdownIt, notebook: Notebook) => {
         continue;
       }
       const { children } = token;
+      uncheckInAttributes(
+        children,
+        i > 0 && state.tokens[i - 1].type === 'heading_open',
+      );
       for (const child of children) {
         // The alt text of an image is parsed in a state of its own.
         if (child.type === 'image' && child.children) {

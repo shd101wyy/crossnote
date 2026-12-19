@@ -198,18 +198,25 @@ describe('a task checkbox anywhere in a line', () => {
         '[ ][x]\n',
         [[1, 0, false]],
       ],
-      // markdown-it takes a bracket in the text of a link for the end of a
-      // text that is no link, so what follows is prose.
+      ['after an escaped backslash', 'a \\\\ b [ ] c\n', [[1, 7, false]]],
+      ['before an escaped backslash', '[ ] a \\\\ b\n', [[1, 0, false]]],
       [
-        'in the text of what was meant to be a link',
-        '[a [ ] b](a.md)',
-        [[1, 3, false]],
+        'in a cell after one with an escaped backslash',
+        '| x [ ] y \\\\ z | x [ ] |\n|---|---|\n',
+        [
+          [1, 4, false],
+          [1, 19, false],
+        ],
       ],
       [
-        'in the text of what was meant to be a reference link',
-        '[a [x] b][ref]\n\n[ref]: a.md',
-        [[1, 3, true]],
+        'in a cell before one with an escaped backslash',
+        '| [x] \\\\ | [x] |\n|---|---|\n',
+        [
+          [1, 2, true],
+          [1, 11, true],
+        ],
       ],
+      ['in brackets that are no link', '[a [x] b][nope]', [[1, 3, true]]],
       ['after an inline embed', '![[other]] [ ] task', [[1, 11, false]]],
       [
         'after a leading marker the transformer rewrote, twice',
@@ -357,7 +364,6 @@ describe('a task checkbox anywhere in a line', () => {
   });
 
   describe('the lines of the note the host gives', () => {
-    /** What the one checkbox of a note names, given these lines of it. */
     /** What the one checkbox of `markdown` names, given these lines of it. */
     const named = async (markdown: string, sourceLines: unknown) => {
       const html = notebook.renderMarkdown(markdown, {
@@ -388,6 +394,23 @@ describe('a task checkbox anywhere in a line', () => {
 
   describe('stays text where the parser reads something else', () => {
     test.each([
+      // A link is a link with the option on too: its text is the text of the
+      // link, marker included.
+      [
+        'the text of a link',
+        '[a [ ] b](a.md) and [a [x] b][ref]\n\n[ref]: a.md',
+      ],
+      [
+        'a marker right before the end of the text of a link',
+        '[see [x]](a.md)',
+      ],
+      [
+        'the value of an attribute',
+        '# H {title="[x]"}\n\n[t](a.md){title="[x]"}\n\n![i](a.png){title="[x]"}\n',
+      ],
+      ['the end of a bare address', 'www.example.com/[x]'],
+      ['the text of a style element', 'a <style>[ ]</style> b'],
+      ['the text of a textarea element', 'a <textarea>[ ]</textarea> b'],
       ['a code span', '`[ ]` and `[x]`'],
       ['a code span over a line break', 'a `[ ]\nb` and c'],
       ['an escaped bracket', '\\[ ] and \\[x]'],
@@ -410,9 +433,24 @@ describe('a task checkbox anywhere in a line', () => {
         .getNoteMarkdownEngine('note.md')
         .parseMD(markdown, OPTIONS);
       expect(html).not.toContain('task-list-item-checkbox');
-      // The alt text of an image is shown as written.
+      // Each is what it is with the option off.
       if (_name === 'the alt text of an image') {
         expect(html).toContain('alt="a [ ] b"');
+      } else if (_name === 'the text of a link') {
+        expect(html).toContain('>a [ ] b</a>');
+        expect(html).toContain('>a [x] b</a>');
+      } else if (
+        _name === 'a marker right before the end of the text of a link'
+      ) {
+        expect(html).toContain('>see [x]</a>');
+      } else if (_name === 'the value of an attribute') {
+        expect(html.match(/title="\[x\]"/g)).toHaveLength(3);
+      } else if (_name === 'the end of a bare address') {
+        expect(html).toContain('>www.example.com/[x]</a>');
+      } else if (_name === 'the text of a style element') {
+        expect(html).toContain('<style>[ ]</style>');
+      } else if (_name === 'the text of a textarea element') {
+        expect(html).toContain('<textarea>[ ]</textarea>');
       }
     });
 
@@ -469,7 +507,72 @@ describe('a task checkbox anywhere in a line', () => {
         .get();
       // The loose items' checkboxes lead inside their paragraph.
       expect(leading).toEqual(['done', 'task', 'first', 'second']);
+      // A checkbox in the middle of an item is left to the text: the page
+      // has the style that keeps the themes from pulling it into the place of
+      // the bullet.
+      expect(html).toContain(
+        'input.task-list-item-checkbox:not(.task-list-item-leading)',
+      );
     });
+
+    test('a page without a checkbox has no style for one', async () => {
+      const engine = notebook.getNoteMarkdownEngine('note.md');
+      const html = await engine.generateHTMLTemplateForExport(
+        '<p>text</p>',
+        {},
+        {
+          isForPrint: false,
+          isForPrince: false,
+          offline: false,
+          embedLocalImages: false,
+        },
+      );
+      expect(html).not.toContain('task-list-item-checkbox');
+    });
+
+    test('a list that was imported is marked the same way, though it names no line', async () => {
+      const engine = notebook.getNoteMarkdownEngine('note.md');
+      // An imported file is rendered without a source map: no line to name.
+      const { html: body } = await engine.parseMD(
+        '@import "part.md"\n',
+        OPTIONS,
+      );
+      const shown = load(body);
+      expect(shown('li input.task-list-item-checkbox')).toHaveLength(1);
+      expect(
+        shown('input.task-list-item-checkbox').attr('data-source-line'),
+      ).toBeUndefined();
+      expect(shown('li.task-list-item')).toHaveLength(0);
+
+      const html = await engine.generateHTMLTemplateForExport(
+        body,
+        {},
+        {
+          isForPrint: false,
+          isForPrince: false,
+          offline: false,
+          embedLocalImages: false,
+        },
+      );
+      const exported = load(html);
+      expect(
+        exported('li.task-list-item input.task-list-item-leading'),
+      ).toHaveLength(1);
+    });
+  });
+
+  // The section of the footnotes is made after the lines of the note are
+  // read: a checkbox of an inline footnote is shown, not clicked.
+  test('a checkbox in an inline footnote names no line', async () => {
+    expect(await located('Text ^[fn [ ] here]\n')).toEqual([]);
+    const { html } = await notebook
+      .getNoteMarkdownEngine('note.md')
+      .parseMD('Text ^[fn [ ] here]\n', OPTIONS);
+    const $ = load(html);
+    expect($('.footnotes input.task-list-item-checkbox')).toHaveLength(1);
+    expect(
+      $('.footnotes input.task-list-item-checkbox').attr('data-source-line'),
+    ).toBeUndefined();
   });
 
   describe('the option', () => {

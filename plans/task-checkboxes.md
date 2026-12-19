@@ -162,3 +162,34 @@ Left as it was: the `data-source-line` of a block token (a heading, a
 paragraph) is still off by the lines of a front matter shown as code — it
 was so before, and markdown-it 15 gives its renderer no environment to
 know them by; its own change.
+
+The correctness review of the first head found four ways the option changed
+what a note rendered with it off, and two ways the page and the export
+disagreed — each fixed with a test:
+
+1. A link whose text holds a marker was no link any more: the rule consumed
+   the marker while markdown-it scanned the label of the link. The rule
+   passes in a scan (`silent`) and inside the text of a link
+   (`state.linkLevel`), so `[a [ ] b](c.md)` is what it is with the option
+   off.
+2. An escaped backslash (`\\`) before a marker made the rule lose the line:
+   a backslash the line has is stepped over only where the content does not
+   have it.
+3. A marker in the `{…}` of attributes (`{title="[x]"}`) was a checkbox in
+   the attribute's value. It is turned back into text where the attribute
+   block is, before `curly_bracket_attributes` reads it.
+4. A marker at the end of a bare address (`www.example.com/[x]`) cut the
+   address, and one in the raw text of `<style>` or `<textarea>` became
+   markup. A marker glued to a word character or a slash is theirs, and the
+   raw-text elements are read as written, as `<code>` and `<pre>` were.
+5. A task list that was imported kept its bullet in the preview (the page
+   pass only looked at checkboxes that name a line) and lost it in the
+   export. Every checkbox is marked in the preview again; only one that
+   names a line is clicked.
+6. An export had no style for a checkbox in the middle of an item: the
+   themes pulled it into the place of the bullet. The export page has the
+   rule the preview has (`styles/preview.less`).
+
+Shown and not clicked, by design: a checkbox of an inline footnote
+(`^[fn [ ] here]`) — the section of the footnotes is made after the lines of
+the note are read.
