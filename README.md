@@ -138,7 +138,9 @@ Options: `--port <n>` (default 3000, auto-increments when busy), `--host`
 settings.json, auto-detected otherwise), and `--untrusted` for a directory
 you have not vouched for — a clone you have just made: its own `.crossnote`
 is not read, and a file of a note that is outside the directory is refused,
-as in a workspace the VS Code extension opens in Restricted Mode.
+as in a workspace the VS Code extension opens in Restricted Mode. An export
+you ask for is your own decision and is not held back: it runs as asked and
+writes where the note names, as in the extension.
 
 The server is built for local use: it binds to `127.0.0.1` by default and
 only accepts requests whose `Host`/`Origin` name the server itself, so

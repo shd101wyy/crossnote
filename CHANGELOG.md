@@ -24,7 +24,7 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ### Security
 
-- **The wiki export and the server refuse what a notebook that is not trusted refuses** — `buildWiki`, `crossnote serve` and `crossnote build-wiki` read the directory's own `.crossnote` and followed a note to a file outside the directory with no notion of trust, so the wiki the VS Code extension built from a workspace in Restricted Mode showed what its preview refused. They take a `trusted` option now, and the commands a `--untrusted` flag: while it is false the directory's `.crossnote` is not read and a file of a note from outside the directory is refused, as in the preview — an image the wiki embeds and a file the server gives, through a link inside the directory to one outside it too ([#713](https://github.com/shd101wyy/crossnote/pull/713) by @shd101wyy).
+- **The wiki export and the server refuse what a notebook that is not trusted refuses** — `buildWiki`, `crossnote serve` and `crossnote build-wiki` read the directory's own `.crossnote` and followed a note to a file outside the directory with no notion of trust, so the wiki the VS Code extension built from a workspace in Restricted Mode showed what its preview refused. They take a `trusted` option now, and the commands a `--untrusted` flag: while it is false the directory's `.crossnote` is not read and a file of a note from outside the directory is refused, as in the preview — an image the wiki embeds, a file the server gives and a file it writes, through a link inside the directory to one outside it too, a link to a file that is not there yet included ([#713](https://github.com/shd101wyy/crossnote/pull/713) by @shd101wyy).
 
 ## [0.9.50] - 2026-12-18
 
