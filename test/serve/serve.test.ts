@@ -952,6 +952,7 @@ describe('crossnote serve style.less url() mapping', () => {
 
 describe('crossnote serve in a directory that is not trusted', () => {
   let workspace: string;
+  let outside: string;
   let server: ServeServer;
 
   beforeAll(async () => {
@@ -963,7 +964,7 @@ describe('crossnote serve in a directory that is not trusted', () => {
       path.join(workspace, '.crossnote', 'config.js'),
       '({ enableTypographer: true })',
     );
-    const outside = mkdirSync('crossnote-serve-outside');
+    outside = mkdirSync('crossnote-serve-outside');
     const outsideFile = path.join(outside, 'secret.txt');
     fs.writeFileSync(outsideFile, 'TOP SECRET outside the notebook');
     // And links inside the directory to files outside it.
@@ -1060,6 +1061,28 @@ describe('crossnote serve in a directory that is not trusted', () => {
     ).text();
     expect(preview).not.toContain('“quoted”');
     expect(preview).not.toContain('TOP SECRET');
+  });
+
+  test('writes no wiki through a link to a file that is not there yet', async () => {
+    const link = path.join(workspace, 'crossnote-wiki.html');
+    const target = path.join(outside, 'created-wiki.html');
+    fs.symlinkSync(target, link);
+    try {
+      const sseDone = waitForSSE(server, (m) => m.type === 'notification');
+      await postCommand(server, {
+        file: path.join(workspace, 'note.md'),
+        command: 'exportStandaloneWiki',
+        args: [],
+      });
+      const notification = (await sseDone).find(
+        (m) => m.type === 'notification',
+      );
+      expect(notification?.level).toBe('error');
+      expect(notification?.message).toContain('is outside');
+      expect(fs.existsSync(target)).toBe(false);
+    } finally {
+      fs.rmSync(link, { force: true });
+    }
   });
 
   test('exportStandaloneWiki keeps to the directory as well', async () => {

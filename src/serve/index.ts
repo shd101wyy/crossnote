@@ -6,7 +6,7 @@ import type * as vscode from 'vscode';
 import { SHA256 } from 'crypto-js';
 import { MarkdownEngineOutput, Notebook, utility } from '../index';
 import { jsonForScript } from '../lib/json-for-script';
-import { isPathInsideDirectory } from '../lib/paths';
+import { isPathInsideDirectory, untrustedNotebookRefusal } from '../lib/paths';
 import { NotebookConfig, WebviewConfig } from '../notebook';
 import { constructGraphView } from '../notebook/graph-view';
 import {
@@ -660,6 +660,15 @@ export async function startServeServer(
             trusted: options.trusted,
           });
           const outputFile = await nonConflictingWikiPath(rootDirectory);
+          // The file the server itself writes is judged as a file a note
+          // names is: a link in the directory to a file outside it, one that
+          // is not there yet included, gives no file to write. This throws
+          // into the `catch` below.
+          if (!withinRoot(rootDirectory, outputFile)) {
+            throw new Error(
+              untrustedNotebookRefusal('Not written', outputFile),
+            );
+          }
           await fs.promises.writeFile(outputFile, result.html, 'utf-8');
           const failureNote =
             result.failures.length > 0
