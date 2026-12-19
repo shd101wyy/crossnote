@@ -5,6 +5,7 @@ import * as path from 'path';
 import { fileURLToPath } from 'url';
 
 import {
+  assertExportMayWrite,
   isOutsideUntrustedNotebook,
   untrustedNotebookRefusal,
 } from '../lib/paths';
@@ -393,6 +394,7 @@ async function loadFile(
     const svgMarkdown = await PDF.toSVGMarkdown(localFilePath, {
       markdownDirectoryPath: fileDirectoryPath,
       svgDirectoryPath: imageDirectoryPath,
+      mayWrite: (file) => assertExportMayWrite(notebook, file),
     });
     return svgMarkdown;
   } else if (filePath.match(/^https?:\/\//)) {

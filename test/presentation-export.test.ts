@@ -340,4 +340,46 @@ describe('presentation HTML export (reveal.js)', () => {
     );
     expect(fs.existsSync(path.join(outside, 'notes.js'))).toBe(false);
   });
+
+  test('refuses a link to a directory that is not there yet before it makes one', async () => {
+    // `existsSync` follows the link, and `mkdirSync` on it fails with an
+    // error of its own: the refusal comes first.
+    const notebookPath = mkdirSync({
+      prefix: 'xnote-presentation-dangling-',
+    });
+    const outside = mkdirSync({ prefix: 'xnote-presentation-dangling-out-' });
+    fs.symlinkSync(
+      path.join(outside, 'not-yet'),
+      path.join(notebookPath, 'revealjs_deps'),
+    );
+    fs.writeFileSync(
+      path.join(notebookPath, 'deck.md'),
+      [
+        '---',
+        'presentation:',
+        '  theme: white.css',
+        '  enableSpeakerNotes: true',
+        '---',
+        '',
+        ...twoSlides,
+      ].join('\n'),
+    );
+    const notebook = await Notebook.init({
+      notebookPath,
+      trusted: false,
+      config: {
+        markdownParser: 'markdown-it',
+        markdownYoBinaryPath: '',
+        mathRenderingOption: 'KaTeX',
+      },
+    });
+    const engine = new MarkdownEngine({
+      notebook,
+      filePath: path.join(notebookPath, 'deck.md'),
+    });
+    await expect(engine.htmlExport({ offline: false })).rejects.toThrow(
+      'is outside this notebook, which is not trusted',
+    );
+    expect(fs.existsSync(path.join(outside, 'not-yet'))).toBe(false);
+  });
 });

@@ -4,7 +4,7 @@ import { compileLaTeX } from '../code-chunk/code-chunk';
 import { CodeChunkData } from '../code-chunk/code-chunk-data';
 import { parseBlockAttributes } from '../lib/block-attributes';
 import computeChecksum from '../lib/compute-checksum';
-import { isOutsideUntrustedNotebook } from '../lib/paths';
+import { assertExportMayWrite, isOutsideUntrustedNotebook } from '../lib/paths';
 import { Notebook } from '../notebook';
 import * as plantumlAPI from '../renderers/puml';
 import { renderPele } from '../renderers/pele';
@@ -169,10 +169,13 @@ export async function processGraphs(
   // not a filesystem-absolute path; otherwise it's relative to the image output
   // directory.
   function resolveOutputImagePath(name: string): string {
-    if (name.startsWith('/')) {
-      return path.resolve(projectDirectoryPath, '.' + name);
-    }
-    return path.resolve(imageDirectoryPath, name);
+    const imagePath = name.startsWith('/')
+      ? path.resolve(projectDirectoryPath, '.' + name)
+      : path.resolve(imageDirectoryPath, name);
+    // The file itself, not only its folder: a link inside the folder to a
+    // file outside the notebook would be written through.
+    assertExportMayWrite(notebook, imagePath);
+    return imagePath;
   }
 
   async function convertSVGToPNGFile(

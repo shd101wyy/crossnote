@@ -92,3 +92,17 @@ export function assertExportMayWrite(
     throw new Error(untrustedNotebookRefusal('Not exported', absolutePath));
   }
 }
+
+/**
+ * A directory an export of a note is about to fill, judged by a file it
+ * would write in it: the directory of the notebook itself is allowed, as an
+ * image folder may be its root.
+ */
+export function assertExportMayFill(
+  notebook: NotebookTrust,
+  directoryPath: string,
+): void {
+  if (isOutsideUntrustedNotebook(notebook, path.join(directoryPath, 'x'))) {
+    throw new Error(untrustedNotebookRefusal('Not exported', directoryPath));
+  }
+}

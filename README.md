@@ -140,7 +140,8 @@ you have not vouched for — a clone you have just made: its own `.crossnote`
 is not read, and a file of a note that is outside the directory is refused,
 as in a workspace the VS Code extension opens in Restricted Mode. An export
 you ask for is your own decision and is not held back: it runs as asked, as
-in the extension, and writes inside the directory only — a link or a path
+in the extension — with the options the note gives its program — and the file
+it writes and the images it makes stay inside the directory; a link or a path
 that would write outside it is refused, and the export says so.
 
 The server is built for local use: it binds to `127.0.0.1` by default and

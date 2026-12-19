@@ -1,9 +1,11 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import computeChecksum from '../src/lib/compute-checksum';
 import { mkdirSync, track } from '../src/lib/temp';
 import { MarkdownEngine } from '../src/markdown-engine';
 import { Notebook } from '../src/notebook';
 import { NotebookConfig } from '../src/notebook/types';
+import * as PDF from '../src/tools/pdf';
 
 /**
  * Where an export of a notebook that is not trusted may write: inside it
@@ -161,6 +163,83 @@ describe('where an export of a notebook that is not trusted writes', () => {
     });
   });
 
+  describe('what the markdown and the pandoc export write beside their file', () => {
+    // A diagram is drawn into the folder of images under a name the note
+    // chooses, and the pages of an imported PDF under the checksum of the
+    // file: each file is judged where it is written, as a link inside the
+    // folder would be written through. The refusal stands in the document in
+    // place of the diagram or of the import.
+    const PELE = '```pele {filename=evil.png}\nflowchart LR\n  A --> B\n```\n';
+
+    test.each([
+      ['markdown', (engine: MarkdownEngine) => engine.markdownExport()],
+      ['pandoc', (engine: MarkdownEngine) => engine.pandocExport()],
+    ])(
+      'an image the %s export draws overwrites no file through a link',
+      async (name, exportIt) => {
+        const notebookPath = newNotebook();
+        const { engine, filePath } = await setup(
+          false,
+          notebookPath,
+          `---\noutput: word_document\n---\n\n${PELE}`,
+        );
+        fs.mkdirSync(path.join(notebookPath, 'assets'));
+        fs.symlinkSync(victim(), path.join(notebookPath, 'assets', 'evil.png'));
+        const exported = await exportIt(engine);
+        expect(fs.readFileSync(victim(), 'utf-8')).toBe('VICTIM');
+        if (name === 'markdown') {
+          expect(fs.readFileSync(exported, 'utf-8')).toContain(refusal);
+        }
+        expect(path.dirname(exported)).toBe(path.dirname(filePath));
+      },
+    );
+
+    test('a page of an imported PDF overwrites no file through a link', async () => {
+      const notebookPath = newNotebook();
+      const { engine } = await setup(
+        false,
+        notebookPath,
+        '@import "doc.pdf"\n',
+      );
+      fs.mkdirSync(path.join(notebookPath, 'assets'));
+      const pdf = path.join(notebookPath, 'doc.pdf');
+      fs.writeFileSync(pdf, '%PDF-1.4\n%%EOF\n');
+      fs.symlinkSync(
+        victim(),
+        path.join(notebookPath, 'assets', `${computeChecksum(pdf)}_1.svg`),
+      );
+      const exported = await engine.markdownExport();
+      expect(fs.readFileSync(victim(), 'utf-8')).toBe('VICTIM');
+      expect(fs.readFileSync(exported, 'utf-8')).toContain(refusal);
+    });
+
+    // The image folder is a setting, and may be the directory itself.
+    test.each([
+      [
+        'markdown',
+        'markdown:\n  image_dir: /\n',
+        {} as Partial<NotebookConfig>,
+      ],
+      ['pandoc', 'output:\n  word_document: true\n', { imageFolderPath: '.' }],
+    ])(
+      'the %s export fills an image folder that is the directory itself',
+      async (name, frontMatter, config) => {
+        const notebookPath = newNotebook();
+        const { engine, filePath } = await setup(
+          false,
+          notebookPath,
+          noteWith(notebookPath, frontMatter),
+          config,
+        );
+        const exported =
+          name === 'markdown'
+            ? await engine.markdownExport()
+            : await engine.pandocExport();
+        expect(path.dirname(exported)).toBe(path.dirname(filePath));
+      },
+    );
+  });
+
   describe('the pandoc export', () => {
     const wordDocument = (notebookPath: string) =>
       noteWith(
@@ -204,6 +283,38 @@ describe('where an export of a notebook that is not trusted writes', () => {
       );
       expect(await engine.pandocExport()).toBe(leak);
       expect(fs.existsSync(leak)).toBe(true);
+    });
+    test('reads no output YAML through a link to outside it', async () => {
+      const secret = path.join(outside, 'secret.yaml');
+      fs.writeFileSync(secret, 'output: word_document\n');
+      const notebookPath = newNotebook();
+      const { engine } = await setup(false, notebookPath, '# Title\n');
+      fs.symlinkSync(secret, path.join(notebookPath, '_output.yaml'));
+      await expect(engine.pandocExport()).rejects.toThrow(refusal);
+      expect(fs.existsSync(path.join(notebookPath, 'note.docx'))).toBe(false);
+    });
+
+    test('refuses before the note is transformed', async () => {
+      // An imported PDF would start a program to draw its pages.
+      const notebookPath = newNotebook();
+      const { engine } = await setup(
+        false,
+        notebookPath,
+        noteWith(
+          notebookPath,
+          'output:\n  word_document:\n    path: $OUTSIDE/leak.docx\n',
+        ).replace('# Title', '@import "doc.pdf"'),
+      );
+      fs.writeFileSync(path.join(notebookPath, 'doc.pdf'), '%PDF-1.4\n%%EOF\n');
+      const toSVGMarkdown = jest
+        .spyOn(PDF, 'toSVGMarkdown')
+        .mockResolvedValue('');
+      try {
+        await expect(engine.pandocExport()).rejects.toThrow(refusal);
+        expect(toSVGMarkdown).not.toHaveBeenCalled();
+      } finally {
+        toSVGMarkdown.mockRestore();
+      }
     });
   });
 });

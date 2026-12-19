@@ -27,6 +27,7 @@ import { cssForStyle } from '../lib/css-for-style';
 import { mapAbsoluteCssUrls } from '../lib/css-urls';
 import { jsonForScript } from '../lib/json-for-script';
 import {
+  assertExportMayFill,
   assertExportMayWrite,
   isOutsideUntrustedNotebook,
   isPathInsideDirectory,
@@ -1947,6 +1948,9 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     // offline is loaded from next to the exported file.
     if (!offline && html.indexOf('revealjs_deps/notes.js') >= 0) {
       const depsDirName = path.resolve(path.dirname(dest), 'revealjs_deps');
+      // Judged before the directory is made: this throws into the `catch` of
+      // the host, with the refusal and not the error of a link in its place.
+      assertExportMayFill(this.notebook, depsDirName);
       if (!fs.existsSync(depsDirName)) {
         fs.mkdirSync(depsDirName);
       }
