@@ -7,6 +7,7 @@ import { SHA256 } from 'crypto-js';
 import { MarkdownEngineOutput, Notebook, utility } from '../index';
 import { jsonForScript } from '../lib/json-for-script';
 import { isPathInsideDirectory, untrustedNotebookRefusal } from '../lib/paths';
+import { toggleTaskCheckbox } from '../lib/task-checkbox';
 import { NotebookConfig, WebviewConfig } from '../notebook';
 import { constructGraphView } from '../notebook/graph-view';
 import {
@@ -501,7 +502,8 @@ export async function startServeServer(
         return;
       }
       case 'clickTaskListCheckbox': {
-        // args: [sourceUri, dataLine] — toggle `[ ]` ↔ `[x]` in the file.
+        // args: [sourceUri, dataLine, offset?] — toggle `[ ]` ↔ `[x]` in the
+        // file: the marker at `offset`, or the first on the line without one.
         const sourceUri = assertFileWithinRoots(String(args[0] ?? ''));
         const dataLine = typeof args[1] === 'number' ? args[1] : null;
         if (!sourceUri || !isMarkdownFile(sourceUri) || dataLine === null) {
@@ -513,19 +515,12 @@ export async function startServeServer(
         if (text === null) {
           return;
         }
-        const lines = text.split('\n');
-        const line = lines[dataLine];
-        if (line === undefined) {
+        const offset = typeof args[2] === 'number' ? args[2] : undefined;
+        const next = toggleTaskCheckbox(text, dataLine, offset);
+        if (next === undefined || next === text) {
           return;
         }
-        if (line.includes('[ ]')) {
-          lines[dataLine] = line.replace('[ ]', '[x]');
-        } else if (line.match(/\[[xX]\]/)) {
-          lines[dataLine] = line.replace(/\[[xX]\]/, '[ ]');
-        } else {
-          return;
-        }
-        await fs.promises.writeFile(sourceUri, lines.join('\n'), 'utf-8');
+        await fs.promises.writeFile(sourceUri, next, 'utf-8');
         await renderFile(sourceUri, { triggeredBySave: true });
         return;
       }

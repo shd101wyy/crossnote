@@ -30,6 +30,7 @@ import useMarkdownItLinkify from '../custom-markdown-it-features/linkify';
 import useMarkdownItMath from '../custom-markdown-it-features/math';
 import useMarkdownItSourceMap from '../custom-markdown-it-features/sourcemap';
 import useMarkdownItTag from '../custom-markdown-it-features/tag';
+import useMarkdownItTaskCheckbox from '../custom-markdown-it-features/task-checkbox';
 import useMarkdownItWidget from '../custom-markdown-it-features/widget';
 import useMarkdownItWikilink, {
   resolveWikilinkTarget,
@@ -477,6 +478,7 @@ export class Notebook {
     useMarkdownCallout(md);
     useMarkdownItSourceMap(md);
     useMarkdownItTag(md, this);
+    useMarkdownItTaskCheckbox(md, this);
     useMarkdownItWidget(md, this);
     return md;
   }
@@ -678,7 +680,19 @@ export class Notebook {
    */
   public renderMarkdown(
     markdown: string,
-    options?: { isForPreview?: boolean },
+    options?: {
+      isForPreview?: boolean;
+      /**
+       * The lines of the note `markdown` was made of, one for one. The
+       * transformer may have rewritten a line — a marker of a task list
+       * becomes an `<input>` — and a checkbox of the page names its column
+       * in the line of the note. Without them a checkbox names no line: it
+       * is shown, not clicked.
+       */
+      sourceLines?: string[];
+      /** The lines of `markdown` that stand before its first line of the note. */
+      sourceLinesBefore?: number;
+    },
   ): string {
     if (this.config.markdownParser === 'markdown-yo') {
       const renderOpts = this.buildMarkdownYoOptions(!!options?.isForPreview);
@@ -705,16 +719,24 @@ export class Notebook {
 
   private renderMarkdownWithMarkdownIt(
     markdown: string,
-    options?: { isForPreview?: boolean },
+    options?: {
+      isForPreview?: boolean;
+      sourceLines?: string[];
+      sourceLinesBefore?: number;
+    },
   ): string {
+    const env = {
+      sourceLines: options?.sourceLines,
+      sourceLinesBefore: options?.sourceLinesBefore,
+    };
     if (options?.isForPreview) {
-      return this.md.render(markdown);
+      return this.md.render(markdown, env);
     }
     const md = this.initMarkdownIt({
       ...this.md.options,
       sourceMap: false,
     });
-    return md.render(markdown);
+    return md.render(markdown, env);
   }
 
   /**

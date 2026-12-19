@@ -5,7 +5,7 @@ import * as cheerio from 'cheerio';
 import { execFile } from 'child_process';
 import { copy } from 'copy-anything';
 import CryptoJS from 'crypto-js';
-import type { AnyNode, Element } from 'domhandler';
+import type { AnyNode, Element, Text } from 'domhandler';
 import * as fs from 'fs';
 import { escape } from 'html-escaper';
 import * as path from 'path';
@@ -26,6 +26,7 @@ import { parseBlockInfo } from '../lib/block-info/parse-block-info';
 import { cssForStyle } from '../lib/css-for-style';
 import { mapAbsoluteCssUrls } from '../lib/css-urls';
 import { jsonForScript } from '../lib/json-for-script';
+import { joinLinesKeepingBreaks, splitLinesKeepingBreaks } from '../lib/lines';
 import {
   assertExportMayFill,
   assertExportMayWrite,
@@ -408,6 +409,30 @@ function downloadedImageName(src: string): string {
 /**
  * The markdown engine that can be used to parse markdown and export files
  */
+
+/**
+ * The first thing a list item shows: an element, or text that is not blank.
+ * A loose item begins with a line break around its paragraph.
+ */
+function firstShown($element: Cheerio<AnyNode>): AnyNode | undefined {
+  return $element
+    .contents()
+    .filter(
+      (_, node) => node.type !== 'text' || (node as Text).data.trim() !== '',
+    )
+    .first()[0];
+}
+
+/**
+ * A checkbox in the middle of a list item (`enableTaskCheckboxSyntax`) sits
+ * in the text: the themes pull every checkbox into the place of the bullet.
+ * The preview has the same rule in `styles/preview.less`.
+ */
+const CHECKBOX_IN_TEXT_STYLE = `html body input.task-list-item-checkbox:not(.task-list-item-leading) {
+  margin: 0 0.25em 0.15em 0.05em;
+  vertical-align: middle;
+}`;
+
 export class MarkdownEngine {
   /**
    * markdown file absolute path
@@ -1798,8 +1823,12 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       `;
     }
 
-    // task list script
-    if (html.indexOf('task-list-item-checkbox') >= 0) {
+    // task list: the bullet of an item is hidden by the checkbox that leads
+    // it — the first thing in the item, its own or in its first paragraph.
+    // A checkbox in the middle of an item (`enableTaskCheckboxSyntax`) is
+    // left to the text, and so is the bullet.
+    const hasCheckboxes = html.indexOf('task-list-item-checkbox') >= 0;
+    if (hasCheckboxes) {
       const $ = cheerio.load('<div>' + html + '</div>');
       $('.task-list-item-checkbox').each((index: number, elem: Element) => {
         const $elem = $(elem);
@@ -1807,8 +1836,17 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         if (!$li[0].name.match(/^li$/i)) {
           $li = $li.parent();
         }
-        if ($li[0].name.match(/^li$/i)) {
+        if (!$li[0].name.match(/^li$/i)) {
+          return;
+        }
+        // A loose item wraps its content in a paragraph, after a line break.
+        let first = firstShown($li);
+        if (first && (first as Element).name === 'p') {
+          first = firstShown($(first));
+        }
+        if (first === elem) {
           $li.addClass('task-list-item');
+          $elem.addClass('task-list-item-leading');
         }
       });
       html = $.html();
@@ -1823,6 +1861,9 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       return '';
     });
     styles = imports + styles;
+    if (hasCheckboxes) {
+      styles += '\n' + CHECKBOX_IN_TEXT_STYLE;
+    }
 
     html = `
   <!DOCTYPE html>
@@ -3925,6 +3966,16 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       }
       html = this.notebook.renderMarkdown(outputString, {
         isForPreview: options.isForPreview,
+        // The lines of the note as the transformer got them, for a checkbox
+        // to name its column in the line the note has; and the lines of a
+        // front matter shown as code, which are parsed before the empty
+        // lines that stand for the front matter.
+        ...(this.notebook.config.enableTaskCheckboxSyntax
+          ? {
+              sourceLines: inputString.replace(/\r\n?/g, '\n').split('\n'),
+              sourceLinesBefore: splitLinesKeepingBreaks(fm.content).length - 1,
+            }
+          : {}),
       });
     }
 
@@ -4301,38 +4352,41 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         }
 
         // if output not changed, then no need to modify editor buffer
-        let r = '';
-        for (let i = start + 2; i < end - 1; i++) {
-          r += lines[i] + '\n';
-        }
-        if (r === result + '\n') {
+        const previous = lines.slice(start + 2, end - 1).join('');
+        if (previous === result + '\n') {
           // no need to modify output
           return '';
         }
 
-        const newLines = [
-          ...lines.slice(0, start + 2),
-          result,
-          ...lines.slice(end - 1),
-        ];
-
-        // Write newLines to file
-        await this.notebook.fs.writeFile(filePath, newLines.join('\n'));
+        // Write the output to file
+        await this.notebook.fs.writeFile(
+          filePath,
+          joinLinesKeepingBreaks([
+            ...lines.slice(0, start + 2),
+            result + '\n',
+            ...lines.slice(end - 1),
+          ]),
+        );
         return '';
       } else {
-        const newLines = [
-          ...lines.slice(0, i + 1),
-          `\n<!-- code_chunk_output -->\n\n${result}\n\n<!-- /code_chunk_output -->\n`,
-          ...lines.slice(i + 1),
-        ];
-
-        // Write newLines to file
-        await this.notebook.fs.writeFile(filePath, newLines.join('\n'));
+        // Write the output to file. The last `'\n'` is the empty line
+        // between the output and what follows the chunk.
+        await this.notebook.fs.writeFile(
+          filePath,
+          joinLinesKeepingBreaks([
+            ...lines.slice(0, i + 1),
+            `\n<!-- code_chunk_output -->\n\n${result}\n\n<!-- /code_chunk_output -->\n`,
+            '\n',
+            ...lines.slice(i + 1),
+          ]),
+        );
         return '';
       }
     };
 
-    const lines = markdown.split('\n') || [];
+    // The lines as the transformer counted them when it numbered the chunks,
+    // where a `\r` alone ends a line too; each keeps its own break.
+    const lines = splitLinesKeepingBreaks(markdown);
     const lineCount = lines.length;
     let codeChunkOffset = 0;
     const targetCodeChunkOffset =

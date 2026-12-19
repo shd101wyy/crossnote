@@ -348,6 +348,13 @@ export interface NotebookConfig {
    */
   enableCriticMarkupSyntax: boolean;
   /**
+   * Whether to render `[ ]`, `[x]` and `[X]` anywhere in a line as task
+   * checkboxes, not only after the bullet of a list item.
+   *
+   * @default false
+   */
+  enableTaskCheckboxSyntax: boolean;
+  /**
    * Whether to enable tag syntax.
    *
    * When enabled, `#tag-name` patterns in body text are rendered as
@@ -769,6 +776,7 @@ export function getDefaultNotebookConfig(): NotebookConfig {
     enableEmojiSyntax: true,
     enableExtendedTableSyntax: false,
     enableCriticMarkupSyntax: false,
+    enableTaskCheckboxSyntax: false,
     enableTagSyntax: true,
     useGitHubStylePipedLink: false,
     protocolsWhiteList: 'http://, https://, atom://, file://, mailto:, tel:',

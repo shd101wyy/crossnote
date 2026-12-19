@@ -626,23 +626,19 @@ export async function transformMarkdown(
   }: TransformMarkdownOptions,
 ): Promise<TransformMarkdownOutput> {
   const usePandocParser = markdownParser === 'pandoc';
-  // Replace CRLF with LF
-  inputString = inputString.replace(/\r\n/g, '\n');
+  // CRLF and a lone CR are line breaks as VS Code counts them, and to
+  // markdown-it; the lines that name a source line are counted the same way.
+  inputString = inputString.replace(/\r\n?/g, '\n');
 
   // Lines that markdown-it treats as an indented code block
   // (crossnote#594). Empty when the note has no indented import or
-  // image, so those notes skip the second parse; a leftover CR stands
-  // the check down, because a `\r` is a line break to markdown-it and
-  // not to this loop. Which line is code is for markdown-it to say.
+  // image, so those notes skip the second parse.
+  // Which line is code is for markdown-it to say.
   // Pandoc is not covered: a 4-space indent is a CodeBlock to pandoc's
   // reader too, but pandoc-convert and markdown-convert skip this
   // check, so those exports still inline the file.
   const indentedCodeLines = new Set<number>();
-  if (
-    !usePandocParser &&
-    !inputString.includes('\r') &&
-    INDENTED_IMPORT_GATE.test(inputString)
-  ) {
+  if (!usePandocParser && INDENTED_IMPORT_GATE.test(inputString)) {
     const toParse =
       !omitSlideComments && !forMarkdownExport
         ? slideCommentsAsWritten(inputString, slideMarkerToken)
@@ -1225,11 +1221,16 @@ export async function transformMarkdown(
         // task list
         const checked = taskListItemMatch[1] !== '[ ]';
         if (!forMarkdownExport) {
+          // `data-source-line` is what makes clicking in the preview work;
+          // the column of `[` is the line's own, the quote marker included.
+          const column =
+            blockquotePrefix.length + line.indexOf(taskListItemMatch[1]);
           line = line.replace(
             taskListItemMatch[1],
             `<input type="checkbox" class="task-list-item-checkbox" ${
-              // Add `data-source-line` here is necessary to make clicking in preview work
-              canCreateAnchor() ? `data-source-line="${lineNo + 1}"` : ''
+              canCreateAnchor()
+                ? `data-source-line="${lineNo + 1}" data-checkbox-offset="${column}"`
+                : ''
             }${checked ? ' checked' : ''}>`,
           );
         }

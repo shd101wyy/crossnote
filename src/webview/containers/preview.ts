@@ -431,6 +431,22 @@ function getDataSourceLine(element: HTMLElement | Element) {
   }
 }
 
+/** The column of `[` a checkbox names, when it names one. */
+function getCheckboxOffset(element: HTMLElement): number | undefined {
+  const offset = element.getAttribute('data-checkbox-offset');
+  return offset !== null && /^\d+$/.test(offset) ? Number(offset) : undefined;
+}
+
+/** The first thing an element shows: an element, or text that is not blank. */
+function firstShown(element: Element): ChildNode | null {
+  for (let node = element.firstChild; node; node = node.nextSibling) {
+    if (node.nodeType === Node.ELEMENT_NODE || node.textContent?.trim()) {
+      return node;
+    }
+  }
+  return null;
+}
+
 interface SlideData {
   line: number;
   h: number;
@@ -2029,46 +2045,72 @@ const PreviewContainer = createContainer(() => {
     if (!previewElement.current) {
       return;
     }
-    const taskListItemCheckboxes =
-      previewElement.current.getElementsByClassName('task-list-item-checkbox');
-    for (let i = 0; i < taskListItemCheckboxes.length; i++) {
-      const checkbox = taskListItemCheckboxes[i] as HTMLInputElement;
+    // Every checkbox of the page. The one that leads its item takes the place
+    // of its bullet; one in the middle of the item (`enableTaskCheckboxSyntax`)
+    // leaves the bullet where it is. An export is marked the same way by the
+    // engine.
+    const checkboxes =
+      previewElement.current.querySelectorAll<HTMLInputElement>(
+        'input.task-list-item-checkbox',
+      );
+    checkboxes.forEach((checkbox) => {
       let li = checkbox.parentElement;
       if (li && li.tagName !== 'LI') {
         li = li.parentElement;
       }
       if (li?.tagName === 'LI') {
-        li.classList.add('task-list-item');
-
-        if (isWiki) {
-          // The wiki is a read-only snapshot — there is no file behind the
-          // checkbox to update, so clicks are inert (CSS also disables the
-          // pointer on the checkbox itself).
-          checkbox.onclick = (event) => {
-            event.preventDefault();
-          };
-          continue;
+        let first = firstShown(li);
+        if (first instanceof Element && first.tagName === 'P') {
+          first = firstShown(first);
         }
+        if (first === checkbox) {
+          li.classList.add('task-list-item');
+          checkbox.classList.add('task-list-item-leading');
+        }
+      }
 
-        // bind checkbox click event
+      // A checkbox that names no line of this note is not clicked: one of a
+      // list that was imported, which names no file to edit.
+      if (getDataSourceLine(checkbox) === null) {
+        return;
+      }
+      // The wiki is a read-only snapshot, a translation is not the text of the
+      // note, and an embedded note names the lines of its own file: there is
+      // no line of this note to edit, so clicks are inert (CSS also disables
+      // the pointer on the checkbox in the wiki).
+      if (
+        isWiki ||
+        isShowingTranslation ||
+        checkbox.closest('.wikilink-embed-content')
+      ) {
         checkbox.onclick = (event) => {
           event.preventDefault();
-
-          const checked = checkbox.checked;
-          if (checked) {
-            checkbox.setAttribute('checked', '');
-          } else {
-            checkbox.removeAttribute('checked');
-          }
-
-          const dataLine = getDataSourceLine(checkbox);
-          if (typeof dataLine === 'number') {
-            postMessage('clickTaskListCheckbox', [sourceUri.current, dataLine]);
-          }
         };
+        return;
       }
-    }
-  }, [isWiki, postMessage]);
+
+      // bind checkbox click event
+      checkbox.onclick = (event) => {
+        event.preventDefault();
+
+        const checked = checkbox.checked;
+        if (checked) {
+          checkbox.setAttribute('checked', '');
+        } else {
+          checkbox.removeAttribute('checked');
+        }
+
+        const dataLine = getDataSourceLine(checkbox);
+        if (typeof dataLine === 'number') {
+          postMessage('clickTaskListCheckbox', [
+            sourceUri.current,
+            dataLine,
+            getCheckboxOffset(checkbox),
+          ]);
+        }
+      };
+    });
+  }, [isWiki, isShowingTranslation, postMessage]);
 
   const bindHighlightEvent = useCallback(
     (previewElement: HTMLDivElement) => {
