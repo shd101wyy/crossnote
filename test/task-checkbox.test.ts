@@ -348,8 +348,9 @@ describe('a task checkbox anywhere in a line', () => {
 
   describe('the lines of the note the host gives', () => {
     /** What the one checkbox of a note names, given these lines of it. */
-    const named = async (sourceLines: unknown) => {
-      const html = notebook.renderMarkdown('a [ ] b\n', {
+    /** What the one checkbox of `markdown` names, given these lines of it. */
+    const named = async (markdown: string, sourceLines: unknown) => {
+      const html = notebook.renderMarkdown(markdown, {
         isForPreview: true,
         sourceLines: sourceLines as string[],
       });
@@ -357,13 +358,15 @@ describe('a task checkbox anywhere in a line', () => {
     };
 
     test('are where its line and column are read', async () => {
-      expect(await named(['a [ ] b'])).toBe('1');
-      expect(await named(['a [ ] b', null])).toBe('1');
+      expect(await named('a [ ] b\n', ['a [ ] b'])).toBe('1');
+      expect(await named('a [ ] b\n', ['a [ ] b', null])).toBe('1');
     });
 
     test('name no line when they are not given', async () => {
-      expect(await named(undefined)).toBeUndefined();
-      expect(await named('a [ ] b')).toBeUndefined();
+      expect(await named('a [ ] b\n', undefined)).toBeUndefined();
+      // A string is not lines: its characters are not lines either.
+      expect(await named('[ ] a\n', '[x] a')).toBeUndefined();
+      expect(await named('[ ] a\n', {})).toBeUndefined();
     });
 
     test('a line that is not a string is passed over', async () => {
