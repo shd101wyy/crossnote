@@ -8,8 +8,11 @@ import {
 } from '../lib/paths';
 import { Notebook } from '../notebook';
 import { findFragmentTargetLine } from '../notebook/note-fragments';
-import HeadingIdGenerator from '../markdown-engine/heading-id-generator';
-import { importFileKey, importRefusal } from '../markdown-engine/transformer';
+import {
+  importFileKey,
+  importRefusal,
+  selfEmbedRefusal,
+} from '../markdown-engine/transformer';
 
 /**
  * File extensions where reading the file as a UTF-8 string and
@@ -88,7 +91,20 @@ export default async function enhance(
     const blockRef = decodeURIComponent(
       attribs['data-wikilink-embed-block-ref'] || '',
     );
-    if (!embedPath) return;
+    // `![[#heading]]` and `![[^block-id]]` name no file: a part of the note
+    // they stand in is not embedded.
+    if (!embedPath) {
+      const target =
+        blockRef && !embedText.includes(`^${blockRef}`)
+          ? `${embedText}^${blockRef}`
+          : embedText;
+      $(el).replaceWith(
+        `<div class="wikilink-embed-content wikilink-embed-error">${escape(
+          selfEmbedRefusal(target),
+        )}</div>`,
+      );
+      return;
+    }
 
     asyncFunctions.push(
       resolveEmbed(
@@ -207,14 +223,7 @@ async function resolveEmbed(
 
       if (fragment) {
         const lines = markdownContent.split('\n');
-        let lineIdx = findFragmentTargetLine(markdownContent, fragment);
-        if (lineIdx < 0 && !fragment.startsWith('^')) {
-          // Obsidian-style anchor (raw heading text, often capitalised).
-          // Retry against the slugified form so `#Colours` matches a
-          // heading whose generated slug is `colours`.
-          const slug = new HeadingIdGenerator().generateId(fragment);
-          lineIdx = findFragmentTargetLine(markdownContent, slug);
-        }
+        const lineIdx = findFragmentTargetLine(markdownContent, fragment);
         if (lineIdx >= 0) {
           if (fragment.startsWith('^')) {
             // Block: paragraph (contiguous non-blank lines) containing

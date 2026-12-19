@@ -153,6 +153,16 @@ describe('findFragmentTargetLine', () => {
     expect(findFragmentTargetLine(text, 'configuration')).toBe(4);
   });
 
+  it('finds a heading written as it reads, not as its id', () => {
+    const text = '# Setup\n\nBody.\n\n## Configuration (2)\n\nMore.';
+    expect(findFragmentTargetLine(text, 'Setup')).toBe(0);
+    expect(findFragmentTargetLine(text, 'Configuration (2)')).toBe(4);
+  });
+
+  it('does not take a missing block for a heading of that name', () => {
+    expect(findFragmentTargetLine('# abc\n\nBody.', '^abc')).toBe(-1);
+  });
+
   it('does not falsely match a block-id substring inside a paragraph', () => {
     const text = ['Some prose mentioning ^abc inline.', 'Another. ^abc'].join(
       '\n',
