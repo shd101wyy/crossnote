@@ -1,3 +1,5 @@
+import { splitLinesKeepingBreaks } from './lines';
+
 /**
  * Toggle the task marker at `offset` (the index of `[`) on a line of a note:
  * `[ ]` becomes `[x]`; `[x]` and `[X]` become `[ ]`. Without `offset`, the
@@ -29,4 +31,25 @@ export function toggleTaskCheckboxLine(
   return checked >= 0
     ? line.slice(0, checked) + '[ ]' + line.slice(checked + 3)
     : undefined;
+}
+
+/**
+ * `text` with the marker of its `line`-th line toggled — the line as VS Code
+ * and the parser count lines, where a `\r` alone ends one too — and every
+ * line break as it was written. Returns undefined when there is no such line
+ * or no marker on it.
+ */
+export function toggleTaskCheckbox(
+  text: string,
+  line: number,
+  offset?: number,
+): string | undefined {
+  const lines = splitLinesKeepingBreaks(text);
+  if (lines[line] === undefined) {
+    return undefined;
+  }
+  const next = toggleTaskCheckboxLine(lines[line], offset);
+  return next === undefined
+    ? undefined
+    : lines.fill(next, line, line + 1).join('');
 }

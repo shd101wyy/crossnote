@@ -6,7 +6,7 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ### Features
 
-- **A task checkbox anywhere in a line, `enableTaskCheckboxSyntax`** — `[ ]`, `[x]` and `[X]` were checkboxes at the start of a list item only; the VS Code extension made them anywhere by rewriting the note in front of the parser. With the option on (it is off by default) the parser makes them anywhere in prose, and a click hands a host the line and the column of the marker (`data-source-line`, `data-checkbox-offset`; `toggleTaskCheckboxLine` is exported). Exports show the checkboxes; `markdown-yo` and pandoc do not get the feature ([#717](https://github.com/shd101wyy/crossnote/pull/717) by @shd101wyy).
+- **A task checkbox anywhere in a line, `enableTaskCheckboxSyntax`** — `[ ]`, `[x]` and `[X]` were checkboxes at the start of a list item only; the VS Code extension made them anywhere by rewriting the note in front of the parser. With the option on (it is off by default) the parser makes them anywhere in prose, and a click hands a host the line and the column of the marker (`data-source-line`, `data-checkbox-offset`; `toggleTaskCheckbox` toggles it in the text of a note, `toggleTaskCheckboxLine` in a line). Exports show the checkboxes; `markdown-yo` and pandoc do not get the feature ([#717](https://github.com/shd101wyy/crossnote/pull/717) by @shd101wyy).
 
 ### Improvements
 
@@ -21,7 +21,7 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 - **An unclosed `\[` or `$$` at the start of a line is prose** — a line starting with a block delimiter was taken for the start of display math and every line after it was passed over as written when no closer followed, so block ids, embeds and imports in the rest of the note were not processed. A block is seen where a closer follows, as the parser reads one ([#716](https://github.com/shd101wyy/crossnote/pull/716) by @shd101wyy).
 - **An inline formula with a space before its closing `$` renders again** — `$a $` stayed text while `$ a$` and `$ x $` were formulas, since the currency dollar signs were kept out of inline math (#545). A space before the closing `$` leaves a pair as text when what is between are words, as in `$HOME or $PATH`, or when a word follows that `$`, as in `$HOME $PATH`; otherwise a formula of one word or with TeX in it (`$x $`, `$a + b $`) renders ([#714](https://github.com/shd101wyy/crossnote/pull/714) by @shd101wyy; Reported by @MZMTab in [vscode-mpe#2534](https://github.com/shd101wyy/vscode-markdown-preview-enhanced/issues/2534)).
 - **`crossnote serve` closes at once** — on Node 18 the server waited five seconds for a connection a browser keeps alive to time out on its own before it stopped; the connections are ended when it closes ([#720](https://github.com/shd101wyy/crossnote/pull/720) by @shd101wyy).
-- **The line of a block after a line that ends with a lone `\r` is right** — the transformer did not count a lone `\r` as a line break, as the parser and VS Code do, so every `data-source-line` after one was one too small ([#717](https://github.com/shd101wyy/crossnote/pull/717) by @shd101wyy).
+- **The line of a block after a line that ends with a lone `\r` is right** — the transformer did not count a lone `\r` as a line break, as the parser and VS Code do, so every `data-source-line` after one was one too small, and the server and the output of a code chunk went to another line than the one named ([#717](https://github.com/shd101wyy/crossnote/pull/717) by @shd101wyy).
 
 ### Changes
 

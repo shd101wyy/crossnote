@@ -7,7 +7,7 @@ import { SHA256 } from 'crypto-js';
 import { MarkdownEngineOutput, Notebook, utility } from '../index';
 import { jsonForScript } from '../lib/json-for-script';
 import { isPathInsideDirectory, untrustedNotebookRefusal } from '../lib/paths';
-import { toggleTaskCheckboxLine } from '../lib/task-checkbox';
+import { toggleTaskCheckbox } from '../lib/task-checkbox';
 import { NotebookConfig, WebviewConfig } from '../notebook';
 import { constructGraphView } from '../notebook/graph-view';
 import {
@@ -515,18 +515,12 @@ export async function startServeServer(
         if (text === null) {
           return;
         }
-        const lines = text.split('\n');
-        const line = lines[dataLine];
-        if (line === undefined) {
-          return;
-        }
         const offset = typeof args[2] === 'number' ? args[2] : undefined;
-        const next = toggleTaskCheckboxLine(line, offset);
-        if (next === undefined) {
+        const next = toggleTaskCheckbox(text, dataLine, offset);
+        if (next === undefined || next === text) {
           return;
         }
-        lines[dataLine] = next;
-        await fs.promises.writeFile(sourceUri, lines.join('\n'), 'utf-8');
+        await fs.promises.writeFile(sourceUri, next, 'utf-8');
         await renderFile(sourceUri, { triggeredBySave: true });
         return;
       }

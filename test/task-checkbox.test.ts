@@ -46,10 +46,10 @@ describe('a task checkbox anywhere in a line', () => {
   const checkboxesOf = async (
     markdown: string,
     file = 'note.md',
+    of: Notebook = notebook,
+    options: typeof OPTIONS = OPTIONS,
   ): Promise<Checkbox[]> => {
-    const { html } = await notebook
-      .getNoteMarkdownEngine(file)
-      .parseMD(markdown, OPTIONS);
+    const { html } = await of.getNoteMarkdownEngine(file).parseMD(markdown, options);
     const $ = load(html);
     return $('input.task-list-item-checkbox')
       .map((_, element) => {
@@ -75,8 +75,10 @@ describe('a task checkbox anywhere in a line', () => {
   const located = async (
     markdown: string,
     file = 'note.md',
+    of?: Notebook,
+    options?: typeof OPTIONS,
   ): Promise<Array<[number, number, boolean]>> =>
-    (await checkboxesOf(markdown, file))
+    (await checkboxesOf(markdown, file, of, options))
       .filter(
         (checkbox) =>
           !checkbox.embedded &&
@@ -249,6 +251,123 @@ describe('a task checkbox anywhere in a line', () => {
         return lines[index];
       });
       expect(toggled.join('\n')).not.toBe(markdown);
+    });
+  });
+
+  // The front matter is parsed as a code block before the lines of the note.
+  describe('after a front matter shown as code', () => {
+    let code: Notebook;
+    const SHOWN = { ...OPTIONS, hideFrontMatter: false } as const;
+    const FRONT_MATTER = '---\ntitle: note\na: b\n---\n';
+
+    beforeEach(async () => {
+      code = await Notebook.init({
+        notebookPath,
+        config: {
+          markdownParser: 'markdown-it',
+          enableTaskCheckboxSyntax: true,
+          frontMatterRenderingOption: 'code',
+        },
+      });
+    });
+
+    test.each([
+      [
+        'in prose',
+        '[ ] first\nx\ny\nz\n[ ] ninth\n',
+        [
+          [5, 0, false],
+          [9, 0, false],
+        ],
+      ],
+      ['in a task list item', '- [ ] task\n', [[5, 2, false]]],
+      ['in a heading', '# Done [x]\n', [[5, 7, true]]],
+      [
+        'in a table',
+        '| a | b [ ] |\n|---|---|\n| [x] | c [ ] d |\n',
+        [
+          [5, 8, false],
+          [7, 2, true],
+          [7, 10, false],
+        ],
+      ],
+      [
+        'after a line the transformer rewrote',
+        '- [x] done [ ] todo\n',
+        [
+          [5, 2, true],
+          [5, 11, false],
+        ],
+      ],
+    ])('%s', async (_name, body, expected) => {
+      expect(await located(FRONT_MATTER + body, 'note.md', code, SHOWN)).toEqual(
+        expected,
+      );
+    });
+
+    test('the front matter itself has none', async () => {
+      expect(
+        await located('---\na: [ ]\n---\n', 'note.md', code, SHOWN),
+      ).toEqual([]);
+    });
+  });
+
+  describe('in the title of a callout', () => {
+    test('is shown and names no line', async () => {
+      const markdown = 'line 1 [ ]\nx\ny\nz\n> [!note] Title [ ]\n> body [x]\n';
+      expect(await located(markdown)).toEqual([
+        [1, 7, false],
+        [6, 7, true],
+      ]);
+      const { html } = await notebook
+        .getNoteMarkdownEngine('note.md')
+        .parseMD(markdown, OPTIONS);
+      const $ = load(html);
+      expect($('.callout-title input.task-list-item-checkbox')).toHaveLength(1);
+      expect(
+        $('.callout-title input.task-list-item-checkbox').attr(
+          'data-source-line',
+        ),
+      ).toBeUndefined();
+    });
+
+    test('of a callout that folds', async () => {
+      const markdown = '> [!note]- Title [ ]\n';
+      const { html } = await notebook
+        .getNoteMarkdownEngine('note.md')
+        .parseMD(markdown, OPTIONS);
+      const $ = load(html);
+      expect($('summary.callout-title input.task-list-item-checkbox')).toHaveLength(1);
+      expect(
+        $('summary.callout-title input.task-list-item-checkbox').attr(
+          'data-source-line',
+        ),
+      ).toBeUndefined();
+    });
+  });
+
+  describe('the lines of the note the host gives', () => {
+    /** What the one checkbox of a note names, given these lines of it. */
+    const named = async (sourceLines: unknown) => {
+      const html = notebook.renderMarkdown('a [ ] b\n', {
+        isForPreview: true,
+        sourceLines: sourceLines as string[],
+      });
+      return load(html)('input.task-list-item-checkbox').attr('data-source-line');
+    };
+
+    test('are where its line and column are read', async () => {
+      expect(await named(['a [ ] b'])).toBe('1');
+      expect(await named(['a [ ] b', null])).toBe('1');
+    });
+
+    test('name no line when they are not given', async () => {
+      expect(await named(undefined)).toBeUndefined();
+      expect(await named('a [ ] b')).toBeUndefined();
+    });
+
+    test('a line that is not a string is passed over', async () => {
+      expect(await named([null])).toBeUndefined();
     });
   });
 

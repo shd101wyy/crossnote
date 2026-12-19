@@ -136,9 +136,29 @@ html_inline, entity`. A rule registered after `image` is reached only after
    extension's half, in the PR of the extension.
 4. The changelog — written in #717.
 5. In the extension: the setting turned on, the scan and its script deleted,
-   `toggleTaskCheckboxLine` and `parseLineFragment` imported — after a release
+   `toggleTaskCheckbox` and `parseLineFragment` imported — after a release
    of crossnote.
 
 ## Review
 
-To be written when the reviews are in.
+The security review of the first head found no vulnerability and four ways a
+ click reached another line than the one clicked, each fixed with a test:
+
+1. A front matter shown as code is parsed before the lines of the note, as
+   more lines than it has. The engine passes how many (`sourceLinesBefore`),
+   and a checkbox names the line of the note.
+2. The server split the note on `\n` to toggle a marker. `toggleTaskCheckbox`
+   splits as the transformer counts lines and keeps every break as written.
+3. `modifySource` split the note the same way, so the output of a code chunk
+   went after another chunk. It splits and joins the same way now
+   (`splitLinesKeepingBreaks`, `joinLinesKeepingBreaks` in `src/lib/lines.ts`).
+4. The title of a callout is parsed on its own, from its first line: its
+   checkboxes named line 1. The rule passes over what is parsed inline.
+
+Also: a checkbox is given a line only where the lines of the note are given,
+   and a line of them that is not a string is passed over.
+
+Left as it was: the `data-source-line` of a block token (a heading, a
+paragraph) is still off by the lines of a front matter shown as code — it
+was so before, and markdown-it 15 gives its renderer no environment to
+know them by; its own change.

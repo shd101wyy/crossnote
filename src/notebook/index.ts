@@ -686,9 +686,12 @@ export class Notebook {
        * The lines of the note `markdown` was made of, one for one. The
        * transformer may have rewritten a line — a marker of a task list
        * becomes an `<input>` — and a checkbox of the page names its column
-       * in the line of the note.
+       * in the line of the note. Without them a checkbox names no line: it
+       * is shown, not clicked.
        */
       sourceLines?: string[];
+      /** The lines of `markdown` that stand before its first line of the note. */
+      sourceLinesBefore?: number;
     },
   ): string {
     if (this.config.markdownParser === 'markdown-yo') {
@@ -716,9 +719,16 @@ export class Notebook {
 
   private renderMarkdownWithMarkdownIt(
     markdown: string,
-    options?: { isForPreview?: boolean; sourceLines?: string[] },
+    options?: {
+      isForPreview?: boolean;
+      sourceLines?: string[];
+      sourceLinesBefore?: number;
+    },
   ): string {
-    const env = { sourceLines: options?.sourceLines };
+    const env = {
+      sourceLines: options?.sourceLines,
+      sourceLinesBefore: options?.sourceLinesBefore,
+    };
     if (options?.isForPreview) {
       return this.md.render(markdown, env);
     }

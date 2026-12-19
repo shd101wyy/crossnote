@@ -27,6 +27,8 @@ import { cssForStyle } from '../lib/css-for-style';
 import { mapAbsoluteCssUrls } from '../lib/css-urls';
 import { jsonForScript } from '../lib/json-for-script';
 import {
+import { joinLinesKeepingBreaks, splitLinesKeepingBreaks } from '../lib/lines';
+import {
   assertExportMayFill,
   assertExportMayWrite,
   isOutsideUntrustedNotebook,
@@ -3952,9 +3954,14 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       html = this.notebook.renderMarkdown(outputString, {
         isForPreview: options.isForPreview,
         // The lines of the note as the transformer got them, for a checkbox
-        // to name its column in the line the note has.
+        // to name its column in the line the note has; and the lines of a
+        // front matter shown as code, which are parsed before the empty
+        // lines that stand for the front matter.
         ...(this.notebook.config.enableTaskCheckboxSyntax
-          ? { sourceLines: inputString.replace(/\r\n?/g, '\n').split('\n') }
+          ? {
+              sourceLines: inputString.replace(/\r\n?/g, '\n').split('\n'),
+              sourceLinesBefore: splitLinesKeepingBreaks(fm.content).length - 1,
+            }
           : {}),
       });
     }
@@ -4332,38 +4339,41 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         }
 
         // if output not changed, then no need to modify editor buffer
-        let r = '';
-        for (let i = start + 2; i < end - 1; i++) {
-          r += lines[i] + '\n';
-        }
-        if (r === result + '\n') {
+        const previous = lines.slice(start + 2, end - 1).join('');
+        if (previous === result + '\n') {
           // no need to modify output
           return '';
         }
 
-        const newLines = [
-          ...lines.slice(0, start + 2),
-          result,
-          ...lines.slice(end - 1),
-        ];
-
-        // Write newLines to file
-        await this.notebook.fs.writeFile(filePath, newLines.join('\n'));
+        // Write the output to file
+        await this.notebook.fs.writeFile(
+          filePath,
+          joinLinesKeepingBreaks([
+            ...lines.slice(0, start + 2),
+            result + '\n',
+            ...lines.slice(end - 1),
+          ]),
+        );
         return '';
       } else {
-        const newLines = [
-          ...lines.slice(0, i + 1),
-          `\n<!-- code_chunk_output -->\n\n${result}\n\n<!-- /code_chunk_output -->\n`,
-          ...lines.slice(i + 1),
-        ];
-
-        // Write newLines to file
-        await this.notebook.fs.writeFile(filePath, newLines.join('\n'));
+        // Write the output to file. The last `'\n'` is the empty line
+        // between the output and what follows the chunk.
+        await this.notebook.fs.writeFile(
+          filePath,
+          joinLinesKeepingBreaks([
+            ...lines.slice(0, i + 1),
+            `\n<!-- code_chunk_output -->\n\n${result}\n\n<!-- /code_chunk_output -->\n`,
+            '\n',
+            ...lines.slice(i + 1),
+          ]),
+        );
         return '';
       }
     };
 
-    const lines = markdown.split('\n') || [];
+    // The lines as the transformer counted them when it numbered the chunks,
+    // where a `\r` alone ends a line too; each keeps its own break.
+    const lines = splitLinesKeepingBreaks(markdown);
     const lineCount = lines.length;
     let codeChunkOffset = 0;
     const targetCodeChunkOffset =

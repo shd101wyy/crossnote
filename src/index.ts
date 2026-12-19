@@ -32,4 +32,7 @@ export type { BuildWikiOptions, BuildWikiResult, WikiFileEntry } from './wiki';
 export type { SecurityPolicy } from './lib/security-policy';
 export { lineFragment, parseLineFragment } from './lib/line-fragment';
 export type { LineFragmentTarget } from './lib/line-fragment';
-export { toggleTaskCheckboxLine } from './lib/task-checkbox';
+export {
+  toggleTaskCheckbox,
+  toggleTaskCheckboxLine,
+} from './lib/task-checkbox';

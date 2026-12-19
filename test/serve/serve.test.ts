@@ -452,6 +452,19 @@ describe('crossnote serve', () => {
     expect(text()).toBe('| [x] | [x] |\n|---|---|\n');
   });
 
+  test('clickTaskListCheckbox counts a lone CR as the end of a line', async () => {
+    const file = path.join(workspace, 'cr.md');
+    fs.writeFileSync(file, 'a\rb [ ]\nc [ ]\n');
+
+    // Line 2 is `b [ ]`: a lone CR ends the line before it.
+    await postCommand(server, {
+      file,
+      command: 'clickTaskListCheckbox',
+      args: [file, 1, 2],
+    });
+    expect(fs.readFileSync(file, 'utf-8')).toBe('a\rb [x]\nc [ ]\n');
+  });
+
   test('watcher re-renders externally changed files', async () => {
     const file = path.join(workspace, 'notes', 'other.md');
     const sseDone = waitForSSE(

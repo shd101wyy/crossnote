@@ -108,6 +108,17 @@ function columnMap(
         : null;
 }
 
+/**
+ * How many lines of what is parsed stand before the first line of the note
+ * (`sourceLinesBefore` of the environment) — a front matter shown as code.
+ * Anything that is not a count is none.
+ */
+function linesBefore(value: unknown): number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0
+    ? value
+    : 0;
+}
+
 /** A checkbox back to the text it is written as. */
 function asText(tokens: Token[]): void {
   for (const token of tokens) {
@@ -205,13 +216,27 @@ export default (md: MarkdownIt, notebook: Notebook) => {
    * stretch there is no saying where a marker is: that checkbox is shown,
    * not clicked. A cell of a table has the line of its row, and a column
    * after where the cell before ended.
+   *
+   * The line is the line of the note. What is parsed has a line for each
+   * line of the note, as a rule, and the lines of a front matter shown as
+   * code (`sourceLinesBefore` of the environment) before the first of them.
+   * A fragment parsed on its own — the title of a callout — is numbered from
+   * its own first line: its checkboxes are shown, not clicked.
    */
   md.core.ruler.after('inline', 'task_checkbox', (state: StateCore) => {
+    if (state.inlineMode) {
+      return;
+    }
     const parsedLines = (state.md.options as ExtendedMarkdownItOptions)
       .sourceMap
       ? state.src.split('\n')
       : null;
-    const noteLines = state.env.sourceLines as string[] | undefined;
+    const env: { sourceLines?: unknown; sourceLinesBefore?: unknown } =
+      state.env;
+    const noteLines: unknown[] | undefined = Array.isArray(env.sourceLines)
+      ? env.sourceLines
+      : undefined;
+    const before = linesBefore(env.sourceLinesBefore);
     let row: number | null = null; // the line of the table row being read
     let after = 0; // where in it the cell before ended
 
@@ -255,9 +280,13 @@ export default (md: MarkdownIt, notebook: Notebook) => {
         const found = text
           ? findContent(parsedLine, text, cell ? after : 0)
           : null;
-        const toNote = found
-          ? columnMap(parsedLine, noteLines?.[first + k])
-          : null;
+        // Without the line of the note there is no saying where the
+        // marker stands in it.
+        const noteLine = noteLines?.[first + k - before];
+        const toNote =
+          found && typeof noteLine === 'string'
+            ? columnMap(parsedLine, noteLine)
+            : null;
         if (cell && found) {
           after = found[1];
         }
@@ -283,7 +312,7 @@ export default (md: MarkdownIt, notebook: Notebook) => {
             );
             // Inside a stretch the transformer rewrote there is no saying.
             if (column !== null) {
-              checkbox.attrSet('data-source-line', `${first + k + 1}`);
+              checkbox.attrSet('data-source-line', `${first + k + 1 - before}`);
               checkbox.attrSet('data-checkbox-offset', `${column}`);
             }
             inLine = columnInLine ?? inLine;
