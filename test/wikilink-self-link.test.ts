@@ -36,8 +36,8 @@ describe('a wikilink to the note it is written in', () => {
     const { html } = await notebook
       .getNoteMarkdownEngine(file)
       .parseMD(markdown, {
-        isIncludeHeader: false,
-        isDarkMode: false,
+        useRelativeFilePath: false,
+        isForPreview: false,
         hideFrontMatter: true,
       });
     return html;
