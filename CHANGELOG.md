@@ -6,7 +6,7 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ### Improvements
 
-- **Row-level and column-0-anchored cell-level table diffs in inline diff preview** — `diffRenderedHtml` / `MarkdownEngine.parseDiffMD` previously treated every `<table>` as atomic, duplicating the entire table on any edit. Same-column standard tables now diff row-by-row (preserving unchanged rows), anchor multi-column rows into stacked cell-level diffs when column 0 is non-empty and identical with at least 50% of columns matching, and fall back to atomic table diffs on column-count mismatches, `colspan`/`rowspan`, or non-standard table structures ([#712](https://github.com/shd101wyy/crossnote/pull/712) by @tallavi).
+- **Tables are diffed by rows in the inline diff preview** — `diffRenderedHtml` treated every `<table>` as one block, so the edit of one cell showed the whole table twice. A table at the top level of a note whose columns did not change is diffed row by row now, and two rows of it that share their first cell and at least half of their cells are diffed cell by cell. A table of more than 300 rows, one with merged cells or an unusual structure, and one inside a list item or a quote is diffed as one block, as before ([#712](https://github.com/shd101wyy/crossnote/pull/712) by @tallavi).
 
 ## [0.9.50] - 2026-12-18
 

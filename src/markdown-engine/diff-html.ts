@@ -106,6 +106,19 @@ const LINES_ATTR = 'data-source-lines';
 const ORIGINAL_LINE_ATTR = 'data-original-line';
 const ORIGINAL_LINES_ATTR = 'data-original-lines';
 const ORIGINAL_ID_ATTR = 'data-original-id';
+/**
+ * A run of deleted and inserted blocks up to this many pairs is aligned
+ * exactly; a longer one is written as deleted, then inserted.
+ */
+const MAX_ALIGNED_BLOCK_PAIRS = 4000;
+/**
+ * A table with more rows than this is diffed as one block, as every table
+ * was. The diff by rows reads and writes every row apart, which costs many
+ * times the diff of the whole table — measured at 2.3 s for 5,000 rows and
+ * 27 s for 40,000 — while a table of this size takes a fraction of a second.
+ * A table that is diffed by rows has every run of its rows aligned exactly.
+ */
+const MAX_DIFFED_TABLE_ROWS = 300;
 const ORIGINAL_CHUNK_ID_ATTR = 'data-original-chunk-id';
 /** Prefix of the ids of an `<svg>`/`<math>` tree in a removed block. */
 const REMOVED_ID_PREFIX = 'mpe-diff-removed-';
@@ -605,6 +618,9 @@ function inspectTableStructure(
   }
 
   if (rows.length === 0) {
+    return null;
+  }
+  if (rows.length > MAX_DIFFED_TABLE_ROWS) {
     return null;
   }
 
@@ -1128,6 +1144,11 @@ function diffTableRowSequences(
       if (next && next.type === 'insert') {
         chunks.push(
           ...alignDeleteInsertRun(run.items, next.items, {
+            // A table has at most MAX_DIFFED_TABLE_ROWS rows, so this is
+            // every run of its rows: a long run of changed rows is still
+            // paired row by row, not written as all deleted, then all
+            // inserted.
+            maxPairs: MAX_DIFFED_TABLE_ROWS * MAX_DIFFED_TABLE_ROWS,
             getScore: getRowPairScore,
             emitPaired: emitModifiedRow,
             emitDeleted: (row: TableRowEntry) =>
@@ -1272,9 +1293,11 @@ function alignDeleteInsertRun<T>(
     emitPaired: (orig: T, mod: T) => string;
     emitDeleted: (item: T) => string;
     emitInserted: (item: T) => string;
+    /** Up to this many deleted × inserted pairs are aligned exactly; a longer run is written as deleted, then inserted. */
+    maxPairs: number;
   },
 ): string[] {
-  const { getScore, emitPaired, emitDeleted, emitInserted } = options;
+  const { getScore, emitPaired, emitDeleted, emitInserted, maxPairs } = options;
   const dLen = deleted.length;
   const iLen = inserted.length;
 
@@ -1286,7 +1309,7 @@ function alignDeleteInsertRun<T>(
 
   // Optimal order-preserving alignment maximizing total similarity over
   // pairable items (bounded to avoid quadratic blowup on giant runs).
-  if (dLen * iLen <= 4000) {
+  if (dLen * iLen <= maxPairs) {
     const scores: number[][] = Array.from({ length: dLen }, () =>
       new Array<number>(iLen).fill(0),
     );
@@ -1345,6 +1368,7 @@ function emitDeleteInsertPair(
   inserted: TopLevelEntry[],
 ): string[] {
   return alignDeleteInsertRun(deleted, inserted, {
+    maxPairs: MAX_ALIGNED_BLOCK_PAIRS,
     getScore: getPairScore,
     emitPaired: emitModifiedPair,
     emitDeleted: (item: TopLevelEntry) => markBlockHtml(item.html, 'original'),

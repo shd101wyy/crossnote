@@ -744,6 +744,48 @@ describe('diffRenderedHtml', () => {
     expect(bodyRows.eq(3).attr('data-source-line')).toBe('5');
   });
 
+  test('pairs a long run of changed rows of a wide table', () => {
+    // Four columns and 100 rows whose last two cells changed: column 0 is
+    // the same and half of the columns match, so every row is paired.
+    const rows = (changed: boolean) =>
+      Array.from(
+        { length: 100 },
+        (_, i) =>
+          `<tr><td>k${i}</td><td>s${i}</td><td>${
+            changed ? 'new' : 'old'
+          }${i}</td><td>${changed ? 'x' : 'y'}${i}</td></tr>`,
+      ).join('');
+    const $ = cheerio.load(
+      diffRenderedHtml(
+        `<table><tbody>${rows(false)}</tbody></table>`,
+        `<table><tbody>${rows(true)}</tbody></table>`,
+      ),
+      null,
+      false,
+    );
+    expect($('tbody > tr')).toHaveLength(100);
+    expect($('tr.mpe-diff-modified')).toHaveLength(100);
+    expect($('tr.mpe-diff-removed, tr.mpe-diff-added')).toHaveLength(0);
+  });
+
+  test('diffs a table of many rows as one block', () => {
+    // Diffed by rows, a table of this size would cost more than the page.
+    const table = (value: string) =>
+      `<table><tbody>${Array.from(
+        { length: 301 },
+        (_, i) =>
+          `<tr><td>k${i}</td><td>${i === 300 ? value : `v${i}`}</td></tr>`,
+      ).join('')}</tbody></table>`;
+    const $ = cheerio.load(
+      diffRenderedHtml(table('old'), table('new')),
+      null,
+      false,
+    );
+    expect($('table.mpe-diff-removed')).toHaveLength(1);
+    expect($('table.mpe-diff-added')).toHaveLength(1);
+    expect($('tr.mpe-diff-modified')).toHaveLength(0);
+  });
+
   test('keeps single-column table edits row-atomic while preserving unchanged rows', () => {
     const oldHtml =
       '<table><thead><tr><th>Item</th></tr></thead><tbody><tr><td>Keep</td></tr><tr><td>Old</td></tr></tbody></table>';
