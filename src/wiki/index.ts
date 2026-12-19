@@ -279,11 +279,16 @@ export async function buildWiki(
         return tokenFor(cleanPath, null);
       }
       for (const root of rootDirectories) {
-        if (
-          !isPathWithinRoot(root, cleanPath) ||
-          !mayReadFrom(root, cleanPath)
-        ) {
+        if (!isPathWithinRoot(root, cleanPath)) {
           continue;
+        }
+        // Everything else (note links, …) keeps a root-relative path, which
+        // the shell resolves against the wiki payload on click. A file a
+        // directory that is not trusted gives, and an image that could not
+        // be read, keep it too: no address of the machine is carried along.
+        const relative = `/${toPosixPath(path.relative(root, cleanPath))}`;
+        if (!mayReadFrom(root, cleanPath)) {
+          return relative;
         }
         if (isImagePath(cleanPath)) {
           // Images must be final in the note HTML itself — the webview's
@@ -292,7 +297,7 @@ export async function buildWiki(
           if (dataUri) {
             return dataUri;
           }
-          return addFileProtocol(cleanPath);
+          return relative;
         }
         if (
           SCRIPT_STYLE_EXTENSIONS.has(path.extname(cleanPath).toLowerCase())
@@ -300,10 +305,7 @@ export async function buildWiki(
           // Workspace js/css (@import files) — inlined like build assets.
           return tokenFor(cleanPath, root);
         }
-        // Everything else (note links, …) keeps a root-relative path, which
-        // the shell resolves against the wiki payload on click.
-        const relative = path.relative(root, cleanPath);
-        return `/${toPosixPath(relative)}`;
+        return relative;
       }
       return addFileProtocol(cleanPath);
     },

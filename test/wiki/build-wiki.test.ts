@@ -484,6 +484,10 @@ describe('a wiki built from a directory that is not trusted reads no file from o
     }
     expect(result.html).not.toContain('SECRETWOFF');
     expect(result.html).toContain(INSIDE_PNG.toString('base64'));
+    // A file that is refused is named as the other files of the directory
+    // are: by its path in the directory, which is all the wiki carries.
+    expect(result.html).toContain('/linked.js');
+    expect(result.html).not.toContain(directory);
   });
 
   test('reads them all while the directory is trusted', async () => {
