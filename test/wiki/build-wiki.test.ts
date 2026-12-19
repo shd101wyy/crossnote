@@ -385,29 +385,59 @@ describe('a wiki built from a directory that is not trusted', () => {
 
 // An image from outside the directory, named so that the path is read twice:
 // once by the engine, which finds a name inside the directory, and once more
-// by the wiki's mapper, which decodes it to the file outside. And a link
-// inside the directory to a file outside it.
-describe('a wiki built from a directory that is not trusted names no image from outside it', () => {
+// by the wiki's mapper, which decodes it to the file outside. A link inside
+// the directory to a file outside it. A script and a stylesheet of the
+// directory, reached through a link to each, and what the stylesheet names.
+// A directory that is not trusted gives no file from outside it, whichever
+// way the wiki comes to it: an image, a script, a stylesheet, and what a
+// stylesheet names. The rest of the stylesheet is still read.
+describe('a wiki built from a directory that is not trusted reads no file from outside it', () => {
   const PNG = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
     'base64',
   );
-  let outer: string;
+  const INSIDE_PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhQGAWjR9awAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  const OUTSIDE = [
+    PNG.toString('base64'),
+    'SECRETJS',
+    'SECRETCSS',
+    Buffer.from('SECRETWOFF').toString('base64'),
+  ];
   let directory: string;
   let buildDirectory: string;
   let globalConfigDirectory: string;
 
   beforeAll(() => {
-    outer = mkdirSync('crossnote-build-wiki-images');
+    const outer = mkdirSync('crossnote-build-wiki-images');
     directory = path.join(outer, 'notes');
     fs.mkdirSync(directory);
     // `<directory>/../secret.png`, outside the directory.
     fs.writeFileSync(path.join(outer, 'secret.png'), PNG);
     const farther = mkdirSync('crossnote-build-wiki-images-outside');
-    fs.writeFileSync(path.join(farther, 'secret.png'), PNG);
-    fs.symlinkSync(
-      path.join(farther, 'secret.png'),
-      path.join(directory, 'link.png'),
+    fs.writeFileSync(path.join(farther, 'secret.js'), 'SECRETJS');
+    fs.writeFileSync(path.join(farther, 'secret.css'), 'SECRETCSS');
+    fs.writeFileSync(path.join(farther, 'secret.woff'), 'SECRETWOFF');
+    const links: Array<[string, string]> = [
+      ['link.png', path.join(outer, 'secret.png')],
+      ['linked.js', path.join(farther, 'secret.js')],
+      ['linked.css', path.join(farther, 'secret.css')],
+      ['linked-font.woff', path.join(farther, 'secret.woff')],
+    ];
+    for (const [name, target] of links) {
+      fs.symlinkSync(target, path.join(directory, name));
+    }
+    fs.writeFileSync(path.join(directory, 'inside.png'), INSIDE_PNG);
+    fs.writeFileSync(
+      path.join(directory, 'style.css'),
+      [
+        'body { background: url(inside.png); }',
+        'a { background: url(../secret.png); }',
+        'p { background: url(linked-font.woff); }',
+        '',
+      ].join('\n'),
     );
     fs.writeFileSync(
       path.join(directory, 'index.md'),
@@ -419,6 +449,14 @@ describe('a wiki built from a directory that is not trusted names no image from 
         '<img src="%252e%252e%252fsecret.png">',
         '',
         '![linked](link.png)',
+        '',
+        // Links: an `@import` of a script or a stylesheet is dropped while
+        // script execution is off, as it is in a wiki.
+        '[js](linked.js)',
+        '',
+        '[css](linked.css)',
+        '',
+        '[style](style.css)',
         '',
       ].join('\n'),
     );
@@ -438,16 +476,22 @@ describe('a wiki built from a directory that is not trusted names no image from 
       trusted,
     });
 
-  test('embeds none of them', async () => {
+  test('reads none of them, and the rest of the stylesheet still', async () => {
     const result = await build(false);
     expect(result.failures).toEqual([]);
-    expect(result.html).not.toContain(PNG.toString('base64'));
+    for (const outside of OUTSIDE) {
+      expect(result.html).not.toContain(outside);
+    }
+    expect(result.html).not.toContain('SECRETWOFF');
+    expect(result.html).toContain(INSIDE_PNG.toString('base64'));
   });
 
-  test('embeds them all while the directory is trusted', async () => {
+  test('reads them all while the directory is trusted', async () => {
     const result = await build();
     expect(result.failures).toEqual([]);
-    expect(result.html).toContain(PNG.toString('base64'));
+    for (const outside of OUTSIDE) {
+      expect(result.html).toContain(outside);
+    }
   });
 });
 

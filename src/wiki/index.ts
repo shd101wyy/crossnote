@@ -164,6 +164,11 @@ export async function buildWiki(
   );
   setCrossnoteBuildDirectory(buildDirectory);
   const trusted = options.trusted !== false;
+  // A directory that is not trusted gives no file from outside it: every file
+  // the wiki reads from one is judged as the engine judges the address of an
+  // image, links resolved.
+  const mayReadFrom = (root: string, file: string): boolean =>
+    trusted || isPathInsideDirectory(root, file);
 
   const { rootDirectories, notebooks } = await createNotebooksForDirectories(
     options.directories,
@@ -191,13 +196,17 @@ export async function buildWiki(
   // Token registry: one entry per distinct asset file, filled by the
   // addFileProtocol mapper while the templates are generated.
   const assetIds = new Map<string, string>(); // absolute path → token id
+  // The root a tokenized file was found under: what it names inside is
+  // judged against it. The build directory is crossnote's own (null).
+  const assetRoots = new Map<string, string | null>();
   let assetCounter = 0;
-  const tokenFor = (filePath: string): string => {
+  const tokenFor = (filePath: string, root: string | null): string => {
     const resolved = path.resolve(filePath);
     let id = assetIds.get(resolved);
     if (id === undefined) {
       id = String(assetCounter++);
       assetIds.set(resolved, id);
+      assetRoots.set(resolved, root);
     }
     return `${ASSET_TOKEN_PREFIX}${id}`;
   };
@@ -221,11 +230,10 @@ export async function buildWiki(
       // Invalid percent-encoding — the literal path is all we have.
     }
     for (const candidate of candidates) {
-      // A directory that is not trusted gives no file from outside it: each
-      // path that is read is judged where it is read, links resolved, as the
-      // engine judges the address of an image. The decoded path is not the
-      // one the engine judged.
-      if (!trusted && !isPathInsideDirectory(root, candidate)) {
+      // Each path that is read is judged where it is read, as the engine
+      // judges the address of an image. The decoded path is not the one the
+      // engine judged.
+      if (!mayReadFrom(root, candidate)) {
         continue;
       }
       try {
@@ -268,10 +276,13 @@ export async function buildWiki(
         if (relativeToBuild.startsWith('dependencies/reveal/css/theme/')) {
           return `${THEME_TOKEN_PREFIX}reveal`;
         }
-        return tokenFor(cleanPath);
+        return tokenFor(cleanPath, null);
       }
       for (const root of rootDirectories) {
-        if (!isPathWithinRoot(root, cleanPath)) {
+        if (
+          !isPathWithinRoot(root, cleanPath) ||
+          !mayReadFrom(root, cleanPath)
+        ) {
           continue;
         }
         if (isImagePath(cleanPath)) {
@@ -287,7 +298,7 @@ export async function buildWiki(
           SCRIPT_STYLE_EXTENSIONS.has(path.extname(cleanPath).toLowerCase())
         ) {
           // Workspace js/css (@import files) — inlined like build assets.
-          return tokenFor(cleanPath);
+          return tokenFor(cleanPath, root);
         }
         // Everything else (note links, …) keeps a root-relative path, which
         // the shell resolves against the wiki payload on click.
@@ -393,9 +404,14 @@ export async function buildWiki(
 
   const assets: Record<string, string> = {};
   for (const [filePath, id] of assetIds) {
+    // What a stylesheet of a directory names is judged like the stylesheet.
+    const root = assetRoots.get(filePath) ?? null;
     assets[id] =
       path.extname(filePath).toLowerCase() === '.css'
-        ? await readStylesheetWithInlinedUrls(filePath)
+        ? await readStylesheetWithInlinedUrls(
+            filePath,
+            (asset) => root === null || mayReadFrom(root, asset),
+          )
         : await fs.promises.readFile(filePath, 'utf-8').catch(() => '');
   }
   // The graph view page, assembled by the shell from these bundles.
@@ -733,9 +749,13 @@ async function fetchRemoteImage(url: string): Promise<string | null> {
 /**
  * Read a stylesheet and inline every `url(...)` it references (fonts,
  * images) as data URIs. Inlined stylesheets have no base URL inside a wiki
- * note document, so relative references would otherwise break.
+ * note document, so relative references would otherwise break. A reference
+ * `mayRead` refuses is left as it is written.
  */
-async function readStylesheetWithInlinedUrls(cssPath: string): Promise<string> {
+async function readStylesheetWithInlinedUrls(
+  cssPath: string,
+  mayRead: (assetPath: string) => boolean = () => true,
+): Promise<string> {
   let css: string;
   try {
     css = await fs.promises.readFile(cssPath, 'utf-8');
@@ -760,6 +780,9 @@ async function readStylesheetWithInlinedUrls(cssPath: string): Promise<string> {
         dataUri = '';
         try {
           const assetPath = path.resolve(directory, decodeURIComponent(ref));
+          if (!mayRead(assetPath)) {
+            return match;
+          }
           const extension = path.extname(assetPath).toLowerCase().slice(1);
           const mime =
             IMAGE_MIME_TYPES[extension] ??
