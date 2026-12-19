@@ -5,6 +5,12 @@ import * as path from 'path';
 import * as YAML from 'yaml';
 import { CodeChunkData } from '../code-chunk/code-chunk-data';
 import computeChecksum from '../lib/compute-checksum';
+import {
+  assertExportMayFill,
+  assertExportMayWrite,
+  isOutsideUntrustedNotebook,
+  untrustedNotebookRefusal,
+} from '../lib/paths';
 import { tocMarkerRegExp } from '../markdown-engine/page-markers';
 import { toc } from '../markdown-engine/toc';
 import {
@@ -157,8 +163,14 @@ function processOutputConfig(
 function loadOutputYAML(
   fileDirectoryPath: string,
   config: Record<string, unknown>,
+  notebook: Notebook,
 ) {
   const yamlPath = path.resolve(fileDirectoryPath, '_output.yaml');
+  // A file of the note's directory, read for the note: judged as a file a
+  // note names is, before it is read.
+  if (isOutsideUntrustedNotebook(notebook, yamlPath)) {
+    throw new Error(untrustedNotebookRefusal('Not exported', yamlPath));
+  }
   let yaml: string;
   try {
     yaml = fs.readFileSync(yamlPath, { encoding: 'utf-8' });
@@ -317,7 +329,7 @@ export async function pandocConvert(
   },
   config: Record<string, unknown> = {},
 ): Promise<string> {
-  config = loadOutputYAML(fileDirectoryPath, config);
+  config = loadOutputYAML(fileDirectoryPath, config, notebook);
   // TODO =>
   const args = [
     '-f',
@@ -403,6 +415,19 @@ export async function pandocConvert(
   // resolve paths in front-matter(yaml)
   // processConfigPaths config, fileDirectoryPath, projectDirectoryPath
 
+  let imageDirectoryPath = notebook.config.imageFolderPath;
+  if (imageDirectoryPath[0] === '/') {
+    imageDirectoryPath = path.resolve(
+      projectDirectoryPath,
+      '.' + imageDirectoryPath,
+    );
+  } else {
+    imageDirectoryPath = path.resolve(fileDirectoryPath, imageDirectoryPath);
+  }
+  // Before the note is transformed, which may start a program for an import.
+  assertExportMayWrite(notebook, outputFilePath);
+  assertExportMayFill(notebook, imageDirectoryPath);
+
   // process output config
   processOutputConfig(
     outputConfig || ({} as Record<string, unknown>),
@@ -464,15 +489,6 @@ export async function pandocConvert(
     args.push('--citeproc');
   }
 
-  let imageDirectoryPath = notebook.config.imageFolderPath;
-  if (imageDirectoryPath[0] === '/') {
-    imageDirectoryPath = path.resolve(
-      projectDirectoryPath,
-      '.' + imageDirectoryPath,
-    );
-  } else {
-    imageDirectoryPath = path.resolve(fileDirectoryPath, imageDirectoryPath);
-  }
   await mkdirp.sync(imageDirectoryPath); // create imageDirectoryPath
 
   const { outputString } = await processGraphs(text, {

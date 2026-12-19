@@ -1,4 +1,4 @@
-import { symlinkSync, writeFileSync } from 'fs';
+import { mkdirSync as makeDirectory, symlinkSync, writeFileSync } from 'fs';
 import * as path from 'path';
 import { isPathInsideDirectory } from '../../src/lib/paths';
 import { mkdirSync, track } from '../../src/lib/temp';
@@ -110,4 +110,38 @@ describe('isPathInsideDirectory', () => {
 
     expect(isPathInsideDirectory(directory, first)).toBe(true);
   });
+
+  // Whether the disk tells `notebook` from `NoteBook`: macOS and Windows do
+  // not, Linux does.
+  const caseInsensitive = (() => {
+    const probe = mkdirSync({ prefix: 'xnote-case-' });
+    try {
+      makeDirectory(path.join(probe, 'k'));
+      makeDirectory(path.join(probe, 'K'));
+      return false;
+    } catch {
+      return true;
+    }
+  })();
+  const onADiskThatIgnoresCase = caseInsensitive ? it : it.skip;
+
+  onADiskThatIgnoresCase(
+    'a directory reached in another case is the same one',
+    () => {
+      const parent = mkdirSync({ prefix: 'xnote-case-' });
+      makeDirectory(path.join(parent, 'NoteBook'));
+      writeFileSync(path.join(parent, 'NoteBook', 'a.md'), 'x');
+      const spelled = path.join(parent, 'notebook');
+
+      expect(
+        isPathInsideDirectory(spelled, path.join(parent, 'NoteBook', 'a.md')),
+      ).toBe(true);
+      expect(
+        isPathInsideDirectory(spelled, path.join(spelled, 'note.html')),
+      ).toBe(true);
+      expect(
+        isPathInsideDirectory(parent, path.join(spelled, 'note.html')),
+      ).toBe(true);
+    },
+  );
 });

@@ -18,9 +18,12 @@ export function toSVGMarkdown(
     svgZoom,
     svgWidth,
     svgHeight,
+    mayWrite,
   }: {
     markdownDirectoryPath: string;
     svgDirectoryPath?: string;
+    /** Judges a file the pages are about to be written over; may throw. */
+    mayWrite?: (file: string) => void;
     svgZoom?: string;
     svgWidth?: string;
     svgHeight?: string;
@@ -35,6 +38,18 @@ export function toSVGMarkdown(
     }
 
     const svgFilePrefix = computeChecksum(pdfFilePath) + '_';
+
+    // pdf2svg overwrites the pages of this file it finds in the directory: a
+    // link of that name to a file outside the notebook is judged before the
+    // program runs, as the file it would write.
+    if (mayWrite && fs.existsSync(svgDirectoryPath)) {
+      const pageOfThisFile = new RegExp(`^${svgFilePrefix}\\d+\\.svg$`);
+      for (const name of fs.readdirSync(svgDirectoryPath)) {
+        if (pageOfThisFile.test(name)) {
+          mayWrite(path.resolve(svgDirectoryPath, name));
+        }
+      }
+    }
 
     // SECURITY: do NOT use `shell: true`. `pdfFilePath` can come from a
     // markdown `@import "…"` (auto-rendered on preview), so running through a

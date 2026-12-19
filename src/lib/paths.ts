@@ -22,7 +22,10 @@ export function isPathInsideDirectory(
 ): boolean {
   const realpath = (p: string, linksFollowed = 0): string => {
     try {
-      return fs.realpathSync(p);
+      // The native one gives a path the case it has on the disk: on macOS a
+      // directory reached as `notes` is `Notes`, and the two spellings are
+      // one directory.
+      return (fs.realpathSync.native ?? fs.realpathSync)(p);
     } catch {
       if (linksFollowed < 40) {
         try {
@@ -53,7 +56,7 @@ export function isPathInsideDirectory(
   );
 }
 
-/** What the two functions below need of a notebook. */
+/** What the functions below need of a notebook. */
 export interface NotebookTrust {
   readonly trusted: boolean;
   readonly notebookPath: { readonly fsPath: string };
@@ -76,4 +79,33 @@ export function isOutsideUntrustedNotebook(
 /** What the page says where a note named such a file, and nothing was done. */
 export function untrustedNotebookRefusal(what: string, target: string): string {
   return `${what}: "${target}" is outside this notebook, which is not trusted`;
+}
+
+/**
+ * A file an export of a note is about to write. A notebook the user does not
+ * vouch for names no file outside it, by the path of the note — a link inside
+ * the notebook may lead out of it — no more than by its front matter, so this
+ * throws the refusal before anything is written.
+ */
+export function assertExportMayWrite(
+  notebook: NotebookTrust,
+  absolutePath: string,
+): void {
+  if (isOutsideUntrustedNotebook(notebook, absolutePath)) {
+    throw new Error(untrustedNotebookRefusal('Not exported', absolutePath));
+  }
+}
+
+/**
+ * A directory an export of a note is about to fill, judged by a file it
+ * would write in it: the directory of the notebook itself is allowed, as an
+ * image folder may be its root.
+ */
+export function assertExportMayFill(
+  notebook: NotebookTrust,
+  directoryPath: string,
+): void {
+  if (isOutsideUntrustedNotebook(notebook, path.join(directoryPath, 'x'))) {
+    throw new Error(untrustedNotebookRefusal('Not exported', directoryPath));
+  }
 }
