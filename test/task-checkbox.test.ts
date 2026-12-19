@@ -1,0 +1,385 @@
+import * as fs from 'fs/promises';
+import * as os from 'os';
+import * as path from 'path';
+import { load } from 'cheerio';
+import { toggleTaskCheckboxLine } from '../src/lib/task-checkbox';
+import { Notebook } from '../src/notebook';
+
+const MARKER = /^\[[ xX]\]$/;
+const OPTIONS = {
+  useRelativeFilePath: false,
+  isForPreview: true,
+  hideFrontMatter: true,
+} as const;
+
+describe('a task checkbox anywhere in a line', () => {
+  let notebookPath: string;
+  let notebook: Notebook;
+
+  beforeEach(async () => {
+    notebookPath = await fs.mkdtemp(
+      path.join(os.tmpdir(), 'crossnote-task-checkbox-'),
+    );
+    await fs.writeFile(path.join(notebookPath, 'note.md'), '');
+    await fs.writeFile(path.join(notebookPath, 'other.md'), '- [ ] other\n');
+    await fs.writeFile(path.join(notebookPath, 'part.md'), '- [x] part\n');
+    notebook = await Notebook.init({
+      notebookPath,
+      config: { markdownParser: 'markdown-it', enableTaskCheckboxSyntax: true },
+    });
+  });
+
+  afterEach(async () => {
+    await fs.rm(notebookPath, { recursive: true, force: true });
+  });
+
+  type Checkbox = {
+    line: number | null;
+    offset: number | null;
+    checked: boolean;
+    leading: boolean;
+    inTaskItem: boolean;
+    embedded: boolean;
+  };
+
+  /** The checkboxes of the page the preview renders, with what they name. */
+  const checkboxesOf = async (
+    markdown: string,
+    file = 'note.md',
+  ): Promise<Checkbox[]> => {
+    const { html } = await notebook
+      .getNoteMarkdownEngine(file)
+      .parseMD(markdown, OPTIONS);
+    const $ = load(html);
+    return $('input.task-list-item-checkbox')
+      .map((_, element) => {
+        const line = $(element).attr('data-source-line');
+        const offset = $(element).attr('data-checkbox-offset');
+        const parent = $(element).parent();
+        return {
+          line: line === undefined ? null : Number(line),
+          offset: offset === undefined ? null : Number(offset),
+          checked: $(element).attr('checked') !== undefined,
+          leading: $(element).hasClass('task-list-item-leading'),
+          inTaskItem: parent.is('li.task-list-item'),
+          embedded: $(element).parents('.wikilink-embed-content').length > 0,
+        };
+      })
+      .get();
+  };
+
+  /**
+   * The line and the column of `[` of every checkbox of the note itself that
+   * names a line — an embedded note's name the lines of their own file.
+   */
+  const located = async (
+    markdown: string,
+    file = 'note.md',
+  ): Promise<Array<[number, number, boolean]>> =>
+    (await checkboxesOf(markdown, file))
+      .filter(
+        (checkbox) =>
+          !checkbox.embedded &&
+          checkbox.line !== null &&
+          checkbox.offset !== null,
+      )
+      .map((checkbox) => [
+        checkbox.line as number,
+        checkbox.offset as number,
+        checkbox.checked,
+      ]);
+
+  describe('names the line and the column of its marker', () => {
+    test.each([
+      [
+        'in prose',
+        'a [ ] b [x] c\n',
+        [
+          [1, 2, false],
+          [1, 8, true],
+        ],
+      ],
+      ['in a heading', '# Done [x]\n', [[1, 7, true]]],
+      [
+        'in a heading with an anchor written after it',
+        '# Done [x] {#custom}\n',
+        [[1, 7, true]],
+      ],
+      [
+        'on the lines of a paragraph',
+        'a [ ] b\nc [X] d\n',
+        [
+          [1, 2, false],
+          [2, 2, true],
+        ],
+      ],
+      [
+        'on the lines of a list item',
+        '- a\n  b [ ]\n  c [x]\n',
+        [
+          [2, 4, false],
+          [3, 4, true],
+        ],
+      ],
+      [
+        'after the bullet of a quoted list item',
+        '> - [ ] task\n',
+        [[1, 4, false]],
+      ],
+      [
+        'after the bullet of an indented ordered list item',
+        '  1) [x] task\n',
+        [[1, 5, true]],
+      ],
+      [
+        'in a table',
+        '| a | b [ ] |\n|---|---|\n| [x] | c [ ] d |\n| [ ] | [ ] |\n',
+        [
+          [1, 8, false],
+          [3, 2, true],
+          [3, 10, false],
+          [4, 2, false],
+          [4, 8, false],
+        ],
+      ],
+      [
+        'in a cell after an escaped pipe',
+        '| a \\| [ ] |\n|---|\n',
+        [[1, 7, false]],
+      ],
+      [
+        'in a cell after one that has none',
+        '| q | [x](a) | [x] |\n|---|---|---|\n',
+        [[1, 15, true]],
+      ],
+      [
+        'in a cell whose text the cell before ends with',
+        '| a \\| y | y \\| y [ ] |\n|---|---|\n',
+        [[1, 18, false]],
+      ],
+      [
+        'after the bullet, and in the text of the item',
+        '- [x] done [ ] todo\n',
+        [
+          [1, 2, true],
+          [1, 11, false],
+        ],
+      ],
+      [
+        'in a loose list',
+        '- [ ] a\n\n- [X] b\n',
+        [
+          [1, 2, false],
+          [3, 2, true],
+        ],
+      ],
+      [
+        'after a code span over a line break',
+        'a `[ ]\nb` [ ] c',
+        [[2, 3, false]],
+      ],
+      [
+        'after a code element closes',
+        '<code>a [ ] b</code> [x]',
+        [[1, 21, true]],
+      ],
+      [
+        'before a bracket, as the extension read it',
+        '[ ][x]\n',
+        [[1, 0, false]],
+      ],
+      // markdown-it takes a bracket in the text of a link for the end of a
+      // text that is no link, so what follows is prose.
+      [
+        'in the text of what was meant to be a link',
+        '[a [ ] b](a.md)',
+        [[1, 3, false]],
+      ],
+      [
+        'in the text of what was meant to be a reference link',
+        '[a [x] b][ref]\n\n[ref]: a.md',
+        [[1, 3, true]],
+      ],
+      ['after an inline embed', '![[other]] [ ] task', [[1, 11, false]]],
+      [
+        'after a leading marker the transformer rewrote, twice',
+        '- [x] done [ ] todo [ ] later',
+        [
+          [1, 2, true],
+          [1, 11, false],
+          [1, 20, false],
+        ],
+      ],
+      [
+        'after a lone CR',
+        'a\rb [ ]\r- [x] task\n',
+        [
+          [2, 2, false],
+          [3, 2, true],
+        ],
+      ],
+      ['in a file with CRLF line endings', 'a\r\nb [ ]\r\n', [[2, 2, false]]],
+      [
+        'after front matter',
+        '---\ntitle: note\n---\na [ ] b\n',
+        [[4, 2, false]],
+      ],
+    ])('%s', async (_name, markdown, expected) => {
+      const found = await located(markdown);
+      expect(found).toEqual(expected);
+      // Each names a marker of the note, and only that one is toggled.
+      // Lines are counted as VS Code counts them.
+      const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
+      const toggled = lines.map((line, index) => {
+        const columns = found
+          .filter(([at]) => at === index + 1)
+          .map(([, offset]) => offset)
+          .sort((a, b) => b - a);
+        for (const column of columns) {
+          expect(line.slice(column, column + 3)).toMatch(MARKER);
+          lines[index] = toggleTaskCheckboxLine(line, column) ?? line;
+        }
+        return lines[index];
+      });
+      expect(toggled.join('\n')).not.toBe(markdown);
+    });
+  });
+
+  describe('stays text where the parser reads something else', () => {
+    test.each([
+      ['a code span', '`[ ]` and `[x]`'],
+      ['a code span over a line break', 'a `[ ]\nb` and c'],
+      ['an escaped bracket', '\\[ ] and \\[x]'],
+      ['an inline formula', '$[ ]$ and $[x]$'],
+      ['the alt text of an image', '![a [ ] b](x.png) and ![ ](x.png)'],
+      ['a link', '[ ](a.md) and [x](a.md)'],
+      ['a wikilink', '[[x]] and [[note#x]]'],
+      ['a possible definition of a link that is not blank', 'a\n\nb [x]: a.md'],
+      ['an open code element', '<code>a [ ] b</code>'],
+      [
+        'an open pre element around a code element',
+        '<pre>a<code>b</code>c [ ]</pre>',
+      ],
+      ['a self-closing code element', '<code/>a [ ]'],
+      ['a marker that is not one', '[/] and [-] and [y]'],
+      ['an indented code block', '    a [ ] b'],
+    ])('%s', async (_name, markdown) => {
+      expect(await located(markdown)).toEqual([]);
+      const { html } = await notebook
+        .getNoteMarkdownEngine('note.md')
+        .parseMD(markdown, OPTIONS);
+      expect(html).not.toContain('task-list-item-checkbox');
+      // The alt text of an image is shown as written.
+      if (_name === 'the alt text of an image') {
+        expect(html).toContain('alt="a [ ] b"');
+      }
+    });
+
+    test.each([
+      ['a fenced code block', '```md\n- [ ] task\na [ ] b\n```\n'],
+      ['an HTML block', '<div>\n[ ] a\n</div>\n'],
+      ['a formula block', '$$\n[ ] a\n$$\n'],
+      ['a definition list of links', '[x]: a.md\n\nb\n'],
+    ])('%s', async (_name, markdown) => {
+      expect(await checkboxesOf(markdown)).toEqual([]);
+    });
+  });
+
+  // The page of an export marks the checkbox that takes the place of its
+  // item's bullet; the webview marks the preview the same way.
+  describe('in an export', () => {
+    test('marks the checkbox that leads its item, and only it', async () => {
+      const markdown =
+        '- [x] done [ ] todo\n\n> - [ ] task\n\n- more [ ] here\n\n| [ ] | x |\n|---|---|\n';
+      const engine = notebook.getNoteMarkdownEngine('note.md');
+      const { html: body } = await engine.parseMD(markdown, {
+        useRelativeFilePath: false,
+        isForPreview: false,
+        hideFrontMatter: true,
+      });
+      const html = await engine.generateHTMLTemplateForExport(
+        body,
+        {},
+        {
+          isForPrint: false,
+          isForPrince: false,
+          offline: false,
+          embedLocalImages: false,
+        },
+      );
+      const $ = load(html);
+      expect($('input.task-list-item-checkbox')).toHaveLength(5);
+      expect($('li.task-list-item')).toHaveLength(2);
+      const leading = $('input.task-list-item-leading')
+        .map((_, element) => $(element).parent().text().trim().split(/\s+/)[0])
+        .get();
+      expect(leading).toEqual(['done', 'task']);
+    });
+  });
+
+  describe('the option', () => {
+    test('is off unless the notebook says otherwise', async () => {
+      const plain = await Notebook.init({
+        notebookPath,
+        config: { markdownParser: 'markdown-it' },
+      });
+      const { html } = await plain
+        .getNoteMarkdownEngine('note.md')
+        .parseMD('- [ ] task [ ] and a [x] b\n', OPTIONS);
+      // The task list of GFM is the transformer's, as before.
+      expect(html).toContain('task-list-item-checkbox');
+      expect(html).toContain('[ ] and a [x] b');
+    });
+  });
+
+  describe('what is not clicked', () => {
+    test('an imported file has no line to name', async () => {
+      const found = await checkboxesOf('@import "part.md"\n');
+      expect(found).toHaveLength(1);
+      expect(found[0].line).toBeNull();
+    });
+
+    test('an embedded note names the lines of its own file', async () => {
+      const found = await checkboxesOf('a ![[other]] b\n');
+      expect(found).toHaveLength(1);
+      expect(found[0]).toMatchObject({ line: 1, offset: 2, embedded: true });
+    });
+
+    test('a render without a source map', async () => {
+      const html = notebook.renderMarkdown('a [ ] b\n', {
+        isForPreview: false,
+      });
+      expect(html).toContain('task-list-item-checkbox');
+      expect(html).not.toContain('data-source-line');
+    });
+  });
+
+  test('a marker far down a long line is found at no cost worth naming', async () => {
+    const prose = 'lorem ipsum dolor sit amet '.repeat(4000);
+    const markdown = `${prose}a [ ] b\n`;
+    const started = Date.now();
+    expect(await located(markdown)).toEqual([[1, prose.length + 2, false]]);
+    expect(Date.now() - started).toBeLessThan(2000);
+  });
+});
+
+describe('toggleTaskCheckboxLine', () => {
+  test('toggles the marker at the offset, and nothing else without one', () => {
+    expect(toggleTaskCheckboxLine('- [x] done [ ] todo', 2)).toBe(
+      '- [ ] done [ ] todo',
+    );
+    expect(toggleTaskCheckboxLine('- [x] done [ ] todo', 11)).toBe(
+      '- [x] done [x] todo',
+    );
+    expect(toggleTaskCheckboxLine('- [x] done [ ] todo', 3)).toBeUndefined();
+    expect(toggleTaskCheckboxLine('- [x] done [ ] todo', 19)).toBeUndefined();
+    expect(toggleTaskCheckboxLine('- [x] done [ ] todo', -1)).toBeUndefined();
+  });
+
+  test('names the first marker on the line without an offset', () => {
+    expect(toggleTaskCheckboxLine('- [ ] task')).toBe('- [x] task');
+    expect(toggleTaskCheckboxLine('- [X] task')).toBe('- [ ] task');
+    expect(toggleTaskCheckboxLine('- [x] [ ] task')).toBe('- [x] [x] task');
+    expect(toggleTaskCheckboxLine('- task')).toBeUndefined();
+  });
+});

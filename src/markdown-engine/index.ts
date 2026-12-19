@@ -1798,7 +1798,10 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       `;
     }
 
-    // task list script
+    // task list: the bullet of an item is hidden by the checkbox that leads
+    // it — the first thing in the item, its own or in its first paragraph.
+    // A checkbox in the middle of an item (`enableTaskCheckboxSyntax`) is
+    // left to the text, and so is the bullet.
     if (html.indexOf('task-list-item-checkbox') >= 0) {
       const $ = cheerio.load('<div>' + html + '</div>');
       $('.task-list-item-checkbox').each((index: number, elem: Element) => {
@@ -1807,8 +1810,16 @@ sidebarTOCBtn.addEventListener('click', function(event) {
         if (!$li[0].name.match(/^li$/i)) {
           $li = $li.parent();
         }
-        if ($li[0].name.match(/^li$/i)) {
+        if (!$li[0].name.match(/^li$/i)) {
+          return;
+        }
+        let $first = $li.contents().first();
+        if ($first[0] && ($first[0] as Element).name === 'p') {
+          $first = $first.contents().first();
+        }
+        if ($first[0] === elem) {
           $li.addClass('task-list-item');
+          $elem.addClass('task-list-item-leading');
         }
       });
       html = $.html();
@@ -3925,6 +3936,11 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       }
       html = this.notebook.renderMarkdown(outputString, {
         isForPreview: options.isForPreview,
+        // The lines of the note as the transformer got them, for a checkbox
+        // to name its column in the line the note has.
+        ...(this.notebook.config.enableTaskCheckboxSyntax
+          ? { sourceLines: inputString.replace(/\r\n?/g, '\n').split('\n') }
+          : {}),
       });
     }
 

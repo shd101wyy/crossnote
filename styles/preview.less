@@ -551,3 +551,13 @@ body[data-preview-theme='dark'] .crossnote {
     rgba(248, 81, 73, 0.35)
   );
 }
+
+// A checkbox that is not the bullet of a list item (`enableTaskCheckboxSyntax`)
+// sits in the text: the themes pull every `.task-list-item-checkbox` into the
+// place of the bullet.
+.crossnote {
+  input.task-list-item-checkbox:not(.task-list-item-leading) {
+    margin: 0 0.25em 0.15em 0.05em;
+    vertical-align: middle;
+  }
+}
