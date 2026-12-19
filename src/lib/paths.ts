@@ -22,7 +22,10 @@ export function isPathInsideDirectory(
 ): boolean {
   const realpath = (p: string, linksFollowed = 0): string => {
     try {
-      return fs.realpathSync(p);
+      // The native one gives a path the case it has on the disk: on macOS a
+      // directory reached as `notes` is `Notes`, and the two spellings are
+      // one directory.
+      return (fs.realpathSync.native ?? fs.realpathSync)(p);
     } catch {
       if (linksFollowed < 40) {
         try {
