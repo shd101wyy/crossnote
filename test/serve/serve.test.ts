@@ -963,11 +963,16 @@ describe('crossnote serve in a directory that is not trusted', () => {
       path.join(workspace, '.crossnote', 'config.js'),
       '({ enableTypographer: true })',
     );
-    const outsideFile = path.join(
-      mkdirSync('crossnote-serve-outside'),
-      'secret.txt',
-    );
+    const outside = mkdirSync('crossnote-serve-outside');
+    const outsideFile = path.join(outside, 'secret.txt');
     fs.writeFileSync(outsideFile, 'TOP SECRET outside the notebook');
+    // And links inside the directory to files outside it.
+    const outsidePng = path.join(outside, 'secret.png');
+    fs.writeFileSync(outsidePng, 'LINKED PNG');
+    fs.symlinkSync(outsidePng, path.join(workspace, 'link.png'));
+    const outsideNote = path.join(outside, 'linked.md');
+    fs.writeFileSync(outsideNote, '# TOP SECRET LINKED NOTE\n');
+    fs.symlinkSync(outsideNote, path.join(workspace, 'linked.md'));
     const importPath = path
       .relative(workspace, outsideFile)
       .split(path.sep)
@@ -992,6 +997,16 @@ describe('crossnote serve in a directory that is not trusted', () => {
 
   afterAll(async () => {
     await server.close();
+  });
+
+  test('gives no file through a link to outside the directory', async () => {
+    expect((await fetch(`${server.url}/files/link.png`)).status).toBe(404);
+    const preview = await fetch(
+      `${server.url}/preview?file=${encodeURIComponent(
+        path.join(workspace, 'linked.md'),
+      )}`,
+    );
+    expect(await preview.text()).not.toContain('TOP SECRET LINKED');
   });
 
   test("renders without the directory's own config and without a file from outside it", async () => {
@@ -1051,5 +1066,41 @@ describe('crossnote serve in a directory that is not trusted', () => {
     expect(wiki).toContain('window.__CROSSNOTE_WIKI__');
     expect(wiki).not.toContain('TOP SECRET');
     expect(wiki).not.toContain('“quoted”');
+  });
+});
+
+// A directory that is trusted reads through a link to a file outside it, as
+// a notebook the extension opens in a trusted workspace does.
+describe('crossnote serve in a directory that is trusted', () => {
+  let workspace: string;
+  let server: ServeServer;
+
+  beforeAll(async () => {
+    workspace = mkdirSync('crossnote-serve-linked');
+    const outside = mkdirSync('crossnote-serve-linked-outside');
+    const outsidePng = path.join(outside, 'linked.png');
+    fs.writeFileSync(outsidePng, 'LINKED PNG');
+    fs.symlinkSync(outsidePng, path.join(workspace, 'link.png'));
+    const buildDirectory = mkdirSync('crossnote-serve-linked-build');
+    writeFakeBuildDirectory(buildDirectory);
+    server = await startServeServer({
+      directories: [workspace],
+      port: 0,
+      crossnoteBuildDirectory: buildDirectory,
+      globalConfigDirectory: path.join(
+        mkdirSync('crossnote-serve-linked-global'),
+        'crossnote',
+      ),
+    });
+  });
+
+  afterAll(async () => {
+    await server.close();
+  });
+
+  test('gives a file through a link to outside the directory', async () => {
+    const file = await fetch(`${server.url}/files/link.png`);
+    expect(file.status).toBe(200);
+    expect(await file.text()).toBe('LINKED PNG');
   });
 });

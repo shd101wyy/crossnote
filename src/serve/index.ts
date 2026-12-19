@@ -6,6 +6,7 @@ import type * as vscode from 'vscode';
 import { SHA256 } from 'crypto-js';
 import { MarkdownEngineOutput, Notebook, utility } from '../index';
 import { jsonForScript } from '../lib/json-for-script';
+import { isPathInsideDirectory } from '../lib/paths';
 import { NotebookConfig, WebviewConfig } from '../notebook';
 import { constructGraphView } from '../notebook/graph-view';
 import {
@@ -215,11 +216,19 @@ export async function startServeServer(
     return pathToFileURL(filePath).href;
   });
 
+  // While the directories are not trusted, a link inside one to a file
+  // outside it gives none: a file the server reads is judged as the engine
+  // judges a file a note names, links resolved.
+  function withinRoot(root: string, filePath: string): boolean {
+    return (
+      isPathWithinRoot(root, filePath) &&
+      (options.trusted !== false || isPathInsideDirectory(root, filePath))
+    );
+  }
+
   function rootIndexOf(absolutePath: string): number {
     const resolved = path.resolve(absolutePath);
-    return rootDirectories.findIndex((root) =>
-      isPathWithinRoot(root, resolved),
-    );
+    return rootDirectories.findIndex((root) => withinRoot(root, resolved));
   }
 
   function notebookForFile(absolutePath: string): Notebook | null {
@@ -786,6 +795,7 @@ export async function startServeServer(
           '/files',
           urlPath,
           Number.isInteger(preferredRoot) ? preferredRoot : null,
+          withinRoot,
         );
         if (file) {
           serveFileFromPath(response, file);

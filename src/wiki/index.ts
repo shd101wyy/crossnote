@@ -3,6 +3,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type * as vscode from 'vscode';
 import { jsonForScript } from '../lib/json-for-script';
+import { isPathInsideDirectory } from '../lib/paths';
 import { MarkdownEngine, MarkdownEngineOutput } from '../markdown-engine';
 import type { WebviewConfig } from '../notebook';
 import { previewHostShimScript } from '../serve/preview-host-shim';
@@ -162,6 +163,7 @@ export async function buildWiki(
     options.crossnoteBuildDirectory ?? getCrossnoteBuildDirectory(),
   );
   setCrossnoteBuildDirectory(buildDirectory);
+  const trusted = options.trusted !== false;
 
   const { rootDirectories, notebooks } = await createNotebooksForDirectories(
     options.directories,
@@ -200,7 +202,7 @@ export async function buildWiki(
     return `${ASSET_TOKEN_PREFIX}${id}`;
   };
 
-  const dataUriForImage = (filePath: string): string | null => {
+  const dataUriForImage = (root: string, filePath: string): string | null => {
     const extension = path.extname(filePath).toLowerCase().slice(1);
     const mime = IMAGE_MIME_TYPES[extension];
     if (!mime) {
@@ -219,6 +221,13 @@ export async function buildWiki(
       // Invalid percent-encoding — the literal path is all we have.
     }
     for (const candidate of candidates) {
+      // A directory that is not trusted gives no file from outside it: each
+      // path that is read is judged where it is read, links resolved, as the
+      // engine judges the address of an image. The decoded path is not the
+      // one the engine judged.
+      if (!trusted && !isPathInsideDirectory(root, candidate)) {
+        continue;
+      }
       try {
         const base64 = fs.readFileSync(candidate).toString('base64');
         return `data:${mime};base64,${base64}`;
@@ -268,7 +277,7 @@ export async function buildWiki(
         if (isImagePath(cleanPath)) {
           // Images must be final in the note HTML itself — the webview's
           // sanitizer would strip an unknown asset-token scheme.
-          const dataUri = dataUriForImage(cleanPath);
+          const dataUri = dataUriForImage(root, cleanPath);
           if (dataUri) {
             return dataUri;
           }

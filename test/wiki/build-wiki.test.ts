@@ -383,6 +383,74 @@ describe('a wiki built from a directory that is not trusted', () => {
   });
 });
 
+// An image from outside the directory, named so that the path is read twice:
+// once by the engine, which finds a name inside the directory, and once more
+// by the wiki's mapper, which decodes it to the file outside. And a link
+// inside the directory to a file outside it.
+describe('a wiki built from a directory that is not trusted names no image from outside it', () => {
+  const PNG = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==',
+    'base64',
+  );
+  let outer: string;
+  let directory: string;
+  let buildDirectory: string;
+  let globalConfigDirectory: string;
+
+  beforeAll(() => {
+    outer = mkdirSync('crossnote-build-wiki-images');
+    directory = path.join(outer, 'notes');
+    fs.mkdirSync(directory);
+    // `<directory>/../secret.png`, outside the directory.
+    fs.writeFileSync(path.join(outer, 'secret.png'), PNG);
+    const farther = mkdirSync('crossnote-build-wiki-images-outside');
+    fs.writeFileSync(path.join(farther, 'secret.png'), PNG);
+    fs.symlinkSync(
+      path.join(farther, 'secret.png'),
+      path.join(directory, 'link.png'),
+    );
+    fs.writeFileSync(
+      path.join(directory, 'index.md'),
+      [
+        '# Home',
+        '',
+        '![encoded](%252e%252e%252fsecret.png)',
+        '',
+        '<img src="%252e%252e%252fsecret.png">',
+        '',
+        '![linked](link.png)',
+        '',
+      ].join('\n'),
+    );
+    buildDirectory = mkdirSync('crossnote-build-wiki-images-build');
+    writeFakeBuildDirectory(buildDirectory);
+    globalConfigDirectory = path.join(
+      mkdirSync('crossnote-build-wiki-images-global'),
+      'crossnote',
+    );
+  });
+
+  const build = (trusted?: boolean) =>
+    buildWiki({
+      directories: [directory],
+      crossnoteBuildDirectory: buildDirectory,
+      globalConfigDirectory,
+      trusted,
+    });
+
+  test('embeds none of them', async () => {
+    const result = await build(false);
+    expect(result.failures).toEqual([]);
+    expect(result.html).not.toContain(PNG.toString('base64'));
+  });
+
+  test('embeds them all while the directory is trusted', async () => {
+    const result = await build();
+    expect(result.failures).toEqual([]);
+    expect(result.html).toContain(PNG.toString('base64'));
+  });
+});
+
 describe('crossnote build-wiki CLI argument parsing', () => {
   test('parses -o/--output and shared options', () => {
     expect(parseBuildWikiArgs(['-o', 'out.html'])).toEqual({

@@ -68,6 +68,9 @@ export const BASE_SECURITY_HEADERS: Record<string, string> = {
  * that the URL mapper appends) disambiguates, and the remaining roots are
  * tried in order as a fallback.
  *
+ * `mayRead` says whether the file under the root it was found in is the
+ * server's to give; every file is while it is not given.
+ *
  * Returns the resolved file path or null (traversal / not found).
  */
 export function resolveMountedFile(
@@ -75,6 +78,7 @@ export function resolveMountedFile(
   urlPrefix: string,
   urlPath: string,
   preferredRootIndex: number | null,
+  mayRead: (root: string, filePath: string) => boolean = () => true,
 ): string | null {
   let relativePath: string;
   try {
@@ -102,7 +106,7 @@ export function resolveMountedFile(
       root,
       `.${path.sep}${relativePath.replace(/\//g, path.sep)}`,
     );
-    if (!isPathWithinRoot(root, filePath)) {
+    if (!isPathWithinRoot(root, filePath) || !mayRead(root, filePath)) {
       continue;
     }
     try {
