@@ -7,6 +7,7 @@ import { mkdirp } from 'mkdirp';
 import * as path from 'path';
 import { CodeChunkData } from '../code-chunk/code-chunk-data';
 import computeChecksum from '../lib/compute-checksum';
+import { assertExportMayWrite } from '../lib/paths';
 import { tocMarkerRegExp } from '../markdown-engine/page-markers';
 import { toc } from '../markdown-engine/toc';
 import {
@@ -241,6 +242,9 @@ export async function markdownConvert(
   } else {
     imageDirectoryPath = path.resolve(fileDirectoryPath, configImageDir);
   }
+  // Before the first image is written into its directory.
+  assertExportMayWrite(notebook, outputFilePath);
+  assertExportMayWrite(notebook, imageDirectoryPath);
 
   const useRelativeFilePath = !config['absolute_image_path'];
 

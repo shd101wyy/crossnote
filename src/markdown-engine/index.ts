@@ -27,6 +27,7 @@ import { cssForStyle } from '../lib/css-for-style';
 import { mapAbsoluteCssUrls } from '../lib/css-urls';
 import { jsonForScript } from '../lib/json-for-script';
 import {
+  assertExportMayWrite,
   isOutsideUntrustedNotebook,
   isPathInsideDirectory,
   untrustedNotebookRefusal,
@@ -1938,6 +1939,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     runAllCodeChunks = false,
   }: { offline?: boolean; runAllCodeChunks?: boolean } = {}): Promise<string> {
     const dest = withExtension(this.filePath, 'html');
+    assertExportMayWrite(this.notebook, dest);
 
     const html = await this.htmlExportDocument({ offline, runAllCodeChunks });
 
@@ -1951,12 +1953,14 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       // Copied in full before the export is reported as written. The file
       // is opened, and the presentation started, as soon as the export
       // returns: reveal.js 6 does not start from a truncated plugin.
+      const notesFile = path.resolve(depsDirName, 'notes.js');
+      assertExportMayWrite(this.notebook, notesFile);
       fs.copyFileSync(
         path.resolve(
           utility.getCrossnoteBuildDirectory(),
           './dependencies/reveal/plugin/notes/notes.js',
         ),
-        path.resolve(depsDirName, 'notes.js'),
+        notesFile,
       );
     }
 
@@ -2029,6 +2033,8 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     openFileAfterGeneration?: boolean;
   } = {}): Promise<string> {
     assertFileType(fileType);
+    const dest = withExtension(this.filePath, fileType);
+    assertExportMayWrite(this.notebook, dest);
     const inputString = await this.fs.readFile(this.filePath);
     let html;
     let yamlConfig;
@@ -2039,7 +2045,6 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       isForPreview: false,
       runAllCodeChunks,
     }));
-    const dest = withExtension(this.filePath, fileType);
 
     html = await this.generateHTMLTemplateForExport(html, yamlConfig, {
       isForPrint: true,
@@ -2231,6 +2236,8 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     runAllCodeChunks?: boolean;
     openFileAfterGeneration?: boolean;
   } = {}): Promise<string> {
+    const dest = withExtension(this.filePath, 'pdf');
+    assertExportMayWrite(this.notebook, dest);
     const inputString = await this.fs.readFile(this.filePath);
     let html;
     let yamlConfig;
@@ -2241,7 +2248,6 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       isForPreview: false,
       runAllCodeChunks,
     }));
-    const dest = withExtension(this.filePath, 'pdf');
 
     html = await this.generateHTMLTemplateForExport(html, yamlConfig, {
       isForPrint: true,
@@ -2374,6 +2380,9 @@ sidebarTOCBtn.addEventListener('click', function(event) {
     begunBySave?: boolean;
   }): Promise<string> {
     assertFileType(fileType);
+    const extname = path.extname(this.filePath);
+    const dest = withExtension(this.filePath, fileType.toLowerCase());
+    assertExportMayWrite(this.notebook, dest);
     const inputString = await this.fs.readFile(this.filePath);
     const emojiToSvg = fileType === 'pdf';
     let html;
@@ -2386,9 +2395,6 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       runAllCodeChunks,
       emojiToSvg,
     }));
-
-    const extname = path.extname(this.filePath);
-    const dest = withExtension(this.filePath, fileType.toLowerCase());
 
     const ebookConfig = (yamlConfig['ebook'] || {}) as Record<string, unknown>;
     if (!ebookConfig) {

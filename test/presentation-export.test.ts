@@ -299,4 +299,45 @@ describe('presentation HTML export (reveal.js)', () => {
     expect(html).not.toContain('revealjs_deps/notes.js');
     expect(html).not.toMatch(/https:\/\/[^']*reveal\.js@/);
   });
+
+  test('a notebook that is not trusted copies the plugin into no directory outside it', async () => {
+    // The build directory is the fake one of this suite; the notebook is
+    // another directory, whose `revealjs_deps` is a link to outside it.
+    const notebookPath = mkdirSync({
+      prefix: 'xnote-presentation-untrusted-',
+    });
+    const outside = mkdirSync({
+      prefix: 'xnote-presentation-untrusted-outside-',
+    });
+    fs.symlinkSync(outside, path.join(notebookPath, 'revealjs_deps'));
+    fs.writeFileSync(
+      path.join(notebookPath, 'deck.md'),
+      [
+        '---',
+        'presentation:',
+        '  theme: white.css',
+        '  enableSpeakerNotes: true',
+        '---',
+        '',
+        ...twoSlides,
+      ].join('\n'),
+    );
+    const notebook = await Notebook.init({
+      notebookPath,
+      trusted: false,
+      config: {
+        markdownParser: 'markdown-it',
+        markdownYoBinaryPath: '',
+        mathRenderingOption: 'KaTeX',
+      },
+    });
+    const engine = new MarkdownEngine({
+      notebook,
+      filePath: path.join(notebookPath, 'deck.md'),
+    });
+    await expect(engine.htmlExport({ offline: false })).rejects.toThrow(
+      'is outside this notebook, which is not trusted',
+    );
+    expect(fs.existsSync(path.join(outside, 'notes.js'))).toBe(false);
+  });
 });

@@ -53,7 +53,7 @@ export function isPathInsideDirectory(
   );
 }
 
-/** What the two functions below need of a notebook. */
+/** What the functions below need of a notebook. */
 export interface NotebookTrust {
   readonly trusted: boolean;
   readonly notebookPath: { readonly fsPath: string };
@@ -76,4 +76,19 @@ export function isOutsideUntrustedNotebook(
 /** What the page says where a note named such a file, and nothing was done. */
 export function untrustedNotebookRefusal(what: string, target: string): string {
   return `${what}: "${target}" is outside this notebook, which is not trusted`;
+}
+
+/**
+ * A file an export of a note is about to write. A notebook the user does not
+ * vouch for names no file outside it, by the path of the note — a link inside
+ * the notebook may lead out of it — no more than by its front matter, so this
+ * throws the refusal before anything is written.
+ */
+export function assertExportMayWrite(
+  notebook: NotebookTrust,
+  absolutePath: string,
+): void {
+  if (isOutsideUntrustedNotebook(notebook, absolutePath)) {
+    throw new Error(untrustedNotebookRefusal('Not exported', absolutePath));
+  }
 }

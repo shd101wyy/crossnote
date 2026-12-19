@@ -5,6 +5,7 @@ import * as path from 'path';
 import * as YAML from 'yaml';
 import { CodeChunkData } from '../code-chunk/code-chunk-data';
 import computeChecksum from '../lib/compute-checksum';
+import { assertExportMayWrite } from '../lib/paths';
 import { tocMarkerRegExp } from '../markdown-engine/page-markers';
 import { toc } from '../markdown-engine/toc';
 import {
@@ -473,6 +474,9 @@ export async function pandocConvert(
   } else {
     imageDirectoryPath = path.resolve(fileDirectoryPath, imageDirectoryPath);
   }
+  // Before the first directory is made.
+  assertExportMayWrite(notebook, outputFilePath);
+  assertExportMayWrite(notebook, imageDirectoryPath);
   await mkdirp.sync(imageDirectoryPath); // create imageDirectoryPath
 
   const { outputString } = await processGraphs(text, {
