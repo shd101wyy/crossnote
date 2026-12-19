@@ -19,6 +19,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 - **`\(...\)` and `\[...\]` are math and HTML5 players have a size by default** — these were the defaults of the VS Code extension alone: in `crossnote serve`, in the CLI and in an export made without the extension, `\(x\)` was text and an embedded audio or video had no width. They are crossnote's defaults now, so that every host renders the same page; a configuration that names its own delimiters or attributes is as before ([#716](https://github.com/shd101wyy/crossnote/pull/716) by @shd101wyy).
 
+### Bug fixes
+
+- **An unclosed `\[` or `$$` at the start of a line is prose** — a line starting with a block delimiter was taken for the start of display math and every line after it was passed over as written when no closer followed, so block ids, embeds and imports in the rest of the note were not processed. A block is seen where a closer follows, as the parser reads one ([#716](https://github.com/shd101wyy/crossnote/pull/716) by @shd101wyy).
+
 ## [0.9.50] - 2026-12-18
 
 ### Bug fixes

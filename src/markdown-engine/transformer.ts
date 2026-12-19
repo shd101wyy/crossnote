@@ -568,6 +568,31 @@ export function absoluteImportPath(
   return null;
 }
 
+/**
+ * Whether a display-math block opened on a line has its closer after it, as
+ * the parser requires of a block: without one the opener is prose. A closer
+ * that was not found from some point is not found from a later one either,
+ * so `noneFrom` remembers that point for each closer and the note is read
+ * once.
+ */
+function hasCloserAhead(
+  input: string,
+  from: number,
+  closeTag: string,
+  noneFrom: Map<string, number>,
+): boolean {
+  if ((noneFrom.get(closeTag) ?? Infinity) <= from) {
+    return false;
+  }
+  if (input.indexOf(closeTag, from) >= 0) {
+    return true;
+  }
+  if (!noneFrom.has(closeTag)) {
+    noneFrom.set(closeTag, from);
+  }
+  return false;
+}
+
 export async function transformMarkdown(
   inputString: string,
   {
@@ -634,6 +659,8 @@ export async function transformMarkdown(
   let colonFenceMarkerLen = 0;
   let inMathDisplayBlock = false;
   let mathBlockCloseTag: string | null = null;
+  // Where the search for a closer of a display-math block last found none.
+  const noCloserFrom = new Map<string, number>();
   let codeChunkOffset = 0;
   let slideConfigs: BlockAttributes[] = [];
   const JSAndCssFiles: string[] = [];
@@ -916,6 +943,11 @@ export async function transformMarkdown(
         for (const [openTag, closeTag] of blockDelimiters) {
           if (trimmed.startsWith(openTag)) {
             if (trimmed.indexOf(closeTag, openTag.length) >= 0) {
+              break;
+            }
+            // With no closer after it the parser makes no block of the line:
+            // it is prose, and the lines after it are transformed as usual.
+            if (!hasCloserAhead(inputString, end + 1, closeTag, noCloserFrom)) {
               break;
             }
             inMathDisplayBlock = true;
