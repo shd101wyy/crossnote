@@ -1,5 +1,5 @@
 import * as path from 'path';
-import { parseServeArgs } from '../../src/cli';
+import { parseBuildWikiArgs, parseServeArgs } from '../../src/cli';
 
 describe('crossnote CLI argument parsing', () => {
   test('defaults to no directories (caller uses cwd)', () => {
@@ -47,5 +47,12 @@ describe('crossnote CLI argument parsing', () => {
     expect(parseServeArgs(['--port'])).toBeNull();
     expect(parseServeArgs(['--nonsense'])).toBeNull();
     expect(parseServeArgs(['--help'])).toBeNull();
+  });
+
+  test('--untrusted is false trust on both commands, absent otherwise', () => {
+    expect(parseServeArgs(['--untrusted'])?.trusted).toBe(false);
+    expect(parseBuildWikiArgs(['notes', '--untrusted'])?.trusted).toBe(false);
+    expect(parseServeArgs([])?.trusted).toBeUndefined();
+    expect(parseBuildWikiArgs([])?.trusted).toBeUndefined();
   });
 });

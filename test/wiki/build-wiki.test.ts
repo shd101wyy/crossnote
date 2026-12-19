@@ -326,6 +326,63 @@ describe('crossnote build-wiki', () => {
   });
 });
 
+describe('a wiki built from a directory that is not trusted', () => {
+  let directory: string;
+  let buildDirectory: string;
+  let globalConfigDirectory: string;
+
+  beforeAll(() => {
+    // What a notebook that is not trusted refuses: the directory's own
+    // configuration, and a file of a note that is outside the directory.
+    directory = mkdirSync('crossnote-build-wiki-untrusted');
+    fs.mkdirSync(path.join(directory, '.crossnote'));
+    fs.writeFileSync(
+      path.join(directory, '.crossnote', 'config.js'),
+      '({ enableTypographer: true })',
+    );
+    const outsideFile = path.join(
+      mkdirSync('crossnote-build-wiki-outside'),
+      'secret.txt',
+    );
+    fs.writeFileSync(outsideFile, 'TOP SECRET outside the notebook');
+    const importPath = path
+      .relative(directory, outsideFile)
+      .split(path.sep)
+      .join('/');
+    fs.writeFileSync(
+      path.join(directory, 'index.md'),
+      `# Home\n\n"quoted"\n\n@import "${importPath}"\n`,
+    );
+    buildDirectory = mkdirSync('crossnote-build-wiki-untrusted-build');
+    writeFakeBuildDirectory(buildDirectory);
+    globalConfigDirectory = path.join(
+      mkdirSync('crossnote-build-wiki-untrusted-global'),
+      'crossnote',
+    );
+  });
+
+  const build = (trusted?: boolean) =>
+    buildWiki({
+      directories: [directory],
+      crossnoteBuildDirectory: buildDirectory,
+      globalConfigDirectory,
+      trusted,
+    });
+
+  test('reads no config and no file of the directory', async () => {
+    const result = await build(false);
+    expect(result.failures).toEqual([]);
+    expect(result.html).not.toContain('TOP SECRET');
+    expect(result.html).not.toContain('“quoted”');
+  });
+
+  test('a directory is trusted unless the host says otherwise', async () => {
+    const result = await build();
+    expect(result.html).toContain('TOP SECRET');
+    expect(result.html).toContain('“quoted”');
+  });
+});
+
 describe('crossnote build-wiki CLI argument parsing', () => {
   test('parses -o/--output and shared options', () => {
     expect(parseBuildWikiArgs(['-o', 'out.html'])).toEqual({

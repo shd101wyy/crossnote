@@ -76,6 +76,13 @@ export interface BuildWikiOptions {
   /** Override the crossnote build directory (tests). */
   crossnoteBuildDirectory?: string;
   /**
+   * Whether the user vouches for the files of the directories. While it is
+   * `false` no `.crossnote` of theirs is read and a file of a note that is
+   * outside its directory is refused, as in a notebook the VS Code extension
+   * opens in Restricted Mode. Default `true`.
+   */
+  trusted?: boolean;
+  /**
    * Progress callback, called after each rendered note. `rendered`/`total`
    * count the notes of the root currently being processed.
    */
@@ -161,6 +168,7 @@ export async function buildWiki(
       vscode: options.vscode,
       vscodeSettingsPath: options.vscodeSettingsPath,
       globalConfigDirectory: options.globalConfigDirectory,
+      trusted: options.trusted,
     },
   );
 

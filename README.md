@@ -135,7 +135,10 @@ otherwise.
 
 Options: `--port <n>` (default 3000, auto-increments when busy), `--host`
 (default 127.0.0.1), `--vscode`, `--vscode-settings <path>` (explicit
-settings.json, auto-detected otherwise).
+settings.json, auto-detected otherwise), and `--untrusted` for a directory
+you have not vouched for — a clone you have just made: its own `.crossnote`
+is not read, and a file of a note that is outside the directory is refused,
+as in a workspace the VS Code extension opens in Restricted Mode.
 
 The server is built for local use: it binds to `127.0.0.1` by default and
 only accepts requests whose `Host`/`Origin` name the server itself, so
@@ -158,6 +161,7 @@ with the writable parts removed.
 $ npx crossnote build-wiki [directory...]         # default output ./index.html
 $ crossnote build-wiki ~/notes -o ~/public/wiki.html
 $ crossnote build-wiki docs wiki --vscode         # reuse VS Code settings, too
+$ crossnote build-wiki ~/cloned-notes --untrusted # read nothing of theirs but the notes
 ```
 
 - Every note is the exact preview page the serve server renders, shown in a

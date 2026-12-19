@@ -82,6 +82,13 @@ export interface ServeOptions {
   crossnoteBuildDirectory?: string;
   /** Override the global config directory (tests). */
   globalConfigDirectory?: string;
+  /**
+   * Whether the user vouches for the files of the directories. While it is
+   * `false` no `.crossnote` of theirs is read and a file of a note that is
+   * outside its directory is refused, as in a notebook the VS Code extension
+   * opens in Restricted Mode. Default `true`.
+   */
+  trusted?: boolean;
 }
 
 export interface ServeServer {
@@ -163,6 +170,7 @@ export async function startServeServer(
       vscode: options.vscode,
       vscodeSettingsPath: options.vscodeSettingsPath,
       globalConfigDirectory: options.globalConfigDirectory,
+      trusted: options.trusted,
     });
   const rootDirectory = rootDirectories[0];
 
@@ -640,6 +648,7 @@ export async function startServeServer(
             vscodeSettingsPath: options.vscodeSettingsPath,
             globalConfigDirectory: options.globalConfigDirectory,
             crossnoteBuildDirectory: buildDirectory,
+            trusted: options.trusted,
           });
           const outputFile = await nonConflictingWikiPath(rootDirectory);
           await fs.promises.writeFile(outputFile, result.html, 'utf-8');

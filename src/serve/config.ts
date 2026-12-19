@@ -45,6 +45,14 @@ export interface ServerConfigOptions {
   vscodeSettingsPath?: string;
   /** Override for tests; defaults to {@link getGlobalConfigDirectory}. */
   globalConfigDirectory?: string;
+  /**
+   * Whether the user vouches for the files of the directory. While it is
+   * `false` the directory's own `.crossnote` is not read — only the global
+   * config is — and the notebook it becomes refuses a file of a note that is
+   * outside it, as a notebook the VS Code extension opens in Restricted Mode
+   * does. Default `true`.
+   */
+  trusted?: boolean;
 }
 
 export interface ServerConfigContext {
@@ -52,6 +60,7 @@ export interface ServerConfigContext {
   vscode: boolean;
   globalConfigDirectory: string;
   vscodeSettingsPath: string | null;
+  trusted: boolean;
 }
 
 export async function createConfigContext(
@@ -66,6 +75,7 @@ export async function createConfigContext(
     vscodeSettingsPath: options.vscode
       ? detectVSCodeSettingsPath(options.vscodeSettingsPath)
       : null,
+    trusted: options.trusted ?? true,
   };
 }
 
@@ -77,7 +87,8 @@ export async function createConfigContext(
  *
  * with `globalCss` concatenated and, in vscode mode, `previewTheme` always
  * taken from VS Code settings (the extension resolves light/dark variants
- * there before the merge). The keys that decide what runs or what is loaded
+ * there before the merge). The workspace layer is read only while the
+ * context is trusted. The keys that decide what runs or what is loaded
  * are taken out of both `config.js` layers by the loader
  * (`SECURITY_SENSITIVE_CONFIG_KEYS`), so in vscode mode they can only come
  * from VS Code settings — and in standalone mode there is nowhere to set
@@ -108,7 +119,9 @@ export async function loadServerConfig(
     './.crossnote',
   );
   try {
-    if (fs.existsSync(workspaceConfigDirectory)) {
+    // The directory's own configuration is content of the notebook: it is
+    // read only when the user vouches for its files.
+    if (context.trusted && fs.existsSync(workspaceConfigDirectory)) {
       workspaceConfig = await loadConfigsInDirectory(
         workspaceConfigDirectory,
         wrapNodeFSAsApi(),
@@ -176,6 +189,7 @@ export async function createNotebooksForDirectories(
     vscode?: boolean;
     vscodeSettingsPath?: string;
     globalConfigDirectory?: string;
+    trusted?: boolean;
   } = {},
 ): Promise<DirectoryNotebooks> {
   const rootDirectories: string[] = [];
@@ -197,6 +211,7 @@ export async function createNotebooksForDirectories(
         vscode: options.vscode,
         vscodeSettingsPath: options.vscodeSettingsPath,
         globalConfigDirectory: options.globalConfigDirectory,
+        trusted: options.trusted,
       }),
     ),
   );
@@ -205,6 +220,7 @@ export async function createNotebooksForDirectories(
       Notebook.init({
         notebookPath: context.rootDirectory,
         config: (await loadServerConfig(context)) as Partial<NotebookConfig>,
+        trusted: context.trusted,
       }),
     ),
   );

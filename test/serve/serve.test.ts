@@ -949,3 +949,83 @@ describe('crossnote serve style.less url() mapping', () => {
     expect(html).toContain('url(data:font/woff2;base64,AAAA)');
   });
 });
+
+describe('crossnote serve in a directory that is not trusted', () => {
+  let workspace: string;
+  let server: ServeServer;
+
+  beforeAll(async () => {
+    // The directory's own configuration and a file from outside it: what a
+    // notebook that is not trusted refuses.
+    workspace = mkdirSync('crossnote-serve-untrusted');
+    fs.mkdirSync(path.join(workspace, '.crossnote'));
+    fs.writeFileSync(
+      path.join(workspace, '.crossnote', 'config.js'),
+      '({ enableTypographer: true })',
+    );
+    const outsideFile = path.join(
+      mkdirSync('crossnote-serve-outside'),
+      'secret.txt',
+    );
+    fs.writeFileSync(outsideFile, 'TOP SECRET outside the notebook');
+    const importPath = path
+      .relative(workspace, outsideFile)
+      .split(path.sep)
+      .join('/');
+    fs.writeFileSync(
+      path.join(workspace, 'note.md'),
+      `# Note\n\n"quoted"\n\n@import "${importPath}"\n`,
+    );
+    const buildDirectory = mkdirSync('crossnote-serve-untrusted-build');
+    writeFakeBuildDirectory(buildDirectory);
+    server = await startServeServer({
+      directories: [workspace],
+      port: 0,
+      crossnoteBuildDirectory: buildDirectory,
+      globalConfigDirectory: path.join(
+        mkdirSync('crossnote-serve-untrusted-global'),
+        'crossnote',
+      ),
+      trusted: false,
+    });
+  });
+
+  afterAll(async () => {
+    await server.close();
+  });
+
+  test("renders without the directory's own config and without a file from outside it", async () => {
+    const response = await fetch(
+      `${server.url}/preview?file=${encodeURIComponent(
+        path.join(workspace, 'note.md'),
+      )}`,
+    );
+    expect(response.status).toBe(200);
+    const html = await response.text();
+    expect(html).toContain('id="crossnote-data"');
+    // The typographer the directory's config.js asks for is not applied.
+    expect(html).not.toContain('“quoted”');
+    expect(html).not.toContain('TOP SECRET');
+  });
+
+  test('exportStandaloneWiki keeps to the directory as well', async () => {
+    const sseDone = waitForSSE(server, (m) => m.type === 'notification');
+    await postCommand(server, {
+      file: path.join(workspace, 'note.md'),
+      command: 'exportStandaloneWiki',
+      args: [],
+    });
+    const events = await sseDone;
+    expect(events.find((m) => m.type === 'notification')?.message).toContain(
+      'crossnote-wiki.html',
+    );
+
+    const wiki = fs.readFileSync(
+      path.join(workspace, 'crossnote-wiki.html'),
+      'utf-8',
+    );
+    expect(wiki).toContain('window.__CROSSNOTE_WIKI__');
+    expect(wiki).not.toContain('TOP SECRET');
+    expect(wiki).not.toContain('“quoted”');
+  });
+});
