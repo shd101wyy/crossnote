@@ -93,4 +93,16 @@ describe('a wikilink to the note it is written in', () => {
     // A part of another note is embedded as before.
     expect(html).toMatch(/<h2 id="setup-guide">/);
   });
+
+  // A note can write the element the transformer writes: its value is taken
+  // as it is when it is not percent-encoded. The decoding used to throw, and
+  // the rendering of the whole note failed.
+  it('does not fail the note for an embed element whose value is not encoded', async () => {
+    const html = await render(
+      'ref.md',
+      '<wikilink-embed class="wikilink-embed" data-wikilink-embed-path="%E0%A4%A.md"></wikilink-embed>\n',
+    );
+    expect(html).toContain('wikilink-embed-error');
+    expect(html).toContain('%E0%A4%A.md');
+  });
 });

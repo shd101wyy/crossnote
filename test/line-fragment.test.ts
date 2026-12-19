@@ -34,4 +34,9 @@ describe('a line reference in the fragment of a link', () => {
     expect(parseLineFragment('setup-guide')).toBeNull();
     expect(parseLineFragment('^abc')).toBeNull();
   });
+
+  it('is null for a number too large for a line of any file', () => {
+    expect(parseLineFragment('L99999999999999999999')).toBeNull();
+    expect(parseLineFragment('L12-L99999999999999999999')).toBeNull();
+  });
 });

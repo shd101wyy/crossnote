@@ -13,6 +13,7 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 - **`[[#Heading]]` links to the note it is written in** — a wikilink that named no file resolved to one named `.md.md`, so a click on it looked for that file instead of the heading of the note. It leads to the note itself now and is no mention of another note; `![[#Heading]]`, a part of the note that is not embedded, says so in the page ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
 - **A heading is found as it reads in a wikilink** — `[[note#Setup guide]]` kept the fragment as written while the anchor's id is `setup-guide`, and the line of such a heading was not found on a click; it is looked for once more by its id ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
 - **A backlink lands on its paragraph** — the Backlinks panel wrote `#L<n>` with a zero-based line, and a click landed one line above it. `lineFragment` and `parseLineFragment` are exported, so that a host writes and reads the line the same way ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
+- **A note that writes the element of an embed itself renders** — a `<wikilink-embed>` whose value is not percent-encoded made the decoding of it throw, and the rendering of the whole note failed; the value is taken as it is now, and the embed says that its file is not found ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
 
 ## [0.9.50] - 2026-12-18
 

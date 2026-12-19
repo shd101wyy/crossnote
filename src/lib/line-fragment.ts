@@ -29,9 +29,15 @@ export function parseLineFragment(fragment: string): LineFragmentTarget | null {
   if (!found) {
     return null;
   }
-  const startLine = Math.max(0, parseInt(found[1], 10) - 1);
-  const endLine = found[2]
-    ? Math.max(0, parseInt(found[2], 10) - 1)
-    : startLine;
-  return { startLine, endLine: Math.max(endLine, startLine) };
+  const first = lineOf(found[1]);
+  const last = found[2] ? lineOf(found[2]) : first;
+  return first === null || last === null
+    ? null
+    : { startLine: first, endLine: Math.max(last, first) };
+}
+
+/** The 0-based line a number of the fragment names, `L1` being the first; a number too large for a line of any file names none. */
+function lineOf(digits: string): number | null {
+  const number = Number(digits);
+  return Number.isSafeInteger(number) ? Math.max(0, number - 1) : null;
 }
