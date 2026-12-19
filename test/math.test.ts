@@ -10,6 +10,8 @@
  * for math delimiters and replace each with the configured
  * renderer's output.
  */
+import * as fs from 'fs/promises';
+import * as os from 'os';
 import * as path from 'path';
 import { isDollarMathSpan } from '../src/custom-markdown-it-features/math';
 import {
@@ -612,6 +614,72 @@ describe('Math rendering with MathJax', () => {
     const html = notebook.renderMarkdown(md, { isForPreview: true });
     expect(html).toContain('<span class="mathjax-exps">');
     expect(html).toContain('<div class="mathjax-exps">');
+  });
+});
+
+// The delimiters of the VS Code extension were the default of no other host:
+// `\(…\)` and `\[…\]` were text in `crossnote serve`, in the CLI and in an
+// export made without the extension.
+describe('Math rendering with the default delimiters', () => {
+  it('renders `\\(…\\)` as inline and `\\[…\\]` as block math', async () => {
+    const notebook = await Notebook.init({
+      notebookPath: path.resolve(__dirname, './markdown/test-files'),
+      config: { markdownParser: 'markdown-it' },
+    });
+    expect(formulasOf(notebook, 'so \\(x\\) is')).toEqual(['x']);
+    expect(
+      notebook.renderMarkdown('\\[ x \\]', { isForPreview: true }),
+    ).toContain('katex-display');
+  });
+
+  // `\[` is a block delimiter now: an opener at the start of a line with no
+  // closer after it is prose, and the lines after it are transformed as
+  // usual — a block id and an embed are not passed over as verbatim LaTeX.
+  it('takes an unclosed `\\[` at the start of a line for prose', async () => {
+    const notebookPath = await fs.mkdtemp(
+      path.join(os.tmpdir(), 'crossnote-unclosed-'),
+    );
+    await fs.writeFile(path.join(notebookPath, 'b.md'), '# B\n\nbody\n');
+    try {
+      const notebook = await Notebook.init({
+        notebookPath,
+        config: { markdownParser: 'markdown-it' },
+      });
+      const { html } = await notebook
+        .getNoteMarkdownEngine('a.md')
+        .parseMD(
+          '\\[escaped bracket in prose\n\nPara. ^blockid\n\n![[b.md]]\n',
+          {
+            useRelativeFilePath: false,
+            isForPreview: true,
+            hideFrontMatter: true,
+          },
+        );
+      expect(html).toContain('id="blockid"');
+      // The embedded note is rendered in place of `![[b.md]]`.
+      expect(html).toContain('id="b"');
+      expect(html).not.toContain('![[b.md]]');
+    } finally {
+      await fs.rm(notebookPath, { recursive: true, force: true });
+    }
+  });
+
+  it('still passes the lines of a closed block over as they are', async () => {
+    const notebook = await Notebook.init({
+      notebookPath: path.resolve(__dirname, './markdown/test-files'),
+      config: { markdownParser: 'markdown-it' },
+    });
+    const html = await notebook
+      .getNoteMarkdownEngine('a.md')
+      .parseMD('\\[ x\n\n^inside\n\\]\n\nPara. ^blockid\n', {
+        useRelativeFilePath: false,
+        isForPreview: true,
+        hideFrontMatter: true,
+      })
+      .then((output) => output.html);
+    expect(html).toContain('katex-display');
+    expect(html).not.toContain('id="inside"');
+    expect(html).toContain('id="blockid"');
   });
 });
 
