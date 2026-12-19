@@ -15,6 +15,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 - **A backlink lands on its paragraph** — the Backlinks panel wrote `#L<n>` with a zero-based line, and a click landed one line above it. `lineFragment` and `parseLineFragment` are exported, so that a host writes and reads the line the same way ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
 - **A note that writes the element of an embed itself renders** — a `<wikilink-embed>` whose value is not percent-encoded made the decoding of it throw, and the rendering of the whole note failed; the value is taken as it is now, and the embed says that its file is not found ([#715](https://github.com/shd101wyy/crossnote/pull/715) by @shd101wyy).
 
+### Changes
+
+- **`\(...\)` and `\[...\]` are math and HTML5 players have a size by default** — these were the defaults of the VS Code extension alone: in `crossnote serve`, in the CLI and in an export made without the extension, `\(x\)` was text and an embedded audio or video had no width. They are crossnote's defaults now, so that every host renders the same page; a configuration that names its own delimiters or attributes is as before ([#716](https://github.com/shd101wyy/crossnote/pull/716) by @shd101wyy).
+
 ## [0.9.50] - 2026-12-18
 
 ### Bug fixes
