@@ -22,7 +22,9 @@ const LINE_FRAGMENT_RE = /^L?(\d+)(?:-L?(\d+))?$/i;
 /**
  * Read a line reference from the fragment of a link — `L12`, `12`,
  * `L12-L15`. Returns null when the fragment is not one, so that it can be
- * resolved as a heading or a block id instead.
+ * resolved as a heading or a block id instead. A fragment of digits alone
+ * names a line as well (`12` is the twelfth): a caller that lets a heading
+ * written so win reads the headings of the note first.
  */
 export function parseLineFragment(fragment: string): LineFragmentTarget | null {
   const found = fragment.match(LINE_FRAGMENT_RE);

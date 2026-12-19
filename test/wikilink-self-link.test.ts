@@ -94,6 +94,24 @@ describe('a wikilink to the note it is written in', () => {
     expect(html).toMatch(/<h2 id="setup-guide">/);
   });
 
+  // The transformer keeps the alias of an inline embed as its text: the
+  // refusal used to be shown with the alias in place of the target.
+  it('names what is written when a part of the note is embedded in a line, an alias included', async () => {
+    const html = await render(
+      'ref.md',
+      'a ![[#Setup guide|the heading]] b\n\na ![[#^abc|the block]] b\n',
+    );
+    expect(html.split('names no file').length - 1).toBe(2);
+    expect(html).toContain('![[#Setup guide|the heading]]');
+    expect(html).toContain('![[#^abc|the block]]');
+    expect(html).not.toContain('![[the heading]]');
+    expect(html).not.toContain('![[the block^abc]]');
+  });
+
+  it('resolves to no file when no note is being rendered', () => {
+    expect(notebook.resolveWikilink('', '')).toBe('');
+  });
+
   // A note can write the element the transformer writes: its value is taken
   // as it is when it is not percent-encoded. The decoding used to throw, and
   // the rendering of the whole note failed.

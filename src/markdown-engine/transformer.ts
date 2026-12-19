@@ -1788,8 +1788,10 @@ export async function transformMarkdown(
               ? ` data-wikilink-embed-block-ref="${encodeURIComponent(blockRef.slice(1))}"`
               : '';
 
-            // Markdown and other files: create wikilink-embed placeholder
-            return `<wikilink-embed class="wikilink-embed" data-wikilink-embed-path="${encodeURIComponent(embedLink)}" data-wikilink-embed-text="${encodeURIComponent(text)}"${blockRefAttr}></wikilink-embed>`;
+            // Markdown and other files: create wikilink-embed placeholder.
+            // An embed that names no file is refused by the enhancer with
+            // what it says as written, an alias included.
+            return `<wikilink-embed class="wikilink-embed" data-wikilink-embed-path="${encodeURIComponent(embedLink)}" data-wikilink-embed-text="${encodeURIComponent(link ? text : content)}"${blockRefAttr}></wikilink-embed>`;
           },
         );
         i = end + 1;

@@ -1973,7 +1973,9 @@ export class Notebook {
    * @param link — the file portion of the link (after
    *   processWikilink, without fragment/hash/block-id)
    * @param currentNoteFilePath — the notebook-relative path of the
-   *   note containing this link
+   *   note containing this link. A link that names no file (`[[#heading]]`)
+   *   resolves to it as it is given — empty when no note is being rendered,
+   *   the link then has a bare fragment.
    * @returns notebook-root-relative file path
    */
   public resolveWikilink(link: string, currentNoteFilePath: string): string {
