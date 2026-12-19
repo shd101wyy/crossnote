@@ -370,7 +370,7 @@ describe('a task checkbox anywhere in a line', () => {
     });
 
     test('a line that is not a string is passed over', async () => {
-      expect(await named([null])).toBeUndefined();
+      expect(await named('a [ ] b\n', [null])).toBeUndefined();
     });
   });
 
