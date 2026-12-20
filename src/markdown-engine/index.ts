@@ -2814,13 +2814,12 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       return dest;
     }
 
-    // this function will be called later
-    function deleteDownloadedImages() {
-      downloadedImagePaths.forEach((imagePath) => {
-        fs.unlink(imagePath, () => {
-          return;
-        });
-      });
+    async function deleteDownloadedImages() {
+      await Promise.all(
+        downloadedImagePaths.map((imagePath) =>
+          fs.promises.unlink(imagePath).catch(() => undefined),
+        ),
+      );
     }
 
     // calibre 6.19+ adds no local file outside the folder of the page it is
@@ -2839,7 +2838,7 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       await ebookConvert(pagePath, dest, ebookConfig);
       return dest;
     } finally {
-      deleteDownloadedImages();
+      await deleteDownloadedImages();
       if (pageWritten) {
         await fs.promises.unlink(pagePath).catch(() => undefined);
       }
