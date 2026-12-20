@@ -81,7 +81,8 @@ export interface BuildWikiOptions {
    * Whether the user vouches for the files of the directories. While it is
    * `false` no `.crossnote` of theirs is read and a file of a note that is
    * outside its directory is refused, as in a notebook the VS Code extension
-   * opens in Restricted Mode. Default `true`.
+   * opens in Restricted Mode, and the remote images of a note are not
+   * fetched: they stay addresses in the wiki file. Default `true`.
    */
   trusted?: boolean;
   /**
@@ -313,9 +314,11 @@ export async function buildWiki(
 
   const files: WikiFileEntry[] = [];
   const failures: Array<{ path: string; error: string }> = [];
-  // Remote images are fetched once per URL for the whole build — a
-  // TiddlyWiki-style self-contained file: the reader needs no network for
-  // images.
+  // Remote images are fetched once per URL for the whole build while the
+  // directories are trusted — a TiddlyWiki-style self-contained file: the
+  // reader needs no network for images. A directory that is not trusted
+  // names no address for the build to request: its remote images stay
+  // addresses, and the wiki needs the network for them.
   const remoteImageCache = new Map<string, string | null>();
 
   try {
@@ -335,7 +338,12 @@ export async function buildWiki(
             hideFrontMatter: false,
             vscodePreviewPanel: dummyPanel,
           });
-          output.html = await embedRemoteImages(output.html, remoteImageCache);
+          if (trusted) {
+            output.html = await embedRemoteImages(
+              output.html,
+              remoteImageCache,
+            );
+          }
           const noteKey = noteKeyFor(file.absolutePath, rootIndex);
           const html = await engine.generateHTMLTemplateForPreview({
             inputString: text,

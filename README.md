@@ -165,7 +165,7 @@ with the writable parts removed.
 $ npx crossnote build-wiki [directory...]         # default output ./index.html
 $ crossnote build-wiki ~/notes -o ~/public/wiki.html
 $ crossnote build-wiki docs wiki --vscode         # reuse VS Code settings, too
-$ crossnote build-wiki ~/cloned-notes --untrusted # no .crossnote of theirs is read, no file of a note from outside it
+$ crossnote build-wiki ~/cloned-notes --untrusted # no .crossnote of theirs is read, no file of a note from outside it, no remote image fetched
 ```
 
 - Every note is the exact preview page the serve server renders, shown in a
@@ -173,7 +173,8 @@ $ crossnote build-wiki ~/cloned-notes --untrusted # no .crossnote of theirs is r
   zoom all work. Shared assets (the webview bundle, mermaid, themes, …) are
   stored once and inlined when a note is opened; local images **and remote
   `http(s)` images** (fetched once per build, capped at 8 MB with a 10 s
-  timeout, best-effort) are embedded as data URIs, so the file renders
+  timeout, best-effort; not from a directory that is not trusted — there
+  they keep their addresses) are embedded as data URIs, so the file renders
   offline — CDN-hosted math assets still need the reader to be online.
 - The wiki is read-only by construction — nothing in the file can write
   anywhere. Editing UI, code-chunk run buttons and task-list checkboxes are

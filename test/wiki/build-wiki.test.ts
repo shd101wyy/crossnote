@@ -499,6 +499,96 @@ describe('a wiki built from a directory that is not trusted reads no file from o
   });
 });
 
+// A remote image is the one address of a page that the build itself
+// requests — for every note, the ones never opened too — and what comes
+// back is carried into the wiki file, which is made to be shared. A
+// directory that is not trusted names no such address: the image keeps its
+// address, and the wiki needs the network for it.
+describe('a wiki built from a directory that is not trusted fetches no remote image', () => {
+  const IMAGES = [
+    'https://cdn.example.test/remote.png',
+    'https://cdn.example.test/remote.png?raw',
+  ];
+  const PNG = Buffer.from('remote png bytes');
+  let directory: string;
+  let buildDirectory: string;
+  let globalConfigDirectory: string;
+
+  beforeAll(() => {
+    directory = mkdirSync('crossnote-build-wiki-untrusted-remote');
+    fs.writeFileSync(
+      path.join(directory, 'index.md'),
+      `# Home\n\n![remote](${IMAGES[0]})\n\n<img src="${IMAGES[1]}">\n`,
+    );
+    buildDirectory = mkdirSync('crossnote-build-wiki-untrusted-remote-build');
+    writeFakeBuildDirectory(buildDirectory);
+    globalConfigDirectory = path.join(
+      mkdirSync('crossnote-build-wiki-untrusted-remote-global'),
+      'crossnote',
+    );
+  });
+
+  const build = (trusted?: boolean) =>
+    buildWiki({
+      directories: [directory],
+      crossnoteBuildDirectory: buildDirectory,
+      globalConfigDirectory,
+      trusted,
+    });
+
+  // The note documents of the wiki payload, `<`-escaped in the file itself.
+  const notesOf = (html: string) =>
+    JSON.parse(html.match(WIKI_PAYLOAD)?.[1] ?? 'null')
+      .files as WikiFileEntry[];
+
+  // A `fetch` of this test's own — the file installs a shared mock — that
+  // answers as `respond` does; what it was asked for is read afterwards.
+  const buildAsking = async (
+    trusted: boolean | undefined,
+    respond: () => Promise<unknown>,
+  ) => {
+    const requested = jest.fn(respond);
+    const previous = global.fetch;
+    global.fetch = requested as unknown as typeof fetch;
+    try {
+      return { requested, result: await build(trusted) };
+    } finally {
+      global.fetch = previous;
+    }
+  };
+
+  test('requests no address a note names', async () => {
+    const { requested, result } = await buildAsking(false, async () => {
+      throw new Error('a directory that is not trusted names no address');
+    });
+    expect(result.failures).toEqual([]);
+    expect(requested).not.toHaveBeenCalled();
+    // The images keep their addresses.
+    const [home] = notesOf(result.html);
+    for (const image of IMAGES) {
+      expect(home.update.html).toContain(`src="${image}"`);
+    }
+    expect(home.html).not.toContain('data:image/png;base64,');
+  });
+
+  test('fetches them while the directory is trusted', async () => {
+    const { requested, result } = await buildAsking(undefined, async () => ({
+      ok: true,
+      headers: new Map([['content-type', 'image/png']]),
+      arrayBuffer: async () => PNG,
+    }));
+    expect(result.failures).toEqual([]);
+    expect(requested).toHaveBeenCalledTimes(IMAGES.length);
+    const [home] = notesOf(result.html);
+    for (const image of IMAGES) {
+      expect(home.update.html).not.toContain(`src="${image}"`);
+    }
+    expect(home.update.html).toContain(
+      `data:image/png;base64,${PNG.toString('base64')}`,
+    );
+  });
+});
+
 describe('crossnote build-wiki CLI argument parsing', () => {
   test('parses -o/--output and shared options', () => {
     expect(parseBuildWikiArgs(['-o', 'out.html'])).toEqual({
