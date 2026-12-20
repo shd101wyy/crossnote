@@ -316,8 +316,8 @@ export async function buildWiki(
   const failures: Array<{ path: string; error: string }> = [];
   // Remote images are fetched once per URL for the whole build while the
   // directories are trusted — a TiddlyWiki-style self-contained file: the
-  // reader needs no network for images. A directory that is not trusted
-  // names no address for the build to request: its remote images stay
+  // reader needs no network for images. A directory that is not trusted has
+  // no remote image fetched, whatever address it names: the images stay
   // addresses, and the wiki needs the network for them.
   const remoteImageCache = new Map<string, string | null>();
 
