@@ -4,6 +4,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+### Security
+
+- **A wiki of a directory that is not trusted fetches no remote image** — building a wiki embeds the remote images of every note, the ones never opened too, and requested whatever address a note named, an address of the machine or of the intranet included: the `trusted` option of [#713](https://github.com/shd101wyy/crossnote/pull/713) did not reach that step. While the directory is not trusted the images keep their addresses and the wiki needs the network for them; a directory that is trusted embeds them as before ([#722](https://github.com/shd101wyy/crossnote/pull/722) by @shd101wyy; the finding is [#718](https://github.com/shd101wyy/crossnote/issues/718)).
+
 ## [0.9.51] - 2026-12-19
 
 ### Features

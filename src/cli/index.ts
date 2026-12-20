@@ -30,8 +30,9 @@ Global options:
                     applications that bundle the CLI elsewhere pass their own
                     copy here.
   --untrusted       Treat the directories as not vouched for: no .crossnote
-                    of theirs is read, and a file of a note that is outside
-                    its directory is refused.
+                    of theirs is read, a file of a note that is outside
+                    its directory is refused, and a wiki fetches no remote
+                    image.
   -h, --help        Show this help.
 
 serve options:
