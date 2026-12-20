@@ -33,6 +33,10 @@ describe('the links a text is given on its own', () => {
       expect(render('go to example.com and www.example.org now')).toBe(
         '<p data-source-line="1">go to <a href="http://example.com">example.com</a> and <a href="http://www.example.org">www.example.org</a> now</p>',
       );
+      // in capitals too
+      expect(render('EXAMPLE.COM and Example.Com/Path')).toBe(
+        '<p data-source-line="1"><a href="http://EXAMPLE.COM">EXAMPLE.COM</a> and <a href="http://Example.Com/Path">Example.Com/Path</a></p>',
+      );
     });
 
     test('an address with a user name and a password is a link', () => {
@@ -49,12 +53,36 @@ describe('the links a text is given on its own', () => {
       expect(render('go to example.com:8080/x now')).toBe(
         '<p data-source-line="1">go to <a href="http://example.com:8080/x">example.com:8080/x</a> now</p>',
       );
+      // wherever it stands
+      expect(render('example.com:8080/x')).toBe(
+        '<p data-source-line="1"><a href="http://example.com:8080/x">example.com:8080/x</a></p>',
+      );
+      expect(render('(example.com:8080/x)')).toBe(
+        '<p data-source-line="1">(<a href="http://example.com:8080/x">example.com:8080/x</a>)</p>',
+      );
       // an address at an IP host has neither a scheme nor a top-level domain
       expect(render('write to a@127.0.0.1 now')).toBe(
         '<p data-source-line="1">write to <a href="mailto:a@127.0.0.1">a@127.0.0.1</a> now</p>',
       );
       expect(render('at localhost:3000')).toBe(
         '<p data-source-line="1">at localhost:3000</p>',
+      );
+    });
+
+    test('a host without its scheme is looked for in the sixty-four characters before its top-level domain', () => {
+      // linkify-it searches that window for a host, so that a long name costs
+      // little; with a scheme the host is read whole.
+      const within = `${'a.'.repeat(31)}b`;
+      const beyond = `${within}c`;
+      expect(within.length).toBe(63);
+      expect(render(`at ${within}.com:8080/x`)).toBe(
+        `<p data-source-line="1">at <a href="http://${within}.com:8080/x">${within}.com:8080/x</a></p>`,
+      );
+      expect(render(`at ${beyond}.com:8080/x`)).toBe(
+        `<p data-source-line="1">at ${beyond}.com:8080/x</p>`,
+      );
+      expect(render(`at https://${beyond}.com:8080/x`)).toBe(
+        `<p data-source-line="1">at <a href="https://${beyond}.com:8080/x">https://${beyond}.com:8080/x</a></p>`,
       );
     });
 
@@ -152,7 +180,9 @@ describe('the links a text is given on its own', () => {
       expect(re.get_relative_proto_validator()).toBe(
         re.get_relative_proto_validator(),
       );
-      expect(re.get_fuzzy_url_host_port()).toBe(re.get_fuzzy_url_host_port());
+      expect(re.get_fuzzy_url_host()).toBe(re.get_fuzzy_url_host());
+      // asked of every top-level domain of a text
+      expect(re.get_tld_search()).toBe(re.get_tld_search());
     });
 
     test('a schema or a top-level domain given to linkify afterwards is found', async () => {
