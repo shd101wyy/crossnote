@@ -411,6 +411,58 @@ describe('the eBook export', () => {
         },
       );
 
+      test('answers only when the images it downloaded are gone', async () => {
+        // What the export removes, it awaits: the removal of a downloaded
+        // image held back keeps the export from answering, and nothing of
+        // the export is left next to the note when it answers.
+        answerFetch(imageAt);
+        let answer = (): void => {};
+        const held = new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        const removalsAsked: string[] = [];
+        const unlink = fs.promises.unlink.bind(fs.promises);
+        const removalHeld = jest
+          .spyOn(fs.promises, 'unlink')
+          .mockImplementation(async (file) => {
+            removalsAsked.push(`${file}`);
+            if (/^[0-9a-z]{1,9}_/.test(path.basename(`${file}`))) {
+              await held;
+            }
+            await unlink(file);
+          });
+        try {
+          const { exported, imagesOfThePage } = await exportEPUB([
+            imageLine(0, 'https://example.com/a.png'),
+          ]);
+          // The conversion has run: the page was written and read.
+          await waitFor(() => imagesOfThePage().length > 0);
+          const [image] = imagesOfThePage();
+          await waitFor(() =>
+            removalsAsked.includes(path.join(tmpDir, image.file)),
+          );
+          expect(downloadsLeft()).toContain(image.file);
+          expect(
+            await Promise.race([
+              exported.then(
+                () => 'answered',
+                () => 'answered',
+              ),
+              new Promise<string>((resolve) =>
+                setImmediate(() => resolve('pending')),
+              ),
+            ]),
+          ).toBe('pending');
+
+          answer();
+          await expect(exported).resolves.toBe(path.join(tmpDir, 'note.epub'));
+          expect(downloadsLeft()).toEqual([]);
+        } finally {
+          answer();
+          removalHeld.mockRestore();
+        }
+      }, 15_000);
+
       test('takes the name of an image written as HTML from the path as it is written, where a % escapes nothing', async () => {
         // As HTML the address comes to the engine as it is written; as
         // markdown it would have had the % as `%25` first.
