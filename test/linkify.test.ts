@@ -75,6 +75,7 @@ describe('the links a text is given on its own', () => {
       const within = `${'a.'.repeat(31)}b`;
       const beyond = `${within}c`;
       expect(within.length).toBe(63);
+      expect(beyond.length).toBe(64);
       expect(render(`at ${within}.com:8080/x`)).toBe(
         `<p data-source-line="1">at <a href="http://${within}.com:8080/x">${within}.com:8080/x</a></p>`,
       );
@@ -83,6 +84,12 @@ describe('the links a text is given on its own', () => {
       );
       expect(render(`at https://${beyond}.com:8080/x`)).toBe(
         `<p data-source-line="1">at <a href="https://${beyond}.com:8080/x">https://${beyond}.com:8080/x</a></p>`,
+      );
+      // A symbol that ends a name for linkify-it inside a long one makes
+      // what follows the symbol the host, as before.
+      const long = `${'a'.repeat(70)}z`;
+      expect(render(`at ${long}$q.com`)).toBe(
+        `<p data-source-line="1">at ${long}$<a href="http://q.com">q.com</a></p>`,
       );
     });
 

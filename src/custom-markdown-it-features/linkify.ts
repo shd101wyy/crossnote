@@ -13,9 +13,11 @@ import { type LinkifyIt, REBuilder } from 'linkify-it';
  * `crossnote@0.9.44` and `lodash@4.17.20` become links. A host has any number
  * of labels and a link written without its scheme keeps its port
  * (`example.com:8080`), as before 6: linkify-it 6 reads at most eleven labels,
- * five in the host of an address, and no port. The host of a link without
- * its scheme is looked for in the sixty-four characters before its top-level
- * domain, as linkify-it reads it since 6.1.2: a longer one is no link.
+ * five in the host of an address, and no port. A host without its scheme is
+ * looked for in the sixty-four characters before its top-level domain, as
+ * linkify-it reads it since 6.1.2: a longer one is no link. A symbol that
+ * ends a name for linkify-it (`$` or `+`, for two) inside it makes what
+ * follows the symbol the host, as before.
  *
  * Every pattern is made once and kept, as the base class keeps its own: the
  * `//` schema asks for its validator at every `//` of a text.
