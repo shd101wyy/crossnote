@@ -533,6 +533,167 @@ pre span.token.table {
   }
 }
 
+// Opt-in enhanced selection styling (`WebviewConfig.enhancedSelectionStyle`,
+// off by default): blends the selection tint with inline diff background colors
+// so added/removed highlights remain readable, and draws a merged blue frame
+// around selected blocks (consecutive list items and table rows) for emphasis.
+body.enhanced-selection-style .crossnote {
+  --mpe-selection-bg: rgba(0, 127, 212, 0.24);
+  --mpe-diff-selection-bg: rgba(0, 127, 212, 0.1);
+  --mpe-diff-ins-selection-bg: rgba(46, 160, 67, 0.45);
+  --mpe-diff-del-selection-bg: rgba(248, 81, 73, 0.45);
+  --mpe-selected-frame: var(--vscode-focusBorder, #007fd4);
+
+  ::selection {
+    background-color: var(--mpe-selection-bg);
+  }
+
+  .mpe-diff-added::selection,
+  .mpe-diff-added *::selection,
+  .mpe-diff-removed::selection,
+  .mpe-diff-removed *::selection {
+    background-color: var(--mpe-diff-selection-bg);
+  }
+
+  ins.mpe-diff-ins::selection,
+  ins.mpe-diff-ins *::selection {
+    background-color: var(--mpe-diff-ins-selection-bg);
+  }
+
+  del.mpe-diff-del::selection,
+  del.mpe-diff-del *::selection {
+    background-color: var(--mpe-diff-del-selection-bg);
+  }
+
+  .mpe-selected-block:not(tr):not(li) {
+    outline: 2px solid var(--mpe-selected-frame);
+    outline-offset: 0;
+    border-radius: 3px;
+  }
+
+  // Merge consecutive selected list items into a single continuous rectangle
+  // using a non-interactive `::after` overlay so neither the text nor the
+  // `::marker` bullet dot shifts when selection toggles.
+  li.mpe-selected-block {
+    position: relative;
+  }
+
+  li.mpe-selected-block::after {
+    content: '';
+    position: absolute;
+    pointer-events: none;
+    top: 0;
+    bottom: 0;
+    left: -6px;
+    right: -4px;
+    border: 2px solid var(--mpe-selected-frame);
+    border-radius: 3px;
+    box-sizing: border-box;
+  }
+
+  li.mpe-selected-block.mpe-diff-added::after,
+  li.mpe-selected-block.mpe-diff-removed::after,
+  li.mpe-selected-block.mpe-diff-modified::after {
+    left: 0;
+    right: 0;
+    border-left: none;
+  }
+
+  li.mpe-selected-block:has(+ li.mpe-selected-block)::after {
+    border-bottom: none;
+    border-radius: 3px 3px 0 0;
+  }
+
+  li.mpe-selected-block + li.mpe-selected-block::after {
+    border-top: none;
+    border-radius: 0 0 3px 3px;
+  }
+
+  li.mpe-selected-block
+    + li.mpe-selected-block:has(+ li.mpe-selected-block)::after {
+    border-radius: 0;
+  }
+
+  // Merge consecutive selected table rows into a single continuous rectangle
+  // while preserving diff left bars under `border-collapse: collapse`.
+  table tr.mpe-selected-block {
+    --mpe-sel-t: 2px;
+    --mpe-sel-b: -2px;
+  }
+
+  table tr.mpe-selected-block:has(+ tr.mpe-selected-block) {
+    --mpe-sel-b: 0px;
+  }
+
+  table tr.mpe-selected-block + tr.mpe-selected-block {
+    --mpe-sel-t: 0px;
+  }
+
+  table tr.mpe-selected-block > td,
+  table tr.mpe-selected-block > th {
+    box-shadow:
+      inset 0 var(--mpe-sel-t) 0 var(--mpe-selected-frame),
+      inset 0 var(--mpe-sel-b) 0 var(--mpe-selected-frame);
+  }
+
+  table tr.mpe-selected-block > td:first-child,
+  table tr.mpe-selected-block > th:first-child {
+    box-shadow:
+      inset 2px 0 0 var(--mpe-selected-frame),
+      inset 0 var(--mpe-sel-t) 0 var(--mpe-selected-frame),
+      inset 0 var(--mpe-sel-b) 0 var(--mpe-selected-frame);
+  }
+
+  table tr.mpe-selected-block > td:last-child,
+  table tr.mpe-selected-block > th:last-child {
+    box-shadow:
+      inset -2px 0 0 var(--mpe-selected-frame),
+      inset 0 var(--mpe-sel-t) 0 var(--mpe-selected-frame),
+      inset 0 var(--mpe-sel-b) 0 var(--mpe-selected-frame);
+  }
+
+  table tr.mpe-selected-block > td:first-child:last-child,
+  table tr.mpe-selected-block > th:first-child:last-child {
+    box-shadow:
+      inset 2px 0 0 var(--mpe-selected-frame),
+      inset -2px 0 0 var(--mpe-selected-frame),
+      inset 0 var(--mpe-sel-t) 0 var(--mpe-selected-frame),
+      inset 0 var(--mpe-sel-b) 0 var(--mpe-selected-frame);
+  }
+
+  table tr.mpe-diff-added.mpe-selected-block > td:first-child,
+  table tr.mpe-diff-added.mpe-selected-block > th:first-child {
+    box-shadow:
+      inset 3px 0 0 var(--mpe-diff-added-border),
+      inset 0 var(--mpe-sel-t) 0 var(--mpe-selected-frame),
+      inset 0 var(--mpe-sel-b) 0 var(--mpe-selected-frame);
+  }
+
+  table tr.mpe-diff-removed.mpe-selected-block > td:first-child,
+  table tr.mpe-diff-removed.mpe-selected-block > th:first-child {
+    box-shadow:
+      inset 3px 0 0 var(--mpe-diff-removed-border),
+      inset 0 var(--mpe-sel-t) 0 var(--mpe-selected-frame),
+      inset 0 var(--mpe-sel-b) 0 var(--mpe-selected-frame);
+  }
+
+  table tr.mpe-diff-modified.mpe-selected-block > td:first-child,
+  table tr.mpe-diff-modified.mpe-selected-block > th:first-child {
+    box-shadow:
+      inset 3px 0 0 var(--mpe-diff-modified-border),
+      inset 0 var(--mpe-sel-t) 0 var(--mpe-selected-frame),
+      inset 0 var(--mpe-sel-b) 0 var(--mpe-selected-frame);
+  }
+}
+
+body.enhanced-selection-style[data-preview-theme='dark'] .crossnote {
+  --mpe-selection-bg: rgba(56, 139, 253, 0.32);
+  --mpe-diff-selection-bg: rgba(56, 139, 253, 0.12);
+  --mpe-diff-ins-selection-bg: rgba(46, 160, 67, 0.52);
+  --mpe-diff-del-selection-bg: rgba(248, 81, 73, 0.52);
+  --mpe-selected-frame: var(--vscode-focusBorder, #388bfd);
+}
+
 body[data-preview-theme='dark'] .crossnote {
   --mpe-diff-added-bg: var(
     --vscode-diffEditor-insertedLineBackground,

@@ -44,6 +44,7 @@ export default function ContextMenu() {
     isVSCodeWebExtension,
     isShowingTranslation,
     isWiki,
+    getOpenSourcePosition,
     highlightElementBeingEdited,
     postMessage,
     previewSyncSource,
@@ -252,7 +253,10 @@ export default function ContextMenu() {
           break;
         }
         case 'open-external-editor': {
-          postMessage('openExternalEditor', [sourceUri.current]);
+          postMessage('openExternalEditor', [
+            sourceUri.current,
+            getOpenSourcePosition(),
+          ]);
           break;
         }
         case 'zoom-in': {
@@ -292,6 +296,7 @@ export default function ContextMenu() {
       }
     },
     [
+      getOpenSourcePosition,
       isShowingTranslation,
       postMessage,
       previewSyncSource,
