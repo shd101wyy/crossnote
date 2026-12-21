@@ -1,5 +1,6 @@
 import type { MarkdownIt } from 'markdown-it';
 import type { RendererRule } from 'markdown-it';
+import { importedFileDirectoryOf } from '../markdown-engine/page-markers';
 import { Notebook } from '../notebook';
 
 /**
@@ -49,8 +50,18 @@ export default (md: MarkdownIt, notebook: Notebook) => {
           ...md.options,
           sourceMap: false,
         });
-        const rendered = newMd.render(decoded);
-        return rendered;
+        // The lines are those of a file that is imported where the
+        // transformer marked them so (`importStartMarker`): the page resolves
+        // what they name from the directory of that file, and a wikilink of
+        // the lines is written for that (`resolveWikilinkTarget`).
+        const renderingAnImportedFile = notebook.renderingAnImportedFile;
+        notebook.renderingAnImportedFile =
+          importedFileDirectoryOf(decoded) !== null;
+        try {
+          return newMd.render(decoded);
+        } finally {
+          notebook.renderingAnImportedFile = renderingAnImportedFile;
+        }
       }
     }
 

@@ -50,6 +50,8 @@ const CHILD = [
   '',
   '<video controls><source src="v2.mp4" type="video/mp4"></video>',
   '',
+  '<video src="data:video/mp4;base64,AAAA" controls></video>',
+  '',
   '![web](https://example.com/x.png)',
   '',
 ].join('\n');
@@ -243,9 +245,13 @@ describe.each(PARSERS)(
       expect($('video[poster]').attr('poster')).toBe(fileUrl('docs/sub/p.png'));
       expect($('audio').attr('src')).toBe(fileUrl('docs/sub/a.mp3'));
       expect($('source').attr('src')).toBe(fileUrl('docs/sub/v2.mp4'));
+      // What carries its data along is not the address of a file.
+      expect($('video[src]').eq(1).attr('src')).toBe(
+        'data:video/mp4;base64,AAAA',
+      );
       // What the page itself names is left as the page wrote it: a browser
       // resolves it against the page, which is the note.
-      expect($('video[src]').eq(1).attr('src')).toBe('v.mp4');
+      expect($('video[src]').eq(2).attr('src')).toBe('v.mp4');
     });
 
     test('a player of the file, relative to the page', async () => {
@@ -260,7 +266,7 @@ describe.each(PARSERS)(
         $('video[src]')
           .map((_, video) => $(video).attr('src'))
           .get(),
-      ).toEqual(['sub/v.mp4', 'v.mp4']);
+      ).toEqual(['sub/v.mp4', 'data:video/mp4;base64,AAAA', 'v.mp4']);
       expect($('source').attr('src')).toBe('sub/v2.mp4');
     });
 
@@ -317,6 +323,58 @@ describe.each(PARSERS)(
       );
 
       expect(sources(html)['forged']).toBe(fileUrl('docs/x.png'));
+    });
+
+    describe('a wikilink of the file', () => {
+      // `other.md` is next to the page and next to the file, `deep/target.md`
+      // under the page.
+      const LINKS =
+        'see [[other]], [[sub/other]], [[deep/target]] and [[#Links]].\n';
+
+      beforeAll(() => {
+        fs.mkdirSync(path.join(tmp, 'docs', 'deep'), { recursive: true });
+        fs.writeFileSync(path.join(tmp, 'docs', 'deep', 'target.md'), 'x\n');
+        fs.writeFileSync(path.join(tmp, 'docs', 'sub', 'links.md'), LINKS);
+      });
+
+      // A wikilink is resolved by the notebook, from the note being rendered,
+      // not by the file it is written in: what the page resolves from the
+      // directory of an imported file must not move it.
+      test.each(['relative', 'shortest', 'absolute'] as const)(
+        'leads where it leads in the page (wikilinkResolution %s)',
+        async (wikiLinkResolution) => {
+          const resolving = await Notebook.init({
+            notebookPath: tmp,
+            config: { markdownParser, wikiLinkResolution },
+          });
+          // From the root of the project: an import is read by the
+          // resolution mode too.
+          const html = await render(
+            `${LINKS}\n@import "/docs/sub/links.md"\n`,
+            { of: resolving },
+          );
+
+          const $ = load(html);
+          const hrefs = $('a')
+            .map((_, link) => $(link).attr('href'))
+            .get();
+          // Those of the page, then those of the imported file.
+          expect(hrefs).toHaveLength(8);
+          expect(hrefs.slice(4)).toEqual(hrefs.slice(0, 4));
+        },
+      );
+
+      test('a note embedded in a line of the page that imports a file', async () => {
+        const html = await render('An ![[sub/a]] inside a line.\n');
+
+        // The embedding is a page of its own, with a token of its own: the
+        // markers of its import are taken out there.
+        expect(html).not.toContain('crossnote-import');
+        expect(sources(html)).toMatchObject({
+          '': fileUrl('docs/sub/img/x.png'),
+          'deep': fileUrl('docs/sub/deep/img/w.png'),
+        });
+      });
     });
 
     describe('the pandoc family, which reads the lines in the page', () => {
