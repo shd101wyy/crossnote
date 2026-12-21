@@ -1,5 +1,6 @@
 /**
- * Markers written into the rendered page for a `<!-- slide -->` and a `[toc]`.
+ * Markers written into the rendered page for a `<!-- slide -->` and a `[toc]`,
+ * and around a file that is imported.
  *
  * A marker is a paragraph of its own, wherever the block before it ends on
  * the line: a fenced block is not followed by a newline, as a paragraph is.
@@ -75,4 +76,33 @@ export function slideMarkerRegExp(slideMarkerToken: string): RegExp {
 
 export function tocMarkerRegExp(): RegExp {
   return /(?:<p[^><]*>|^[ \t]*)<span>\[CROSSNOTETOC\]<\/span>(?:<\/p>)?\s*/gm;
+}
+
+/**
+ * The markers the transformer writes around the markdown of a file that is
+ * imported, where that is rendered as a document of its own — by markdown-it
+ * and markdown-yo, not by pandoc, which reads it in the page: an HTML comment
+ * before its first line and one after its last. The page takes both out and,
+ * in between, resolves what the file names from the directory the first one
+ * carries, which is the directory of the file: `![](img/x.png)` in `sub/a.md`
+ * is `sub/img/x.png`, as `@import "img/x.png"` there was already
+ * (vscode-mpe#2538). A comment is nothing on the page: no element, no room.
+ *
+ * Both name the rendering by the token of its slide markers. A comment
+ * written in a note carries no token — or that of another rendering, as of a
+ * note embedded by `![[…]]` — and is not a marker.
+ *
+ * The directory is percent-encoded, as the target of an embed is: a
+ * directory may hold any character but a slash, and `>` in it would end the
+ * comment.
+ */
+export function importStartMarker(
+  directory: string,
+  importMarkerToken: string,
+): string {
+  return `<!--crossnote-import:${importMarkerToken}:${encodeURIComponent(directory)}-->`;
+}
+
+export function importEndMarker(importMarkerToken: string): string {
+  return `<!--crossnote-import-end:${importMarkerToken}-->`;
 }

@@ -10,6 +10,7 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ### Bug fixes
 
+- **A file that is imported resolves its own relative paths** — an image, a link or a player written relative in an imported file (`![](img/x.png)`, `[a link](other.md)`, `<video src="v.mp4">`) was resolved from the directory of the file that imports it, so it broke when the two were not in the same directory, while `@import "img/x.png"` in the same file was not. Everything a Markdown file names relatively is resolved from its own directory now, in the preview and in the exports, whatever the parser; in a notebook that is not trusted it is judged from there too. What the page itself names is as before, and a `[[wikilink]]` of an imported file is still resolved from the page ([#727](https://github.com/shd101wyy/crossnote/pull/727) by @shd101wyy; Reported by @piscesvivian in [vscode-mpe#2538](https://github.com/shd101wyy/vscode-markdown-preview-enhanced/issues/2538)).
 - **The eBook export answers when the images it downloaded are gone** — it removed them without waiting for the removal, so a file of the export could stay next to the note for a moment after the export had answered. Each is removed as the page of the conversion is, awaited ([#726](https://github.com/shd101wyy/crossnote/pull/726) by @pritpatel2412; the finding is [#725](https://github.com/shd101wyy/crossnote/issues/725)).
 
 ### Security

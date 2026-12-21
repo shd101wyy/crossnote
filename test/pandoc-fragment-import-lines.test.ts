@@ -1,5 +1,6 @@
 import * as fs from 'fs';
 import * as path from 'path';
+import { carried, withoutImportMarkers } from './fixtures/import-markers';
 import { mkdirSync, track } from '../src/lib/temp';
 import {
   transformMarkdown,
@@ -145,13 +146,14 @@ describe('a fragment of a file that has an import over several lines above it', 
     return rest;
   }
 
-  /** The text an embedding carries, or the output itself when it is none. */
+  /**
+   * The text an embedding carries, without the markers of an imported file
+   * (`fixtures/import-markers.ts`), or the output itself when it is none.
+   */
   function contentOf(outputString: string): string {
     const embedding = /\{embedding="([^"]+)"\}/.exec(outputString);
     return embedding
-      ? decodeURIComponent(
-          Buffer.from(embedding[1], 'base64').toString('latin1'),
-        )
+      ? withoutImportMarkers(carried(embedding[1]))
       : outputString;
   }
 

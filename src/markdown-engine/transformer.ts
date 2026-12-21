@@ -16,6 +16,7 @@ import {
   stringifyBlockAttributes,
 } from '../lib/block-attributes';
 import computeChecksum from '../lib/compute-checksum';
+import { processPaths } from '../lib/markdown-paths';
 import { escapeUrlPath, splitUrlReference, toFileURL } from '../utility';
 import { Notebook } from '../notebook';
 import { findFragmentTargetLine } from '../notebook/note-fragments';
@@ -26,7 +27,12 @@ import { parseBlockInfo } from '../lib/block-info/parse-block-info';
 import { CustomSubjects } from './custom-subjects';
 import HeadingIdGenerator from './heading-id-generator';
 import { renderLess } from '../lib/render-less';
-import { newSlideMarkerToken, slideMarker } from './page-markers';
+import {
+  importEndMarker,
+  importStartMarker,
+  newSlideMarkerToken,
+  slideMarker,
+} from './page-markers';
 import { HeadingData } from './toc';
 
 export interface TransformMarkdownOutput {
@@ -1613,16 +1619,49 @@ export async function transformMarkdown(
                 importCounter,
               });
 
-              output = '\n' + output2 + '  ';
+              // The directory of the file, where the file has one here: one
+              // from the web has none, and what it names is left as written.
+              const importedDirectory =
+                protocolsWhiteListRegExp &&
+                filePath.match(protocolsWhiteListRegExp)
+                  ? null
+                  : path.dirname(absoluteFilePath);
+              // What the file names is resolved from its own directory, not
+              // from the directory of the file that imports it
+              // (vscode-mpe#2538).
+              if (!importedDirectory) {
+                output = '\n' + output2 + '  ';
+              } else if (usePandocParser) {
+                // Pandoc reads the lines in the page: their paths are made
+                // paths from the root of the project, which are resolved
+                // the same from either file.
+                output =
+                  '\n' +
+                  processPaths(
+                    output2,
+                    importedDirectory,
+                    projectDirectoryPath,
+                    false,
+                    protocolsWhiteListRegExp,
+                  ) +
+                  '  ';
+              } else {
+                // Markdown-it and markdown-yo render the lines as a document
+                // of their own (`custom-markdown-it-features/widget.ts`): it
+                // stands between two markers that carry the directory
+                // (`importStartMarker`), and the page resolves what stands
+                // between them from it.
+                output = `${importStartMarker(
+                  importedDirectory,
+                  slideMarkerToken,
+                )}\n${output2}  \n${importEndMarker(slideMarkerToken)}`;
+              }
               headings = headings.concat(headings2);
               slideConfigs.push(
                 ...importedSlideConfigs(
                   slideConfigs2,
                   lineNo + 1,
-                  protocolsWhiteListRegExp &&
-                    filePath.match(protocolsWhiteListRegExp)
-                    ? null
-                    : path.dirname(absoluteFilePath),
+                  importedDirectory,
                   projectDirectoryPath,
                   protocolsWhiteListRegExp,
                 ),

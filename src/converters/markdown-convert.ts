@@ -7,6 +7,7 @@ import { mkdirp } from 'mkdirp';
 import * as path from 'path';
 import { CodeChunkData } from '../code-chunk/code-chunk-data';
 import computeChecksum from '../lib/compute-checksum';
+import { processPaths } from '../lib/markdown-paths';
 import { assertExportMayFill, assertExportMayWrite } from '../lib/paths';
 import { tocMarkerRegExp } from '../markdown-engine/page-markers';
 import { toc } from '../markdown-engine/toc';
@@ -112,77 +113,6 @@ function processMath(
 
   line = line.replace(/#slash_dollarsign#/g, '\\$');
   return line;
-}
-
-/**
- * Format paths
- * @param text
- * @param fileDirectoryPath
- * @param projectDirectoryPath
- * @param useRelativeFilePath
- * @param protocolsWhiteListRegExp
- */
-function processPaths(
-  text: string,
-  fileDirectoryPath: string,
-  projectDirectoryPath: string,
-  useRelativeFilePath: boolean,
-  protocolsWhiteListRegExp: RegExp,
-) {
-  function resolvePath(src: string) {
-    if (src.match(protocolsWhiteListRegExp)) {
-      // do nothing
-    } else if (useRelativeFilePath) {
-      if (src.startsWith('/')) {
-        src = path.relative(
-          fileDirectoryPath,
-          path.resolve(projectDirectoryPath, '.' + src),
-        );
-      }
-    } else {
-      if (!src.startsWith('/')) {
-        // ./test.png or test.png
-        src =
-          '/' +
-          path.relative(
-            projectDirectoryPath,
-            path.resolve(fileDirectoryPath, src),
-          );
-      }
-    }
-    return src.replace(/\\/g, '/'); // https://github.com/shd101wyy/vscode-markdown-preview-enhanced/issues/17
-  }
-
-  let inBlock = false;
-  let lines = text.split('\n');
-  lines = lines.map((line) => {
-    if (line.match(/^\s*```/)) {
-      inBlock = !inBlock;
-      return line;
-    } else if (inBlock) {
-      return line;
-    } else {
-      // replace path in ![](...) and []()
-      let r = /(!?\[.*?]\()([^)|^'|^"]*)(.*?\))/gi;
-      line = line.replace(r, (whole, a, b, c) => {
-        if (b[0] === '<') {
-          b = b.slice(1, b.length - 1);
-          return a + '<' + resolvePath(b.trim()) + '> ' + c;
-        } else {
-          return a + resolvePath(b.trim()) + ' ' + c;
-        }
-      });
-
-      // replace path in tag
-      r = /(<[img|a|iframe].*?[src|href]=['"])(.+?)(['"].*?>)/gi;
-      line = line.replace(r, (whole, a, b, c) => {
-        return a + resolvePath(b) + c;
-      });
-      return line;
-    }
-  });
-
-  return lines.join('\n');
 }
 
 export async function markdownConvert(

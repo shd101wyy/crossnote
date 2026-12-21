@@ -3268,15 +3268,28 @@ sidebarTOCBtn.addEventListener('click', function(event) {
    * path (issues vscode-mpe#2441, vscode-mpe#2328).
    *
    * @param filePath
-   * @param relative: whether to use the path relative to filePath or not.
+   * @param relative: whether to use the path relative to the page or not.
+   * @param fileDirectoryPath: the directory of the page.
+   * @param writtenIn: the directory of the file the link is written in,
+   * where that is not the page — a file the page imports. The link is
+   * resolved from there and is still made relative to the page: a relative
+   * link of the page itself is relative to the page already, and is left
+   * as it is.
    */
   private resolveFilePath(
     filePath: string = '',
     relative: boolean,
     fileDirectoryPath: string = '',
+    writtenIn: string = '',
   ) {
-    const absolutePath = this.localPathOf(filePath, fileDirectoryPath);
-    if (absolutePath === null || (relative && filePath[0] !== '/')) {
+    const absolutePath = this.localPathOf(
+      filePath,
+      writtenIn || fileDirectoryPath,
+    );
+    if (
+      absolutePath === null ||
+      (relative && filePath[0] !== '/' && !writtenIn)
+    ) {
       return filePath;
     }
     const { suffix } = utility.splitUrlReference(filePath);
@@ -4084,7 +4097,11 @@ sidebarTOCBtn.addEventListener('click', function(event) {
       usePreviewLinkPolicy
         ? this.notebook.securityPolicy.additionalLinkSchemes
         : [],
-      (src: string) => this.mayLoadFile(src, options.fileDirectoryPath),
+      // What an imported file names is judged from the directory of that
+      // file too: the image that is refused is the one that would load.
+      (src: string, directory?: string) =>
+        this.mayLoadFile(src, directory || options.fileDirectoryPath),
+      slideMarkerToken,
     );
 
     if (this.notebook.config.enableExtendedTableSyntax) {

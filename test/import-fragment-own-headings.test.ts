@@ -2,6 +2,7 @@ import { execFileSync } from 'child_process';
 import * as fs from 'fs';
 import * as path from 'path';
 import { load } from 'cheerio';
+import { carried, withoutImportMarkers } from './fixtures/import-markers';
 import { mkdirSync, track } from '../src/lib/temp';
 import { MarkdownEngine } from '../src/markdown-engine';
 import { HeadingData } from '../src/markdown-engine/toc';
@@ -144,22 +145,17 @@ b of inner
 `,
 };
 
-/** The text an embedding carries. */
-function carried(embedding: string): string {
-  return decodeURIComponent(
-    Buffer.from(embedding, 'base64').toString('latin1'),
-  );
-}
-
 /**
- * The output with every embedding replaced by what it carries. Under
+ * The output with every embedding replaced by what it carries, without the
+ * markers of an imported file (`fixtures/import-markers.ts`). Under
  * markdown-it an import is carried as an embedding of one line; under pandoc
  * it is written out where it stands. This is the latter, for both.
  */
 function writtenOut(outputString: string): string {
   return outputString.replace(
     /!\[@embedding\]\([^)]*\)\{[^}]*embedding="([^"]+)"[^}]*\}/g,
-    (_match: string, embedding: string) => writtenOut(carried(embedding)),
+    (_match: string, embedding: string) =>
+      writtenOut(withoutImportMarkers(carried(embedding))),
   );
 }
 
