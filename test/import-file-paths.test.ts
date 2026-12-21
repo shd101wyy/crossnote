@@ -364,6 +364,24 @@ describe.each(PARSERS)(
         },
       );
 
+      test('leads where it leads in the second of two imported files', async () => {
+        // The page's own wikilink stands between the two files.
+        const html = await render(
+          `${LINKS}\n@import "/docs/sub/links.md"\n\nown [[other]]\n\n@import "/docs/sub/links.md"\n`,
+        );
+
+        const $ = load(html);
+        const hrefs = $('a')
+          .map((_, link) => $(link).attr('href'))
+          .get();
+        // Those of the page, of the first file, of the page again, of the
+        // second file.
+        expect(hrefs).toHaveLength(13);
+        expect(hrefs.slice(4, 8)).toEqual(hrefs.slice(0, 4));
+        expect(hrefs[8]).toBe(hrefs[0]);
+        expect(hrefs.slice(9)).toEqual(hrefs.slice(0, 4));
+      });
+
       test('a note embedded in a line of the page that imports a file', async () => {
         const html = await render('An ![[sub/a]] inside a line.\n');
 
