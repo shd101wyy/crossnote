@@ -41,6 +41,7 @@ import {
   SecurityPolicy,
 } from '../lib/security-policy';
 import { MarkdownEngine } from '../markdown-engine';
+import { importedFileRanges } from '../markdown-engine/page-markers';
 import { replaceVariablesInString } from '../utility';
 import { loadConfigsInDirectory, wrapNodeFSAsApi } from './config-helper';
 import { matter, matterStringify } from './markdown';
@@ -247,6 +248,15 @@ export class Notebook {
    * correct context.
    */
   public currentRenderFilePath: string = '';
+  /**
+   * Whether the lines being rendered are those of a file that is imported:
+   * set by the renderer of an embedding for as long as it renders them
+   * (`custom-markdown-it-features/widget.ts`). The page resolves what the
+   * lines name from the directory of that file, which a wikilink of the lines
+   * is written for (`resolveWikilinkTarget`); the wikilink itself is resolved
+   * from the note `currentRenderFilePath` names, as every wikilink is.
+   */
+  public renderingAnImportedFile: boolean = false;
   public referenceMap: ReferenceMap = new ReferenceMap();
   /**
    * Global `#tag` index.  Independent of the file system: tags are
@@ -787,12 +797,23 @@ export class Notebook {
     }
 
     if (this.config.enableWikiLinkSyntax) {
+      // The lines of a file that is imported stand between its markers
+      // (`importStartMarker`): a wikilink of the lines is written as one of
+      // an imported file (`resolveWikilinkTarget`).
+      const imported = importedFileRanges(html);
+      let next = 0;
+      let inAnImportedFile = false;
       html = html.replace(
         /<a href="([^"]*)" class="wikilink">/g,
-        (_match, href: string) => {
+        (_match, href: string, offset: number) => {
+          while (next < imported.length && imported[next][0] < offset) {
+            inAnImportedFile = imported[next][1] !== null;
+            next++;
+          }
           const { href: resolved } = resolveWikilinkTarget(
             this,
             unescape(href),
+            inAnImportedFile,
           );
           return `<a href="${this.md.utils.escapeHtml(resolved)}">`;
         },

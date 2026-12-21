@@ -70,10 +70,18 @@ export default (md: MarkdownIt, notebook: Notebook) => {
  * Obsidian-style otherwise. The markdown-it renderer writes it, and the
  * post-processing of markdown-yo's output writes it over the link that
  * parser renders.
+ *
+ * A wikilink in the lines of a file that is imported is resolved from the
+ * note being rendered, as every wikilink is (`inAnImportedFile`); but the
+ * page resolves what those lines name from the directory of the imported
+ * file (`render-enhancers/resolved-image-paths.ts`), so its `href` is made a
+ * path from the root of the project instead, which is resolved the same from
+ * either directory: the link leads where it led.
  */
 export function resolveWikilinkTarget(
   notebook: Notebook,
   content: string,
+  inAnImportedFile: boolean = notebook.renderingAnImportedFile,
 ): { href: string; text: string } {
   const { text, link, hash, blockRef } = notebook.processWikilink(content);
 
@@ -107,7 +115,8 @@ export function resolveWikilinkTarget(
   // path.posix.relative('sub/dir', 'test.md') === '../../test.md'  (cross-directory)
   const fileRelativeHref = path.posix.relative(currentFileDir, resolvedNorm);
 
-  const resolvedLink = fileRelativeHref + fragment;
+  const resolvedLink =
+    (inAnImportedFile ? '/' + resolvedNorm : fileRelativeHref) + fragment;
 
   // When the user provided an alias (`[[…|Display]]`) processWikilink
   // already gave us the alias as `text`.  When they didn't, `text`

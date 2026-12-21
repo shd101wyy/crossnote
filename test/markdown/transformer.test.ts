@@ -1,5 +1,6 @@
 import { readFileSync, readdirSync } from 'fs';
 import * as path from 'path';
+import { embeddingsWithoutImportMarkers } from '../fixtures/import-markers';
 import { transformMarkdown } from '../../src/markdown-engine/transformer';
 import { Notebook } from '../../src/notebook/index';
 
@@ -48,7 +49,11 @@ describe('test markdown transformer', () => {
         'utf-8',
       );
       const { outputString } = await transform(markdown);
-      expect(outputString.trim()).toEqual(expected.trim());
+      // The markers of an imported file carry the token of the rendering and
+      // the directory of the file, which an expected file cannot hold.
+      expect(embeddingsWithoutImportMarkers(outputString).trim()).toEqual(
+        expected.trim(),
+      );
     });
   });
 });

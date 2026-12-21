@@ -1,5 +1,6 @@
 /**
- * Markers written into the rendered page for a `<!-- slide -->` and a `[toc]`.
+ * Markers written into the rendered page for a `<!-- slide -->` and a `[toc]`,
+ * and around a file that is imported.
  *
  * A marker is a paragraph of its own, wherever the block before it ends on
  * the line: a fenced block is not followed by a newline, as a paragraph is.
@@ -75,4 +76,122 @@ export function slideMarkerRegExp(slideMarkerToken: string): RegExp {
 
 export function tocMarkerRegExp(): RegExp {
   return /(?:<p[^><]*>|^[ \t]*)<span>\[CROSSNOTETOC\]<\/span>(?:<\/p>)?\s*/gm;
+}
+
+const IMPORT_START = 'crossnote-import:';
+const IMPORT_END = 'crossnote-import-end:';
+
+/**
+ * The markers the transformer writes around the markdown of a file that is
+ * imported, where that is rendered as a document of its own — by markdown-it
+ * and markdown-yo, not by pandoc, which reads it in the page: an HTML comment
+ * before its first line and one after its last. The page takes both out and,
+ * in between, resolves what the file names from the directory the first one
+ * carries, which is the directory of the file: `![](img/x.png)` in `sub/a.md`
+ * is `sub/img/x.png`, as `@import "img/x.png"` there was already
+ * (vscode-mpe#2538). A comment is nothing on the page: no element, no room.
+ *
+ * Both name the rendering by the token of its slide markers. A comment
+ * written in a note carries no token — or that of another rendering, as of a
+ * note embedded by `![[…]]` — and is not a marker of the page.
+ *
+ * The directory is percent-encoded, as the target of an embed is: a
+ * directory may hold any character but a slash, and `>` in it would end the
+ * comment.
+ */
+export function importStartMarker(
+  directory: string,
+  importMarkerToken: string,
+): string {
+  return `<!--${IMPORT_START}${importMarkerToken}:${encodeURIComponent(directory)}-->`;
+}
+
+export function importEndMarker(importMarkerToken: string): string {
+  return `<!--${IMPORT_END}${importMarkerToken}-->`;
+}
+
+/**
+ * Read the markers from a comment: `comment` is what stands between `<!--`
+ * and `-->`.
+ *
+ * With `importMarkerToken`, that of the rendering, only a marker of that
+ * rendering is one, so that a comment written in a note is not: this is how
+ * the page reads them (`render-enhancers/resolved-image-paths.ts`). Without
+ * it a marker of whatever rendering is one: what reads a text the transformer
+ * wrote — the lines of an embedding, the HTML a parser made of them — finds
+ * a marker there, and no note wrote that text.
+ */
+
+/** The directory the marker that opens a file carries; `null` if none. */
+export function importMarkerDirectory(
+  comment: string,
+  importMarkerToken?: string,
+): string | null {
+  let prefix: string;
+  if (importMarkerToken === undefined) {
+    // The token of a rendering is 32 hex characters.
+    if (!/^crossnote-import:[0-9a-f]{32}:/.test(comment)) {
+      return null;
+    }
+    prefix = comment.slice(0, IMPORT_START.length + 33);
+  } else {
+    prefix = `${IMPORT_START}${importMarkerToken}:`;
+    if (!comment.startsWith(prefix)) {
+      return null;
+    }
+  }
+  try {
+    return decodeURIComponent(comment.slice(prefix.length));
+  } catch {
+    // Not what a marker wrote.
+    return null;
+  }
+}
+
+export function isImportEndMarker(
+  comment: string,
+  importMarkerToken?: string,
+): boolean {
+  if (!comment.startsWith(IMPORT_END)) {
+    return false;
+  }
+  const token = comment.slice(IMPORT_END.length);
+  return importMarkerToken === undefined
+    ? /^[0-9a-f]{32}$/.test(token)
+    : token === importMarkerToken;
+}
+
+/**
+ * The directory of the imported file whose lines `text` is, where the
+ * transformer put the marker of the file before its first line; `null` where
+ * it did not.
+ */
+export function importedFileDirectoryOf(text: string): string | null {
+  const firstLine = /^[^\n]*/.exec(text)![0];
+  const comment = /^<!--(.*)-->$/.exec(firstLine);
+  return comment ? importMarkerDirectory(comment[1]) : null;
+}
+
+/**
+ * Where in the HTML of a page the files it imports open and close: for each
+ * marker, of whatever rendering, where it stands and the directory in effect
+ * from there on — `null` where that is the page's. In the order of the page.
+ */
+export function importedFileRanges(
+  html: string,
+): Array<[number, string | null]> {
+  const ranges: Array<[number, string | null]> = [];
+  const open: string[] = [];
+  for (const comment of html.matchAll(/<!--(.*?)-->/g)) {
+    const directory = importMarkerDirectory(comment[1]);
+    if (directory !== null) {
+      open.push(directory);
+    } else if (isImportEndMarker(comment[1])) {
+      open.pop();
+    } else {
+      continue;
+    }
+    ranges.push([comment.index!, open[open.length - 1] ?? null]);
+  }
+  return ranges;
 }
