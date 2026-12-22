@@ -1104,4 +1104,84 @@ describe('diffRenderedHtml', () => {
       }).toEqual({ label, removed: 1, added: 1, modified: 0 });
     }
   });
+
+  test('ignores shifted auto-generated heading ids when inserting a repeated section above', () => {
+    const oldHtml = [
+      '<h2 id="unreleased" data-source-line="4">[Unreleased]</h2>',
+      '<h2 id="0951---2026-12-19" data-source-line="6">[0.9.51] - 2026-12-19</h2>',
+      '<h3 id="features" data-source-line="8">Features</h3>',
+      '<ul data-source-line="10"><li>Existing 0.9.51 feature</li></ul>',
+      '<h2 id="0950---2026-12-01" data-source-line="12">[0.9.50] - 2026-12-01</h2>',
+      '<h3 id="features-1" data-source-line="14">Features</h3>',
+      '<ul data-source-line="16"><li>Existing 0.9.50 feature</li></ul>',
+      '<blockquote><h3 id="features-2" data-source-line="18">Features</h3></blockquote>',
+    ].join('\n');
+
+    const newHtml = [
+      '<h2 id="unreleased" data-source-line="4">[Unreleased]</h2>',
+      '<h3 id="features" data-source-line="6">Features</h3>',
+      '<ul data-source-line="8"><li>Brand new unreleased feature</li></ul>',
+      '<h2 id="0951---2026-12-19" data-source-line="10">[0.9.51] - 2026-12-19</h2>',
+      '<h3 id="features-1" data-source-line="12">Features</h3>',
+      '<ul data-source-line="14"><li>Existing 0.9.51 feature</li></ul>',
+      '<h2 id="0950---2026-12-01" data-source-line="16">[0.9.50] - 2026-12-01</h2>',
+      '<h3 id="features-2" data-source-line="18">Features</h3>',
+      '<ul data-source-line="20"><li>Existing 0.9.50 feature</li></ul>',
+      '<blockquote><h3 id="features-3" data-source-line="22">Features</h3></blockquote>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+
+    // Pure insertion: nothing should be marked removed or modified, and existing sections stay unchanged.
+    expect($('.mpe-diff-removed')).toHaveLength(0);
+    expect($('.mpe-diff-modified')).toHaveLength(0);
+    expect($('h2.mpe-diff-added')).toHaveLength(0);
+    expect($('blockquote.mpe-diff-added')).toHaveLength(0);
+    expect($('h3.mpe-diff-added')).toHaveLength(1);
+    expect($('h3.mpe-diff-added').attr('id')).toBe('features');
+    expect($('ul.mpe-diff-added')).toHaveLength(1);
+    expect($('ul.mpe-diff-added').text()).toContain(
+      'Brand new unreleased feature',
+    );
+
+    // Live modified heading ids stay intact and unique in the rendered HTML.
+    expect(
+      $('h3')
+        .map((_, el) => $(el).attr('id'))
+        .get(),
+    ).toEqual(['features', 'features-1', 'features-2', 'features-3']);
+  });
+
+  test('ignores shifted data-source-line embedded inside code-block data-info', () => {
+    const oldHtml = [
+      '<p data-source-line="1">Intro</p>',
+      '<pre data-role="codeBlock" data-info="{data-source-line=&quot;3&quot;}" data-source-line="3" class="language-text"><code>hello</code></pre>',
+      '<ul data-source-line="8"><li data-source-line="8"><p data-source-line="8">Item</p><pre data-role="codeBlock" data-info="ts {cmd=true data-source-line=&quot;10&quot;}" data-source-line="10" class="language-ts"><code>const x = 1;</code></pre></li></ul>',
+    ].join('\n');
+
+    const newHtml = [
+      '<p data-source-line="1">Intro</p>',
+      '<p data-source-line="3">Inserted paragraph</p>',
+      '<pre data-role="codeBlock" data-info="{data-source-line=&quot;5&quot;}" data-source-line="5" class="language-text"><code>hello</code></pre>',
+      '<ul data-source-line="10"><li data-source-line="10"><p data-source-line="10">Item</p><pre data-role="codeBlock" data-info="ts {cmd=true data-source-line=&quot;12&quot;}" data-source-line="12" class="language-ts"><code>const x = 1;</code></pre></li></ul>',
+    ].join('\n');
+
+    const $ = cheerio.load(diffRenderedHtml(oldHtml, newHtml), null, false);
+
+    expect($('.mpe-diff-removed')).toHaveLength(0);
+    expect($('.mpe-diff-modified')).toHaveLength(0);
+    expect($('.mpe-diff-added')).toHaveLength(1);
+    expect($('p.mpe-diff-added').text()).toBe('Inserted paragraph');
+    // Emitted data-info on unchanged blocks preserves the modified document's line numbers.
+    expect($('pre').first().attr('data-info')).toBe('{data-source-line="5"}');
+
+    // Non-line changes inside data-info (e.g. fence options) still diff.
+    const changedOpts = diffRenderedHtml(
+      '<pre data-role="codeBlock" data-info="ts {highlight=1 data-source-line=&quot;3&quot;}" data-source-line="3" class="language-ts"><code>const x = 1;</code></pre>',
+      '<pre data-role="codeBlock" data-info="ts {highlight=2 data-source-line=&quot;5&quot;}" data-source-line="5" class="language-ts"><code>const x = 1;</code></pre>',
+    );
+    const $changed = cheerio.load(changedOpts, null, false);
+    expect($changed('pre.mpe-diff-removed')).toHaveLength(1);
+    expect($changed('pre.mpe-diff-added')).toHaveLength(1);
+  });
 });

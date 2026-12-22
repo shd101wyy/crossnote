@@ -103,6 +103,10 @@ const NON_TEXT_CONTENT_SELECTOR =
 
 const LINE_ATTR = 'data-source-line';
 const LINES_ATTR = 'data-source-lines';
+const DATA_INFO_ATTR = 'data-info';
+const DATA_INFO_SOURCE_LINE_RE = /\bdata-source-line=(?:"\d+"|'\d+'|\d+)/g;
+const HEADING_TAGS = new Set(['h1', 'h2', 'h3', 'h4', 'h5', 'h6']);
+const VOLATILE_DESCENDANT_SELECTOR = `[${LINE_ATTR}], [${LINES_ATTR}], h1, h2, h3, h4, h5, h6, [${DATA_INFO_ATTR}]`;
 const ORIGINAL_LINE_ATTR = 'data-original-line';
 const ORIGINAL_LINES_ATTR = 'data-original-lines';
 const ORIGINAL_ID_ATTR = 'data-original-id';
@@ -513,19 +517,34 @@ function markBlockHtml(html: string, side: 'original' | 'modified'): string {
   return $.html($wrapper);
 }
 
+function stripVolatileSignatureAttrs(
+  $el: cheerio.Cheerio<Element>,
+  tagName: string,
+): void {
+  $el.removeAttr(LINE_ATTR);
+  $el.removeAttr(LINES_ATTR);
+  if (HEADING_TAGS.has(tagName)) {
+    $el.removeAttr('id');
+  }
+  const dataInfo = $el.attr(DATA_INFO_ATTR);
+  if (dataInfo !== undefined) {
+    $el.attr(DATA_INFO_ATTR, dataInfo.replace(DATA_INFO_SOURCE_LINE_RE, ''));
+  }
+}
+
 /**
- * Strip `data-source-line*` from a cloned element so unchanged blocks whose
- * line numbers shifted below an insertion still compare equal.
+ * Strip volatile document-position attributes (`data-source-line*`,
+ * auto-deduplicated heading `id`s, and `data-source-line` embedded in
+ * code-block `data-info`) from a cloned element so unchanged blocks shifted
+ * below an insertion still compare equal.
  */
 function computeSignature($: CheerioAPI, node: AnyNode): string {
   const $clone = $(node).clone();
   if (isElementNode(node)) {
     const $el = $clone as cheerio.Cheerio<Element>;
-    $el.removeAttr(LINE_ATTR);
-    $el.removeAttr(LINES_ATTR);
-    $el.find(`[${LINE_ATTR}], [${LINES_ATTR}]`).each((_, desc: Element) => {
-      $(desc).removeAttr(LINE_ATTR);
-      $(desc).removeAttr(LINES_ATTR);
+    stripVolatileSignatureAttrs($el, node.tagName.toLowerCase());
+    $el.find(VOLATILE_DESCENDANT_SELECTOR).each((_, desc: Element) => {
+      stripVolatileSignatureAttrs($(desc), desc.tagName.toLowerCase());
     });
   }
   return $.html($clone);
@@ -533,9 +552,8 @@ function computeSignature($: CheerioAPI, node: AnyNode): string {
 
 function computeInnerSignature($: CheerioAPI, el: Element): string {
   const $clone = $(el).clone();
-  $clone.find(`[${LINE_ATTR}], [${LINES_ATTR}]`).each((_, desc: Element) => {
-    $(desc).removeAttr(LINE_ATTR);
-    $(desc).removeAttr(LINES_ATTR);
+  $clone.find(VOLATILE_DESCENDANT_SELECTOR).each((_, desc: Element) => {
+    stripVolatileSignatureAttrs($(desc), desc.tagName.toLowerCase());
   });
   return $clone.html() ?? '';
 }

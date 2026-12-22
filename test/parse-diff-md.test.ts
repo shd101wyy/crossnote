@@ -612,4 +612,90 @@ describe('MarkdownEngine.parseDiffMD', () => {
     expect($('table.mpe-diff-removed')).toHaveLength(1);
     expect($('table.mpe-diff-added')).toHaveLength(1);
   });
+
+  test('treats inserting a repeated changelog section under Unreleased as an addition only', async () => {
+    const oldMd = [
+      '# Changelog',
+      '',
+      '## [Unreleased]',
+      '',
+      '## [0.9.51] - 2026-12-19',
+      '',
+      '### Features',
+      '',
+      '- Existing 0.9.51 feature.',
+      '',
+      '## [0.9.50] - 2026-12-01',
+      '',
+      '### Bug fixes',
+      '',
+      '- Item with code example:',
+      '',
+      '  ```text',
+      '  unchanged code block',
+      '  ```',
+      '',
+      '## [0.9.49] - 2026-11-01',
+      '',
+      '### Features',
+      '',
+      '- Existing 0.9.49 feature.',
+      '',
+    ].join('\n');
+
+    const newMd = [
+      '# Changelog',
+      '',
+      '## [Unreleased]',
+      '',
+      '### Features',
+      '',
+      '- Brand new unreleased feature.',
+      '',
+      '## [0.9.51] - 2026-12-19',
+      '',
+      '### Features',
+      '',
+      '- Existing 0.9.51 feature.',
+      '',
+      '## [0.9.50] - 2026-12-01',
+      '',
+      '### Bug fixes',
+      '',
+      '- Item with code example:',
+      '',
+      '  ```text',
+      '  unchanged code block',
+      '  ```',
+      '',
+      '## [0.9.49] - 2026-11-01',
+      '',
+      '### Features',
+      '',
+      '- Existing 0.9.49 feature.',
+      '',
+    ].join('\n');
+
+    const { engine } = await createEngine(newMd);
+    const result = await engine.parseDiffMD(oldMd, newMd, DEFAULT_OPTIONS);
+    const $ = cheerio.load(result.html, null, false);
+
+    // Pure green-only addition: neither 0.9.51, later repeated headings, nor
+    // unchanged fenced code blocks below should be marked removed/modified.
+    expect($('.mpe-diff-removed')).toHaveLength(0);
+    expect($('.mpe-diff-modified')).toHaveLength(0);
+    expect($('h2.mpe-diff-added')).toHaveLength(0);
+    expect($('h3.mpe-diff-added')).toHaveLength(1);
+    expect($('ul.mpe-diff-added')).toHaveLength(1);
+    expect($('ul.mpe-diff-added').text()).toContain(
+      'Brand new unreleased feature.',
+    );
+
+    // Deduplicated anchor ids on the modified document remain unique.
+    expect(
+      $('h3')
+        .map((_, el) => $(el).attr('id'))
+        .get(),
+    ).toEqual(['features', 'features-1', 'bug-fixes', 'features-2']);
+  });
 });
