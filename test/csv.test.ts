@@ -41,6 +41,20 @@ describe('renderCsv', () => {
   test('throws on malformed csv', () => {
     expect(() => renderCsv('a,b\n1,"unterminated')).toThrow(/CSV parse error/);
   });
+
+  // A quoted column with no delimiter: papaparse before 5.7.1 searched from
+  // every row to the end of the file for a delimiter, so the time grew with
+  // the square of the file — 4.2 s for these rows on 5.5.3, 0.1 s on 5.7.2
+  // (CVE-2026-127056). Same spirit as test/page-markers.test.ts (#620).
+  test('parses a quoted column with no delimiter in time that grows with its size', () => {
+    const rows = 200_000;
+    const csv = Array.from({ length: rows }, (_, i) => `"row ${i}"`).join('\n');
+    const started = process.hrtime.bigint();
+    const html = renderCsv(csv);
+    const ms = Number(process.hrtime.bigint() - started) / 1e6;
+    expect(html.match(/<tr>/g)?.length).toBe(rows);
+    expect(ms).toBeLessThan(2000);
+  }, 20_000);
 });
 
 describe('```csv fenced block', () => {

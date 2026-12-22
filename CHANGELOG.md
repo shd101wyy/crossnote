@@ -16,6 +16,7 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ### Security
 
+- **papaparse updated from 5.5.3 to 5.7.2** — the manual update behind closing the Dependabot PR [#730](https://github.com/shd101wyy/crossnote/pull/730). A ` ```csv ` code block or an imported `.csv` file of one quoted column has no delimiter to find, and papaparse searched from each row to the end of the file for one after every row, so the time grew with the square of the file: 200,000 rows blocked the extension host for four seconds. A test holds that block under two seconds ([CVE-2026-127056](https://nvd.nist.gov/vuln/detail/CVE-2026-127056)). What else changes in a preview: a file separated by semicolons whose numbers hold commas (`1,5;2,5`) is a table of two columns now — it was one of three.
 - **A wiki of a directory that is not trusted fetches no remote image** — building a wiki embeds the remote images of every note, the ones never opened too, and requested whatever address a note named, an address of the machine or of the intranet included: the `trusted` option of [#713](https://github.com/shd101wyy/crossnote/pull/713) did not reach that step. While the directory is not trusted the images keep their addresses and the wiki needs the network for them; a directory that is trusted embeds them as before ([#722](https://github.com/shd101wyy/crossnote/pull/722) by @shd101wyy; the finding is [#718](https://github.com/shd101wyy/crossnote/issues/718)).
 
 ## [0.9.51] - 2026-12-19
