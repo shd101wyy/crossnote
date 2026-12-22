@@ -4,6 +4,10 @@ Please visit https://github.com/shd101wyy/vscode-markdown-preview-enhanced/relea
 
 ## [Unreleased]
 
+### Added
+
+- **Editors can locate wikilinks in Markdown source** — `parseWikilinks` returns the positions of links and unfinished openers in prose, leaving examples in code alone ([#732](https://github.com/shd101wyy/crossnote/pull/732) by @xftxyz2001).
+
 ### Improvements
 
 - **markdown-it updated from 15.0.3 to 15.1.1 and linkify-it from 6.1.0 to 6.1.2** — the two were pinned to the versions the suite ran on because 15.1.0 froze `md.utils` and 6.1.2 finds a host without its scheme another way; both are ported now and the pins have moved. 15.1 bounds what a note can make the parser do — the time its HTML tags take, the length a reference expands to, the cells a table autocomplete adds — and follows the spec's whitespace rules in HTML blocks and reference labels. What changes in a preview: a host written without its scheme is looked for in the 64 characters before its top-level domain, so a longer one is text where it was a link; with a scheme it is a link as before, and a link without its scheme keeps its port and a host any number of labels, as before. Both stay pinned to exact versions, as cheerio is: the linkify plugin subclasses a builder of linkify-it that a minor version renamed ([#724](https://github.com/shd101wyy/crossnote/pull/724) by @shd101wyy; the update was mapped in [#704](https://github.com/shd101wyy/crossnote/issues/704)).
