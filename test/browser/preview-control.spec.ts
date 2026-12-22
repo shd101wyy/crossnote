@@ -1,7 +1,9 @@
+import * as fs from 'fs';
 import * as path from 'path';
 import { expect, Page, test } from '@playwright/test';
 import { build } from 'esbuild';
 import { escape } from 'html-escaper';
+import less from 'less';
 import { startServer, TestServer } from './server';
 
 const SOURCE_URI = 'file:///tmp/preview-control.md';
@@ -19,6 +21,7 @@ type PageWindow = Window & TestWindow;
 
 let server: TestServer;
 let previewHarnessJs: string;
+let previewCss: string;
 
 test.beforeAll(async () => {
   server = await startServer();
@@ -30,6 +33,15 @@ test.beforeAll(async () => {
     write: false,
   });
   previewHarnessJs = outputFiles[0].text;
+
+  const lessSource = fs.readFileSync(
+    path.resolve(__dirname, '../../styles/preview.less'),
+    'utf8',
+  );
+  const compiled = await less.render(lessSource, {
+    paths: [path.resolve(__dirname, '../../styles')],
+  });
+  previewCss = compiled.css;
 });
 
 test.afterAll(async () => {
@@ -119,6 +131,7 @@ async function openHarness(
   <head>
     <meta charset="utf-8">
     <meta id="crossnote-data" data-config="${escape(JSON.stringify(config))}">
+    <link rel="stylesheet" href="${server.url}/styles/preview.css">
     <style>
       html, body { margin: 0; padding: 0; }
       .hidden-preview { display: none; }
@@ -132,6 +145,10 @@ async function openHarness(
   </body>
 </html>`,
     }),
+  );
+
+  await page.route(`${server.url}/styles/preview.css`, (route) =>
+    route.fulfill({ contentType: 'text/css; charset=utf-8', body: previewCss }),
   );
 
   await page.route(`${server.url}/webview/preview.js`, (route) =>
@@ -434,6 +451,13 @@ test.describe('webview external preview control & native selection', () => {
     expect(rowFramed).toEqual(['TR']);
 
     // Selecting across two consecutive <li> items frames both <li>s (not <ul>)
+    // and the ::after overlay must not shift either list item's layout/bullet.
+    const liRectsBefore = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('ul > li')).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, width: r.width };
+      }),
+    );
     await page.evaluate(() => {
       const [li1, li2] = Array.from(document.querySelectorAll('ul > li'));
       const range = document.createRange();
@@ -451,6 +475,13 @@ test.describe('webview external preview control & native selection', () => {
         () => document.querySelectorAll('.mpe-selected-block').length,
       ),
     ).toBe(2);
+    const liRectsAfter = await page.evaluate(() =>
+      Array.from(document.querySelectorAll('ul > li')).map((el) => {
+        const r = el.getBoundingClientRect();
+        return { left: r.left, top: r.top, width: r.width };
+      }),
+    );
+    expect(liRectsAfter).toEqual(liRectsBefore);
 
     // Clicking elsewhere collapses selection and clears all frames immediately
     await page.click('h1[data-source-line="1"]');
