@@ -36,3 +36,4 @@ export {
   toggleTaskCheckbox,
   toggleTaskCheckboxLine,
 } from './lib/task-checkbox';
+export { parseWikilinks, type WikilinkOccurrence } from './lib/wikilinks';
