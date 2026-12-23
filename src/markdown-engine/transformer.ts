@@ -382,6 +382,10 @@ async function loadFile(
     );
   }
 
+  if (!notebook.trusted && /^https?:\/\//i.test(filePath)) {
+    throw new Error(untrustedNotebookRefusal('Not imported', filePath));
+  }
+
   if (filePath.endsWith('.less')) {
     // less file
     const data = await notebook.fs.readFile(filePath);
@@ -1393,7 +1397,8 @@ export async function transformMarkdown(
 
         // A notebook the user does not vouch for imports nothing from outside
         // it: a `..` or a `file://` in a note would otherwise read any file of
-        // the user's. What is fetched from the web is not on the user's disk.
+        // the user's, and an `http(s)://` import would fetch from the machine,
+        // the intranet, or the web. Remote image tags stay untouched below.
         const outsideNotebook =
           !/^https?:\/\//i.test(absoluteFilePath) &&
           isOutsideUntrustedNotebook(notebook, absoluteFilePath);
@@ -1500,7 +1505,10 @@ export async function transformMarkdown(
             if (wikilinkImportMatch && !filePath) {
               throw new Error(selfEmbedRefusal(wikilinkImportMatch[2]));
             }
-            if (outsideNotebook) {
+            if (
+              outsideNotebook ||
+              (!notebook.trusted && /^https?:\/\//i.test(absoluteFilePath))
+            ) {
               throw new Error(
                 untrustedNotebookRefusal('Not imported', filePath),
               );

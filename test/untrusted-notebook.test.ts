@@ -334,7 +334,7 @@ describe('a notebook the user does not vouch for', () => {
       expect(html).toContain('A draft.');
     });
 
-    it('still imports from the web', async () => {
+    it('refuses imports from the web', async () => {
       const fetch = jest
         .spyOn(globalThis, 'fetch')
         .mockResolvedValue(new Response('From the web.\n', { status: 200 }));
@@ -343,7 +343,14 @@ describe('a notebook the user does not vouch for', () => {
 
         const html = await render('@import "https://example.com/part.md";\n');
 
-        expect(html).toContain('From the web.');
+        expect(fetch).not.toHaveBeenCalled();
+        expect(html).not.toContain('From the web.');
+        expect(html).toContain('Not imported');
+
+        const pdfHtml = await render('@import "https://example.com/doc.pdf";\n');
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(pdfHtml).toContain('Not imported');
       } finally {
         fetch.mockRestore();
       }
