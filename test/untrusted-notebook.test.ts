@@ -347,7 +347,9 @@ describe('a notebook the user does not vouch for', () => {
         expect(html).not.toContain('From the web.');
         expect(html).toContain('Not imported');
 
-        const pdfHtml = await render('@import "https://example.com/doc.pdf";\n');
+        const pdfHtml = await render(
+          '@import "https://example.com/doc.pdf";\n',
+        );
 
         expect(fetch).not.toHaveBeenCalled();
         expect(pdfHtml).toContain('Not imported');
