@@ -7,22 +7,28 @@ import * as path from 'path';
 import type { MarkdownIt } from 'markdown-it';
 import { Notebook } from '../notebook';
 
-export default (md: MarkdownIt, notebook: Notebook) => {
+/** The source reader also needs an opener while the user is typing. */
+export function registerWikilinkRule(
+  md: MarkdownIt,
+  enabled: () => boolean,
+  editor: boolean = false,
+) {
   md.inline.ruler.before('autolink', 'wikilink', (state, silent) => {
-    if (
-      !notebook.config.enableWikiLinkSyntax ||
-      !state.src.startsWith('[[', state.pos)
-    ) {
+    if (silent || !enabled() || !state.src.startsWith('[[', state.pos)) {
       return false;
     }
 
-    let content: string | null;
     const tag = ']]';
     let end = -1;
 
     let i = state.pos + tag.length;
     while (i < state.src.length) {
+      // A half-typed opener must not consume the next link in the editor.
+      if (editor && (state.src[i] === '\n' || state.src.startsWith('[[', i))) {
+        break;
+      }
       if (state.src[i] === '\\') {
+        if (editor && state.src[i + 1] === '\n') break;
         i += 1;
       } else if (state.src.startsWith(tag, i)) {
         end = i;
@@ -31,23 +37,26 @@ export default (md: MarkdownIt, notebook: Notebook) => {
       i += 1;
     }
 
-    if (end >= 0) {
-      // found ]]
-      content = state.src.slice(state.pos + tag.length, end);
-    } else {
-      return false;
-    }
-
-    if (content && !silent) {
+    if (end > state.pos + tag.length) {
       const token = state.push('wikilink', 'a', 0);
-      token.content = content;
+      token.content = state.src.slice(state.pos + tag.length, end);
+      if (editor) token.meta = { offset: state.pos };
 
-      state.pos += content.length + 2 * tag.length;
+      state.pos = end + tag.length;
       return true;
-    } else {
-      return false;
     }
+    if (!editor) return false;
+    // Only the opening brackets are known. Leave the rest of the line to
+    // the parser so an unfinished link does not hide another inline token.
+    const opener = state.push('wikilink_start', '', 0);
+    opener.meta = { offset: state.pos };
+    state.pos += 2;
+    return true;
   });
+}
+
+export default (md: MarkdownIt, notebook: Notebook) => {
+  registerWikilinkRule(md, () => notebook.config.enableWikiLinkSyntax);
 
   md.renderer.rules.wikilink = (tokens, idx) => {
     const { content } = tokens[idx];
