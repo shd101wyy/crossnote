@@ -7,35 +7,54 @@ import * as path from 'path';
 import type { MarkdownIt } from 'markdown-it';
 import { Notebook } from '../notebook';
 
+/**
+ * For each index, the next unescaped `]]` a scan starting there would find.
+ * `\x` skips the next character, so `\]]` is escaped, `\\]]` is not, and
+ * `\]]]` matches at the second and third `]`. Editor mode also stops at a
+ * newline or a nested `[[`.
+ */
+function nextUnescapedCloser(src: string, editor: boolean): number[] {
+  const n = src.length;
+  const next = new Array<number>(n + 1);
+  next[n] = -1;
+  for (let i = n - 1; i >= 0; i--) {
+    if (editor && (src[i] === '\n' || src.startsWith('[[', i))) {
+      next[i] = -1;
+    } else if (src[i] === '\\') {
+      if (editor && src[i + 1] === '\n') {
+        next[i] = -1;
+      } else {
+        next[i] = i + 2 <= n ? next[i + 2] : -1;
+      }
+    } else if (src.startsWith(']]', i)) {
+      next[i] = i;
+    } else {
+      next[i] = next[i + 1];
+    }
+  }
+  return next;
+}
+
 /** The source reader also needs an opener while the user is typing. */
 export function registerWikilinkRule(
   md: MarkdownIt,
   enabled: () => boolean,
   editor: boolean = false,
 ) {
+  const closerByState = new WeakMap<object, number[]>();
+
   md.inline.ruler.before('autolink', 'wikilink', (state, silent) => {
     if (silent || !enabled() || !state.src.startsWith('[[', state.pos)) {
       return false;
     }
 
     const tag = ']]';
-    let end = -1;
-
-    let i = state.pos + tag.length;
-    while (i < state.src.length) {
-      // A half-typed opener must not consume the next link in the editor.
-      if (editor && (state.src[i] === '\n' || state.src.startsWith('[[', i))) {
-        break;
-      }
-      if (state.src[i] === '\\') {
-        if (editor && state.src[i + 1] === '\n') break;
-        i += 1;
-      } else if (state.src.startsWith(tag, i)) {
-        end = i;
-        break;
-      }
-      i += 1;
+    let closers = closerByState.get(state);
+    if (!closers) {
+      closers = nextUnescapedCloser(state.src, editor);
+      closerByState.set(state, closers);
     }
+    const end = closers[state.pos + tag.length];
 
     if (end > state.pos + tag.length) {
       const token = state.push('wikilink', 'a', 0);
