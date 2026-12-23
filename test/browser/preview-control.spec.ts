@@ -106,21 +106,33 @@ async function openHarness(
   {
     clickToRevealSource = false,
     enhancedSelectionStyle = false,
+    isDiff = true,
+    reportPreviewSelection = true,
+    zoomLevel = 0,
+    legacyRects = false,
+    customDoc,
   }: {
     clickToRevealSource?: boolean;
     enhancedSelectionStyle?: boolean;
+    isDiff?: boolean;
+    reportPreviewSelection?: boolean;
+    zoomLevel?: number;
+    legacyRects?: boolean;
+    customDoc?: { markdown: string; totalLineCount: number; html: string };
   } = {},
 ) {
-  const doc = buildFixtureDoc();
+  const doc = customDoc ?? buildFixtureDoc();
   const config = {
     sourceUri: SOURCE_URI,
     cursorLine: 0,
     isVSCode: true,
     scrollSync: true,
-    isDiff: true,
+    isDiff,
+    zoomLevel,
     enablePreviewContextMenu: false,
     clickToRevealSource,
     enhancedSelectionStyle,
+    reportPreviewSelection,
   };
 
   await page.route(`${server.url}/preview-control.html`, (route) =>
@@ -155,7 +167,7 @@ async function openHarness(
     route.fulfill({ contentType: 'text/javascript', body: previewHarnessJs }),
   );
 
-  await page.addInitScript(() => {
+  await page.addInitScript((useLegacyRects: boolean) => {
     const hostWindow = window as unknown as PageWindow & {
       acquireVsCodeApi: () => {
         postMessage(message: unknown): void;
@@ -171,7 +183,65 @@ async function openHarness(
       getState: () => null,
       setState: () => undefined,
     });
-  });
+
+    if (useLegacyRects) {
+      const elementRect = Element.prototype.getBoundingClientRect;
+      const rangeRect = Range.prototype.getBoundingClientRect;
+      const zoomScalesRects = (() => {
+        let found: boolean | undefined;
+        return () => {
+          if (found === undefined) {
+            const plain = document.createElement('div');
+            plain.style.cssText =
+              'position:absolute;top:0;left:0;width:10px;height:10px;visibility:hidden';
+            const zoomed = plain.cloneNode() as HTMLElement;
+            zoomed.style.zoom = '2';
+            document.body.append(plain, zoomed);
+            const plainWidth = elementRect.call(plain).width;
+            if (plainWidth > 0) {
+              found = elementRect.call(zoomed).width > plainWidth * 1.5;
+            }
+            plain.remove();
+            zoomed.remove();
+          }
+          return found;
+        };
+      })();
+      const zoomOf = (node: Node | Range): number => {
+        let zoom = 1;
+        const start = (node as Range).startContainer ?? node;
+        for (
+          let el =
+            start.nodeType === 1 ? (start as Element) : start.parentElement;
+          el;
+          el = el.parentElement
+        ) {
+          zoom *= parseFloat((el as HTMLElement).style.zoom) || 1;
+        }
+        return zoom;
+      };
+      const unzoomed = (box: DOMRect, node: Node | Range): DOMRect => {
+        if (!zoomScalesRects()) {
+          return box;
+        }
+        const zoom = zoomOf(node);
+        return zoom === 1
+          ? box
+          : new DOMRect(
+              box.x / zoom,
+              box.y / zoom,
+              box.width / zoom,
+              box.height / zoom,
+            );
+      };
+      Element.prototype.getBoundingClientRect = function () {
+        return unzoomed(elementRect.call(this), this);
+      };
+      Range.prototype.getBoundingClientRect = function () {
+        return unzoomed(rangeRect.call(this), this);
+      };
+    }
+  }, legacyRects);
 
   await page.setViewportSize({ width: 900, height: 500 });
   await page.goto(`${server.url}/preview-control.html`);
@@ -570,5 +640,331 @@ test.describe('webview external preview control & native selection', () => {
       return msg?.args?.[2] as { line: number };
     });
     expect(scrolledPos.line).toBeGreaterThan(25);
+  });
+
+  test('plain preview with clickToRevealSource: true ignores unmapped rendered text and anchors tall selection screenRatio to first character', async ({
+    page,
+  }) => {
+    const lines: string[] = [
+      'Hello plain world example text.',
+      '',
+      ':smile:',
+      '',
+      '$x^2 + y^2$',
+      '',
+    ];
+    const htmlParts: string[] = [
+      '<p data-source-line="1">Hello plain world example text.</p>',
+      '<p data-source-line="3">😄</p>',
+      '<p data-source-line="5"><span class="katex">x² + y²</span></p>',
+    ];
+    for (let i = 0; i < 30; i += 1) {
+      const lineNo = lines.length + 1;
+      const text = `Tall paragraph number ${i} with unique content for range ratio test.`;
+      lines.push(text, '');
+      htmlParts.push(`<p data-source-line="${lineNo}">${text}</p>`);
+    }
+    htmlParts.push(
+      `<p data-source-line="${lines.length + 1}" class="empty-line final-line end-of-document" style="margin:0;"></p>`,
+    );
+
+    await openHarness(page, {
+      isDiff: false,
+      clickToRevealSource: true,
+      reportPreviewSelection: true,
+      enhancedSelectionStyle: false,
+      customDoc: {
+        markdown: lines.join('\n'),
+        totalLineCount: lines.length,
+        html: htmlParts.join('\n'),
+      },
+    });
+
+    // 1. Selecting rendered emoji whose source is `:smile:` must NOT post selectSourceRange
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      const p = document.querySelector('p[data-source-line="3"]')!;
+      const range = document.createRange();
+      range.selectNodeContents(p);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
+    await page.waitForTimeout(320);
+    const emojiMsgs = await page.evaluate(
+      () => (window as unknown as PageWindow).__hostMessages,
+    );
+    expect(emojiMsgs.some((m) => m.command === 'selectSourceRange')).toBe(
+      false,
+    );
+    expect(emojiMsgs.some((m) => m.command === 'previewSelectionChanged')).toBe(
+      true,
+    );
+
+    // 2. Selecting typeset math formula must NOT post selectSourceRange
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      const span = document.querySelector('p[data-source-line="5"] .katex')!;
+      const range = document.createRange();
+      range.selectNodeContents(span);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
+    await page.waitForTimeout(320);
+    const mathMsgs = await page.evaluate(
+      () => (window as unknown as PageWindow).__hostMessages,
+    );
+    expect(mathMsgs.some((m) => m.command === 'selectSourceRange')).toBe(false);
+    expect(mathMsgs.some((m) => m.command === 'previewSelectionChanged')).toBe(
+      true,
+    );
+
+    // 3. Control: selecting plain text posts exact selectSourceRange
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      const p = document.querySelector('p[data-source-line="1"]')!;
+      const range = document.createRange();
+      range.setStart(p.firstChild!, 6);
+      range.setEnd(p.firstChild!, 17);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
+    await page.waitForFunction(() =>
+      (window as unknown as PageWindow).__hostMessages.some(
+        (m) => m.command === 'selectSourceRange',
+      ),
+    );
+    const plainMsg = await page.evaluate(() =>
+      (window as unknown as PageWindow).__hostMessages.find(
+        (m) => m.command === 'selectSourceRange',
+      ),
+    );
+    expect(plainMsg?.args?.slice(1, 5)).toEqual([0, 6, 0, 17]);
+
+    // 4. Tall 30-paragraph selection anchors screenRatio to first char, not box center
+    await page.evaluate(() => {
+      window.scrollTo(0, 0);
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      const first = document.querySelector('p[data-source-line="7"]')!;
+      const last = document.querySelector('p[data-source-line="65"]')!;
+      const range = document.createRange();
+      range.setStart(first.firstChild!, 10);
+      range.setEnd(last.firstChild!, 20);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
+    await page.waitForFunction(() =>
+      (window as unknown as PageWindow).__hostMessages.some(
+        (m) => m.command === 'selectSourceRange',
+      ),
+    );
+    const tallRatio = await page.evaluate(() => {
+      const msg = (window as unknown as PageWindow).__hostMessages.find(
+        (m) => m.command === 'selectSourceRange',
+      );
+      return msg?.args?.[5] as number;
+    });
+    expect(tallRatio).toBeGreaterThan(0);
+    expect(tallRatio).toBeLessThan(0.5);
+  });
+
+  test('requestViewportSourcePosition converts range rect via inScreenPixels under CSS zoom with legacy pre-Chromium-128 rects', async ({
+    page,
+  }) => {
+    const lines: string[] = [];
+    const htmlParts: string[] = [];
+    for (let i = 0; i < 40; i += 1) {
+      const lineNo = lines.length + 1;
+      const text = `Zoomed paragraph ${i} for legacy rect viewport test.`;
+      lines.push(text, '');
+      htmlParts.push(`<p data-source-line="${lineNo}">${text}</p>`);
+    }
+    htmlParts.push(
+      `<p data-source-line="${lines.length + 1}" class="empty-line final-line end-of-document" style="margin:0;"></p>`,
+    );
+
+    await openHarness(page, {
+      isDiff: false,
+      clickToRevealSource: false,
+      reportPreviewSelection: false,
+      enhancedSelectionStyle: false,
+      zoomLevel: 2,
+      legacyRects: true,
+      customDoc: {
+        markdown: lines.join('\n'),
+        totalLineCount: lines.length,
+        html: htmlParts.join('\n'),
+      },
+    });
+
+    // At zoom=2 in a 500px viewport, select a paragraph whose screen-pixel top
+    // is > 550px (off-screen) while its unzoomed legacy rect top is ~280px (< 500px).
+    const offscreenInfo = await page.evaluate(() => {
+      window.scrollTo(0, 0);
+      const zoom = parseFloat(document.body.style.zoom) || 1;
+      const paragraphs = Array.from(
+        document.querySelectorAll<HTMLElement>('p[data-source-line]'),
+      );
+      const target = paragraphs.find((p) => {
+        const rawTop = p.getBoundingClientRect().top;
+        return rawTop < 480 && rawTop * zoom > 550;
+      });
+      if (!target) {
+        return null;
+      }
+      const range = document.createRange();
+      range.selectNodeContents(target);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+      return {
+        selectedLine:
+          parseInt(target.getAttribute('data-source-line')!, 10) - 1,
+        rawTop: range.getBoundingClientRect().top,
+        zoom,
+      };
+    });
+    expect(offscreenInfo).not.toBeNull();
+    expect(offscreenInfo!.rawTop).toBeLessThan(480);
+    expect(offscreenInfo!.rawTop * offscreenInfo!.zoom).toBeGreaterThan(550);
+
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      window.postMessage(
+        { command: 'requestViewportSourcePosition', requestId: 'vp-zoom' },
+        '*',
+      );
+    });
+    await page.waitForFunction(() =>
+      (window as unknown as PageWindow).__hostMessages.some(
+        (m) =>
+          m.command === 'viewportSourcePosition' && m.args?.[1] === 'vp-zoom',
+      ),
+    );
+    const answeredLine = await page.evaluate(() => {
+      const msg = (window as unknown as PageWindow).__hostMessages.find(
+        (m) =>
+          m.command === 'viewportSourcePosition' && m.args?.[1] === 'vp-zoom',
+      );
+      return (msg?.args?.[2] as { line: number }).line;
+    });
+    // Must fall back to viewport center near top, NOT return the off-screen selected line
+    expect(answeredLine).toBeLessThan(offscreenInfo!.selectedLine - 3);
+  });
+
+  test('default reportPreviewSelection: false stays silent, programmatic suppression is one-shot, and in-flight updateHtml preserves reveal', async ({
+    page,
+  }) => {
+    // Part A: With reportPreviewSelection: false and clickToRevealSource: false,
+    // hand selection posts neither previewSelectionChanged nor selectSourceRange.
+    await openHarness(page, {
+      isDiff: false,
+      clickToRevealSource: false,
+      reportPreviewSelection: false,
+      enhancedSelectionStyle: false,
+    });
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      const p = document.querySelector('p[data-source-line="3"]')!;
+      const range = document.createRange();
+      range.setStart(p.firstChild!, 0);
+      range.setEnd(p.firstChild!, 12);
+      const sel = window.getSelection()!;
+      sel.removeAllRanges();
+      sel.addRange(range);
+    });
+    await page.waitForTimeout(320);
+    const silentMsgs = await page.evaluate(
+      () => (window as unknown as PageWindow).__hostMessages,
+    );
+    expect(
+      silentMsgs.some((m) => m.command === 'previewSelectionChanged'),
+    ).toBe(false);
+    expect(silentMsgs.some((m) => m.command === 'selectSourceRange')).toBe(
+      false,
+    );
+
+    // Part B: Programmatic echo suppression is one-shot — a second selectionchange
+    // on the same range without an intervening collapsed selection mirrors normally.
+    await openHarness(page, {
+      isDiff: true,
+      clickToRevealSource: true,
+      reportPreviewSelection: true,
+      enhancedSelectionStyle: false,
+    });
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 2,
+          endLine: 2,
+          select: true,
+          diffSide: 'modified',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForTimeout(320);
+    expect(
+      await page.evaluate(() =>
+        (window as unknown as PageWindow).__hostMessages.some(
+          (m) => m.command === 'selectSourceRange',
+        ),
+      ),
+    ).toBe(false);
+
+    await page.evaluate(() => {
+      document.dispatchEvent(new Event('selectionchange'));
+    });
+    await page.waitForFunction(() =>
+      (window as unknown as PageWindow).__hostMessages.some(
+        (m) => m.command === 'selectSourceRange',
+      ),
+    );
+
+    // Part C: revealAndSelectPosition arriving while a subsequent updateHtml is
+    // in flight is applied after the new DOM commits rather than being overwritten.
+    await page.evaluate(() => {
+      window.postMessage(
+        {
+          command: 'updateHtml',
+          html: [
+            '<h1 data-source-line="1">Heading One</h1>',
+            '<p data-source-line="3">Fresh updated paragraph at line three.</p>',
+            '<p data-source-line="5">Fresh target paragraph at line five.</p>',
+          ].join('\n'),
+          markdown:
+            '# Heading One\n\nFresh updated paragraph at line three.\n\nFresh target paragraph at line five.',
+          totalLineCount: 5,
+          sourceUri: 'file:///tmp/preview-control.md',
+          sourceScheme: 'file',
+          sidebarTOCHTML: '',
+          id: '',
+          class: '',
+        },
+        '*',
+      );
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 4,
+          endLine: 4,
+          select: true,
+          diffSide: 'modified',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForFunction(() =>
+      (window.getSelection()?.toString() ?? '').includes(
+        'Fresh target paragraph at line five.',
+      ),
+    );
   });
 });

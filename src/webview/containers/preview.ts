@@ -23,7 +23,9 @@ import {
   clearSelectedBlockFrames,
   createDomRangeForElements,
   findElementsForLineRange,
+  isInsidePreviewContent,
   isRectInViewport,
+  isRemovedDiffRange,
   resolvePreviewSelection,
   selectDomRange,
   syncSelectedBlockFrames,
@@ -374,11 +376,16 @@ const SELECTION_HIGHLIGHT = 'crossnote-source-selection';
 function buildSelectionEmitKey(
   payload: PreviewSelectionMessagePayload,
 ): string {
+  const text = payload.selectedText;
+  const textSig =
+    text.length <= 128
+      ? text
+      : `${text.length}:${text.slice(0, 64)}:${text.slice(-64)}`;
   return `${payload.diffSide}:${payload.range?.start.line ?? ''}:${
     payload.range?.start.character ?? ''
   }:${payload.range?.end.line ?? ''}:${
     payload.range?.end.character ?? ''
-  }:${payload.selectedText}`;
+  }:${textSig}`;
 }
 
 /**
@@ -532,6 +539,8 @@ const PreviewContainer = createContainer(() => {
   const lastProgrammaticSelectionKey = useRef<string>('');
   const programmaticOriginalEndLine = useRef<number | null>(null);
   const pendingExternalReveal = useRef<ExternalSelectionRequest | null>(null);
+  const inFlightHtmlUpdatesRef = useRef<number>(0);
+  const frameSyncRaf = useRef<number | null>(null);
   const previewSelectionTimer = useRef<ReturnType<typeof setTimeout> | null>(
     null,
   );
@@ -1297,11 +1306,13 @@ const PreviewContainer = createContainer(() => {
 
   /**
    * Maps a DOM selection Range inside the modified preview content to a
-   * 0-based source range using visible-text matching, or `null` when it
-   * cannot be matched.
+   * 0-based source range and its first visible DOM character offset using
+   * visible-text matching, or `null` when it cannot be matched.
    */
-  const mapDomRangeToModifiedSourceRange = useCallback(
-    (domRange: Range): PreviewSourceRange | null => {
+  const mapDomRangeToModifiedSource = useCallback(
+    (
+      domRange: Range,
+    ): { range: PreviewSourceRange; firstDomOffset: number } | null => {
       const element = previewElement.current;
       const dom = getDomTextIndex();
       if (!element || !dom || !markdownRef.current) {
@@ -1330,11 +1341,23 @@ const PreviewContainer = createContainer(() => {
       }
       const source = getSourceTextIndex();
       return {
-        start: { line: source.lines[start], character: source.columns[start] },
-        end: { line: source.lines[end], character: source.columns[end] + 1 },
+        range: {
+          start: {
+            line: source.lines[start],
+            character: source.columns[start],
+          },
+          end: { line: source.lines[end], character: source.columns[end] + 1 },
+        },
+        firstDomOffset: first,
       };
     },
     [getDomTextIndex, getSourceTextIndex, matchPreviewOffsetInSource],
+  );
+
+  const mapDomRangeToModifiedSourceRange = useCallback(
+    (domRange: Range): PreviewSourceRange | null =>
+      mapDomRangeToModifiedSource(domRange)?.range ?? null,
+    [mapDomRangeToModifiedSource],
   );
 
   /**
@@ -1399,6 +1422,10 @@ const PreviewContainer = createContainer(() => {
         clearTimeout(previewSelectionTimer.current);
         previewSelectionTimer.current = null;
       }
+      if (frameSyncRaf.current !== null) {
+        cancelAnimationFrame(frameSyncRaf.current);
+        frameSyncRaf.current = null;
+      }
 
       programmaticOriginalEndLine.current =
         request.diffSide === 'original' ? request.endLine : null;
@@ -1416,7 +1443,10 @@ const PreviewContainer = createContainer(() => {
         if (payload) {
           const emitKey = buildSelectionEmitKey(payload);
           lastProgrammaticSelectionKey.current = emitKey;
-          if (lastEmittedSelectionKey.current !== emitKey) {
+          if (
+            config.reportPreviewSelection &&
+            lastEmittedSelectionKey.current !== emitKey
+          ) {
             lastEmittedSelectionKey.current = emitKey;
             postMessage('previewSelectionChanged', [
               sourceUri.current,
@@ -1430,6 +1460,7 @@ const PreviewContainer = createContainer(() => {
     },
     [
       config.enhancedSelectionStyle,
+      config.reportPreviewSelection,
       getDomTextIndex,
       getSourceTextIndex,
       mapDomRangeToModifiedSourceRange,
@@ -1535,9 +1566,14 @@ const PreviewContainer = createContainer(() => {
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
         const domRange = selection.getRangeAt(0);
-        if (
-          isRectInViewport(domRange.getBoundingClientRect(), viewportHeight)
-        ) {
+        const rawRect = domRange.getBoundingClientRect();
+        const screenRect = {
+          top: inScreenPixels(rawRect.top),
+          bottom: inScreenPixels(rawRect.bottom),
+          width: inScreenPixels(rawRect.width),
+          height: inScreenPixels(rawRect.height),
+        };
+        if (isRectInViewport(screenRect, viewportHeight)) {
           const resolved = resolvePreviewSelection(
             element,
             selection,
@@ -2637,6 +2673,28 @@ const PreviewContainer = createContainer(() => {
     [enablePreviewZenMode],
   );
 
+  const executeExternalReveal = useCallback(
+    (request: ExternalSelectionRequest) => {
+      const { primary } = applyExternalSelectionDom(request);
+      if (request.scroll) {
+        if (request.diffSide === 'original' && primary) {
+          const targetY = getDocumentY(primary.getBoundingClientRect().top);
+          scrollToPosition(
+            Math.max(targetY - getWindowHeight() * request.topRatio, 0),
+          );
+        } else {
+          scrollToRevealSourceLine(
+            request.line,
+            request.topRatio,
+            request.character,
+            true,
+          );
+        }
+      }
+    },
+    [applyExternalSelectionDom, scrollToPosition, scrollToRevealSourceLine],
+  );
+
   const updateHtml = useCallback(
     (html: string, id: string, classes: string) => {
       if (!previewElement.current || !hiddenPreviewElement.current) {
@@ -2654,7 +2712,12 @@ const PreviewContainer = createContainer(() => {
         const scrollTop = getWindowScrollTop();
         const scrolls = userScrolls.current;
         // init several events
+        inFlightHtmlUpdatesRef.current += 1;
         initEvents().then(() => {
+          inFlightHtmlUpdatesRef.current = Math.max(
+            0,
+            inFlightHtmlUpdatesRef.current - 1,
+          );
           if (!previewElement.current) {
             return;
           }
@@ -2676,34 +2739,18 @@ const PreviewContainer = createContainer(() => {
             } ${classes}`,
           );
 
+          const pendingReveal =
+            inFlightHtmlUpdatesRef.current === 0
+              ? pendingExternalReveal.current
+              : null;
+
           // scroll to initial position
           if (isLoadingPreviewRef.current) {
             isLoadingPreviewRef.current = false;
             setIsLoadingPreview(false);
-            const pendingReveal = pendingExternalReveal.current;
-            pendingExternalReveal.current = null;
             if (pendingReveal) {
-              const { primary } = applyExternalSelectionDom(pendingReveal);
-              if (pendingReveal.scroll) {
-                if (pendingReveal.diffSide === 'original' && primary) {
-                  const targetY = getDocumentY(
-                    primary.getBoundingClientRect().top,
-                  );
-                  scrollToPosition(
-                    Math.max(
-                      targetY - getWindowHeight() * pendingReveal.topRatio,
-                      0,
-                    ),
-                  );
-                } else {
-                  scrollToRevealSourceLine(
-                    pendingReveal.line,
-                    pendingReveal.topRatio,
-                    pendingReveal.character,
-                    true,
-                  );
-                }
-              }
+              pendingExternalReveal.current = null;
+              executeExternalReveal(pendingReveal);
             } else {
               scrollToRevealSourceLine(cursorLine.current);
             }
@@ -2713,6 +2760,9 @@ const PreviewContainer = createContainer(() => {
             setTimeout(() => {
               scrollMap.current = null;
             }, 2000);
+          } else if (pendingReveal) {
+            pendingExternalReveal.current = null;
+            executeExternalReveal(pendingReveal);
           } else {
             // restore scrollTop
             // That scroll is the preview's own, and the editor is not told of
@@ -2727,7 +2777,7 @@ const PreviewContainer = createContainer(() => {
     },
     [
       sanitizePreviewHtml,
-      applyExternalSelectionDom,
+      executeExternalReveal,
       bindAnchorElementsClickEvent,
       bindTaskListEvent,
       bindHighlightEvent,
@@ -2735,7 +2785,6 @@ const PreviewContainer = createContainer(() => {
       isPresentationMode,
       postMessage,
       rememberOwnScroll,
-      scrollToPosition,
       scrollToRevealSourceLine,
       enablePreviewZenMode,
     ],
@@ -2997,34 +3046,31 @@ const PreviewContainer = createContainer(() => {
           scroll,
         };
 
-        if (isLoadingPreviewRef.current) {
+        if (isLoadingPreviewRef.current || inFlightHtmlUpdatesRef.current > 0) {
           pendingExternalReveal.current = request;
           return;
         }
 
-        const { primary } = applyExternalSelectionDom(request);
-        if (scroll) {
-          if (diffSide === 'original' && primary) {
-            const targetY = getDocumentY(primary.getBoundingClientRect().top);
-            scrollToPosition(
-              Math.max(targetY - getWindowHeight() * topRatio, 0),
-            );
-          } else {
-            scrollToRevealSourceLine(normalizedLine, topRatio, character, true);
-          }
-        }
+        executeExternalReveal(request);
       } else if (data.command === 'clearPreviewSelection') {
         pendingExternalReveal.current = null;
         lastProgrammaticSelectionKey.current = '';
         programmaticOriginalEndLine.current = null;
         sourceSelection.current = null;
         getHighlightApi()?.registry.delete(SELECTION_HIGHLIGHT);
+        if (frameSyncRaf.current !== null) {
+          cancelAnimationFrame(frameSyncRaf.current);
+          frameSyncRaf.current = null;
+        }
         selectDomRange(null);
         if (previewElement.current) {
           clearSelectedBlockFrames(previewElement.current);
         }
         lastSentPreviewSelection.current = '';
-        if (lastEmittedSelectionKey.current !== '') {
+        if (
+          config.reportPreviewSelection &&
+          lastEmittedSelectionKey.current !== ''
+        ) {
           lastEmittedSelectionKey.current = '';
           postMessage('previewSelectionChanged', [
             sourceUri.current,
@@ -3093,8 +3139,9 @@ const PreviewContainer = createContainer(() => {
       }
     },
     [
-      applyExternalSelectionDom,
+      config.reportPreviewSelection,
       config.scrollSync,
+      executeExternalReveal,
       getOpenSourcePosition,
       highlightSourceSelection,
       isPresentationMode,
@@ -3104,7 +3151,6 @@ const PreviewContainer = createContainer(() => {
       resetZoom,
       runAllCodeChunks,
       runNearestCodeChunk,
-      scrollToPosition,
       scrollToRevealSourceLine,
       updateHtml,
       zoomIn,
@@ -3336,43 +3382,51 @@ const PreviewContainer = createContainer(() => {
   }, [config.alwaysShowBacklinksInPreview]);
 
   /**
-   * Emits diff-aware `previewSelectionChanged` to the host for every selection
-   * change in the preview, and (only when `clickToRevealSource` is enabled)
-   * also mirrors modified-side selections back into the text editor.
+   * Emits diff-aware `previewSelectionChanged` to the host when opted in via
+   * `config.reportPreviewSelection`, and (only when `clickToRevealSource` is
+   * enabled) mirrors exact visible-text matches on the modified side back into
+   * the text editor via `selectSourceRange`.
    */
   const sendPreviewSelectionToSource = useCallback(() => {
     const element = previewElement.current;
     const selection = window.getSelection();
-    if (!element) {
-      return;
-    }
-    const payload = resolvePreviewSelection(
-      element,
-      selection,
-      mapDomRangeToModifiedSourceRange,
-    );
-    if (!payload) {
-      return;
-    }
-
-    const emitKey = buildSelectionEmitKey(payload);
-    if (lastEmittedSelectionKey.current !== emitKey) {
-      lastEmittedSelectionKey.current = emitKey;
-      postMessage('previewSelectionChanged', [sourceUri.current, payload]);
-    }
-
     if (
-      !config.clickToRevealSource ||
-      payload.diffSide !== 'modified' ||
-      !payload.range ||
+      !element ||
       !selection ||
       selection.isCollapsed ||
       !selection.rangeCount
     ) {
       return;
     }
+    const domRange = selection.getRangeAt(0);
+    if (!isInsidePreviewContent(element, domRange.commonAncestorContainer)) {
+      return;
+    }
 
-    const key = `${payload.range.start.line}:${payload.range.start.character}:${payload.range.end.line}:${payload.range.end.character}`;
+    const isRemoved = isRemovedDiffRange(domRange);
+    const exactMatch = isRemoved ? null : mapDomRangeToModifiedSource(domRange);
+
+    if (config.reportPreviewSelection) {
+      const payload = resolvePreviewSelection(
+        element,
+        selection,
+        () => exactMatch?.range ?? null,
+      );
+      if (payload) {
+        const emitKey = buildSelectionEmitKey(payload);
+        if (lastEmittedSelectionKey.current !== emitKey) {
+          lastEmittedSelectionKey.current = emitKey;
+          postMessage('previewSelectionChanged', [sourceUri.current, payload]);
+        }
+      }
+    }
+
+    if (!config.clickToRevealSource || !exactMatch) {
+      return;
+    }
+
+    const { range, firstDomOffset } = exactMatch;
+    const key = `${range.start.line}:${range.start.character}:${range.end.line}:${range.end.character}`;
     if (lastSentPreviewSelection.current === key) {
       return;
     }
@@ -3382,23 +3436,24 @@ const PreviewContainer = createContainer(() => {
     sourceSelection.current = null;
     getHighlightApi()?.registry.delete(SELECTION_HIGHLIGHT);
 
-    const domRange = selection.getRangeAt(0);
-    const rect = domRange.getBoundingClientRect();
-    const screenRatio =
-      rect.width || rect.height
-        ? inScreenPixels(rect.top + rect.height / 2) / getWindowHeight()
-        : 0.5;
+    const dom = getDomTextIndex();
+    const rect = dom ? getCharRect(dom, firstDomOffset) : null;
+    const screenRatio = rect
+      ? inScreenPixels(rect.top + rect.height / 2) / getWindowHeight()
+      : 0.5;
     postMessage('selectSourceRange', [
       sourceUri.current,
-      payload.range.start.line,
-      payload.range.start.character,
-      payload.range.end.line,
-      payload.range.end.character,
+      range.start.line,
+      range.start.character,
+      range.end.line,
+      range.end.character,
       screenRatio,
     ]);
   }, [
     config.clickToRevealSource,
-    mapDomRangeToModifiedSourceRange,
+    config.reportPreviewSelection,
+    getDomTextIndex,
+    mapDomRangeToModifiedSource,
     postMessage,
   ]);
 
@@ -3406,22 +3461,43 @@ const PreviewContainer = createContainer(() => {
     if (!isVSCode || isPresentationMode) {
       return;
     }
+    if (
+      !config.enhancedSelectionStyle &&
+      !config.reportPreviewSelection &&
+      !config.clickToRevealSource
+    ) {
+      return;
+    }
     if (previewSelectionTimer.current) {
       clearTimeout(previewSelectionTimer.current);
+      previewSelectionTimer.current = null;
+    }
+    if (config.enhancedSelectionStyle && previewElement.current) {
+      if (frameSyncRaf.current !== null) {
+        cancelAnimationFrame(frameSyncRaf.current);
+      }
+      frameSyncRaf.current = requestAnimationFrame(() => {
+        frameSyncRaf.current = null;
+        if (previewElement.current) {
+          syncSelectedBlockFrames(
+            previewElement.current,
+            window.getSelection(),
+          );
+        }
+      });
+    }
+    if (!config.reportPreviewSelection && !config.clickToRevealSource) {
+      return;
     }
     const selection = window.getSelection();
-    if (previewElement.current) {
-      if (config.enhancedSelectionStyle) {
-        syncSelectedBlockFrames(previewElement.current, selection);
-      } else {
-        clearSelectedBlockFrames(previewElement.current);
-      }
-    }
     if (!selection || selection.isCollapsed) {
       lastSentPreviewSelection.current = '';
       lastProgrammaticSelectionKey.current = '';
       programmaticOriginalEndLine.current = null;
-      if (lastEmittedSelectionKey.current !== '') {
+      if (
+        config.reportPreviewSelection &&
+        lastEmittedSelectionKey.current !== ''
+      ) {
         lastEmittedSelectionKey.current = '';
         postMessage('previewSelectionChanged', [
           sourceUri.current,
@@ -3431,9 +3507,10 @@ const PreviewContainer = createContainer(() => {
       return;
     }
 
-    // Ignore the asynchronous browser `selectionchange` fired for our own
-    // programmatic `revealAndSelectPosition` selection (already emitted above)
-    // so we don't echo `selectSourceRange` back to the editor.
+    // Ignore the single asynchronous browser `selectionchange` fired for our
+    // own programmatic `revealAndSelectPosition` selection so we don't echo
+    // `selectSourceRange` back to the editor, then clear the key so suppression
+    // is one-shot by construction.
     if (lastProgrammaticSelectionKey.current && previewElement.current) {
       const currentPayload = resolvePreviewSelection(
         previewElement.current,
@@ -3446,6 +3523,7 @@ const PreviewContainer = createContainer(() => {
         buildSelectionEmitKey(currentPayload) ===
           lastProgrammaticSelectionKey.current
       ) {
+        lastProgrammaticSelectionKey.current = '';
         return;
       }
     }
@@ -3458,7 +3536,9 @@ const PreviewContainer = createContainer(() => {
       200,
     );
   }, [
+    config.clickToRevealSource,
     config.enhancedSelectionStyle,
+    config.reportPreviewSelection,
     isPresentationMode,
     isVSCode,
     mapDomRangeToModifiedSourceRange,
@@ -3469,10 +3549,20 @@ const PreviewContainer = createContainer(() => {
   useEffect(() => {
     const enabled = Boolean(config.enhancedSelectionStyle);
     document.body.classList.toggle('enhanced-selection-style', enabled);
-    if (!enabled && previewElement.current) {
-      clearSelectedBlockFrames(previewElement.current);
+    if (!enabled) {
+      if (frameSyncRaf.current !== null) {
+        cancelAnimationFrame(frameSyncRaf.current);
+        frameSyncRaf.current = null;
+      }
+      if (previewElement.current) {
+        clearSelectedBlockFrames(previewElement.current);
+      }
     }
     return () => {
+      if (frameSyncRaf.current !== null) {
+        cancelAnimationFrame(frameSyncRaf.current);
+        frameSyncRaf.current = null;
+      }
       document.body.classList.remove('enhanced-selection-style');
     };
   }, [config.enhancedSelectionStyle]);
@@ -3483,6 +3573,10 @@ const PreviewContainer = createContainer(() => {
       document.removeEventListener('selectionchange', onSelectionChange);
       if (previewSelectionTimer.current) {
         clearTimeout(previewSelectionTimer.current);
+      }
+      if (frameSyncRaf.current !== null) {
+        cancelAnimationFrame(frameSyncRaf.current);
+        frameSyncRaf.current = null;
       }
     };
   }, [onSelectionChange]);

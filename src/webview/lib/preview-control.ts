@@ -98,6 +98,37 @@ function collectLineCandidates(
   return blockPreferred.length > 0 ? blockPreferred : all;
 }
 
+function keepLeafElements(elements: HTMLElement[]): HTMLElement[] {
+  return elements.filter(
+    (el) => !elements.some((other) => other !== el && el.contains(other)),
+  );
+}
+
+/**
+ * Whether `node` lies inside `root` and outside embedded editors/inputs.
+ */
+export function isInsidePreviewContent(root: HTMLElement, node: Node): boolean {
+  const el = elementOfNode(node);
+  return root.contains(node) && !el?.closest('.monaco-editor, input, textarea');
+}
+
+/**
+ * Whether a DOM `Range` lies entirely within a removed diff block
+ * (`.mpe-diff-removed`).
+ */
+export function isRemovedDiffRange(domRange: Range): boolean {
+  const commonEl = elementOfNode(domRange.commonAncestorContainer);
+  if (commonEl?.closest(REMOVED_DIFF_SELECTOR)) {
+    return true;
+  }
+  const startEl = elementOfNode(domRange.startContainer);
+  const endEl = elementOfNode(domRange.endContainer);
+  return (
+    !!startEl?.closest(REMOVED_DIFF_SELECTOR) &&
+    !!endEl?.closest(REMOVED_DIFF_SELECTOR)
+  );
+}
+
 /**
  * Find the preview block element(s) covering 0-based `[startLine, endLine]` on
  * the requested diff side (`'modified'` via `data-source-line`, or `'original'`
@@ -157,10 +188,7 @@ export function findElementsForLineRange(
   // Drop outer ancestors when one or more of their descendants are already
   // matched (e.g. keep matched `<li>` or `<tr>` rather than highlighting the
   // entire wrapping `<ul>` or `<table>`).
-  const elements = matched.map(({ element }) => element);
-  const deduped = elements.filter(
-    (el) => !elements.some((other) => other !== el && el.contains(other)),
-  );
+  const deduped = keepLeafElements(matched.map(({ element }) => element));
 
   return {
     primary: deduped[0] ?? null,
@@ -332,12 +360,7 @@ export function syncSelectedBlockFrames(
     return [];
   }
   const domRange = selection.getRangeAt(0);
-  const common = domRange.commonAncestorContainer;
-  const commonEl = elementOfNode(common);
-  if (
-    !root.contains(common) ||
-    commonEl?.closest('.monaco-editor, input, textarea')
-  ) {
+  if (!isInsidePreviewContent(root, domRange.commonAncestorContainer)) {
     return [];
   }
 
@@ -362,9 +385,7 @@ export function syncSelectedBlockFrames(
 
   // Prefer leaf matched blocks (e.g. frame matched `<li>` or `<tr>` rather
   // than the entire wrapping `<ul>`, `<thead>`, `<tbody>`, or `<table>`).
-  const leafBlocks = matched.filter(
-    (el) => !matched.some((other) => other !== el && el.contains(other)),
-  );
+  const leafBlocks = keepLeafElements(matched);
   for (const el of leafBlocks) {
     el.classList.add(SELECTED_BLOCK_CLASS);
   }
@@ -386,12 +407,7 @@ export function resolvePreviewSelection(
     return { range: null, selectedText: '', diffSide: 'modified' };
   }
   const domRange = selection.getRangeAt(0);
-  const common = domRange.commonAncestorContainer;
-  const commonEl = elementOfNode(common);
-  if (
-    !root.contains(common) ||
-    commonEl?.closest('.monaco-editor, input, textarea')
-  ) {
+  if (!isInsidePreviewContent(root, domRange.commonAncestorContainer)) {
     return null;
   }
 
@@ -403,12 +419,7 @@ export function resolvePreviewSelection(
   const startEl = elementOfNode(domRange.startContainer);
   const endEl = elementOfNode(domRange.endContainer);
 
-  const isOriginalSelection =
-    !!commonEl?.closest(REMOVED_DIFF_SELECTOR) ||
-    (!!startEl?.closest(REMOVED_DIFF_SELECTOR) &&
-      !!endEl?.closest(REMOVED_DIFF_SELECTOR));
-
-  if (isOriginalSelection) {
+  if (isRemovedDiffRange(domRange)) {
     const startLine = findNearestLineAttr(
       root,
       startEl,
