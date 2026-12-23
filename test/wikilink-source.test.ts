@@ -79,4 +79,46 @@ describe('parseWikilinks', () => {
       { line: 1, start: 7, end: 9, isEmbed: false, body: null },
     ]);
   });
+
+  it('reads a link that runs over a line break as an opener on its first line', () => {
+    // The preview reads `[[a\nb]]` as one link; the editor reads single-line
+    // links.
+    expect(parseWikilinks('[[a\nb]]')).toEqual([
+      { line: 0, start: 0, end: 2, body: null, isEmbed: false },
+    ]);
+  });
+
+  it('does not let a half-typed opener swallow the link typed after it', () => {
+    const text = '[[unfinished [[Example]]';
+    expect(
+      parseWikilinks(text).map(({ start, end, body }) => [
+        text.slice(start, end),
+        body,
+      ]),
+    ).toEqual([
+      ['[[', null],
+      ['[[Example]]', 'Example'],
+    ]);
+  });
+
+  it('ends an opener at a hard line break', () => {
+    expect(parseWikilinks('[[a\\\nb]]')).toEqual([
+      { line: 0, start: 0, end: 2, body: null, isEmbed: false },
+    ]);
+  });
+
+  it('counts a lone CR as a line ending', () => {
+    const text = '[[A]]\r[[B]]\r\n[[C]]';
+    const lines = text.split(/\r\n?|\n/);
+    expect(
+      parseWikilinks(text).map(({ line, start, end }) => [
+        line,
+        lines[line].slice(start, end),
+      ]),
+    ).toEqual([
+      [0, '[[A]]'],
+      [1, '[[B]]'],
+      [2, '[[C]]'],
+    ]);
+  });
 });
