@@ -886,6 +886,21 @@ export interface WebviewConfig extends Partial<NotebookConfig> {
    * modified Markdown document (e.g. from `MarkdownEngine.parseDiffMD`).
    */
   isDiff?: boolean;
+  /**
+   * When true, enhances selection styling in the preview: blends the selection
+   * tint with inline diff background colors so added/removed highlights remain
+   * readable, and draws a merged frame around selected blocks for extra
+   * emphasis. Defaults to `false`.
+   */
+  enhancedSelectionStyle?: boolean;
+  /**
+   * When true, emit diff-aware `previewSelectionChanged`,
+   * `previewFocusChanged`, and `previewRendered` messages to the host
+   * (independent of `clickToRevealSource`). Defaults to `false` so hosts that
+   * do not consume preview context pay no overhead on selection, focus, or
+   * render events.
+   */
+  reportPreviewSelection?: boolean;
 }
 
 export enum PreviewMode {
