@@ -137,8 +137,9 @@ Options: `--port <n>` (default 3000, auto-increments when busy), `--host`
 (default 127.0.0.1), `--vscode`, `--vscode-settings <path>` (explicit
 settings.json, auto-detected otherwise), and `--untrusted` for a directory
 you have not vouched for — a clone you have just made: its own `.crossnote`
-is not read, and a file of a note that is outside the directory is refused,
-as in a workspace the VS Code extension opens in Restricted Mode. An export
+is not read, and a file of a note that is outside the directory is refused —
+one from the web that the engine would fetch too — as in a workspace the VS
+Code extension opens in Restricted Mode. An export
 you ask for is your own decision and is not held back: it runs as asked, as
 in the extension — with the options the note gives its program — and the file
 it writes and the images it makes stay inside the directory; a link or a path
@@ -165,7 +166,7 @@ with the writable parts removed.
 $ npx crossnote build-wiki [directory...]         # default output ./index.html
 $ crossnote build-wiki ~/notes -o ~/public/wiki.html
 $ crossnote build-wiki docs wiki --vscode         # reuse VS Code settings, too
-$ crossnote build-wiki ~/cloned-notes --untrusted # no .crossnote of theirs is read, no file of a note from outside it, no remote image fetched
+$ crossnote build-wiki ~/cloned-notes --untrusted # no .crossnote of theirs is read, no file of a note from outside it or from the web, no remote image fetched
 ```
 
 - Every note is the exact preview page the serve server renders, shown in a
