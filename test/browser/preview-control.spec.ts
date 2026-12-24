@@ -1194,4 +1194,459 @@ test.describe('webview external preview control & native selection', () => {
       ),
     ).toBe(false);
   });
+
+  test('shows zero-layout-shift (blank) overlay for added, removed, and in-block blank selections, reports exact range, clears on click, and handles updateHtml', async ({
+    page,
+  }) => {
+    await openHarness(page, {
+      isDiff: true,
+      clickToRevealSource: true,
+      reportPreviewSelection: true,
+      enhancedSelectionStyle: true,
+    });
+
+    const originalMd = [
+      'Para A unchanged.', // 0
+      '', // 1
+      'Para B unchanged.', // 2
+      '', // 3 (kept)
+      '', // 4 (removed)
+      '', // 5 (removed)
+      'Para C unchanged.', // 6
+      '', // 7
+      '```js', // 8
+      'const x = 1;', // 9
+      '', // 10
+      'const y = 2;', // 11
+      '```', // 12
+    ].join('\n');
+
+    const modifiedMd = [
+      'Para A unchanged.', // 0
+      '', // 1 (kept)
+      '', // 2 (added)
+      '', // 3 (added)
+      'Para B unchanged.', // 4
+      '', // 5 (kept)
+      'Para C unchanged.', // 6
+      '', // 7
+      'Added block first.', // 8
+      '', // 9 (added blank inside larger added block)
+      '', // 10 (added blank inside larger added block)
+      'Added block second.', // 11
+      '', // 12
+      '```js', // 13
+      'const x = 1;', // 14
+      '', // 15 (blank inside fenced code block)
+      'const y = 2;', // 16
+      '```', // 17
+    ].join('\n');
+
+    const diffHtml = [
+      '<p data-source-line="1">Para A unchanged.</p>',
+      '<p data-source-line="5">Para B unchanged.</p>',
+      '<p data-source-line="7">Para C unchanged.</p>',
+      '<p class="mpe-diff-block mpe-diff-added" data-source-line="9">Added block first.</p>',
+      '<p class="mpe-diff-block mpe-diff-added" data-source-line="12">Added block second.</p>',
+      '<pre data-source-line="14"><code>const x = 1;\n\nconst y = 2;</code></pre>',
+    ].join('\n');
+
+    await page.evaluate(
+      ({ html, markdown, originalMarkdown }) => {
+        (window as unknown as PageWindow).__hostMessages.length = 0;
+        window.postMessage(
+          {
+            command: 'updateHtml',
+            html,
+            markdown,
+            originalMarkdown,
+            totalLineCount: markdown.split('\n').length,
+            sourceUri: 'file:///tmp/preview-control.md',
+            sourceScheme: 'file',
+            sidebarTOCHTML: '',
+            id: '',
+            class: '',
+          },
+          '*',
+        );
+      },
+      { html: diffHtml, markdown: modifiedMd, originalMarkdown: originalMd },
+    );
+    await page.waitForSelector('p[data-source-line="12"]');
+
+    const baselineTops = await page.evaluate(() =>
+      Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.markdown-preview[data-for="preview"] > *',
+        ),
+      ).map((el) => el.getBoundingClientRect().top),
+    );
+
+    // 1. Reveal pure added blank lines (lines 2..3 between Para A and Para B)
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 2,
+          endLine: 3,
+          select: true,
+          diffSide: 'modified',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForSelector('.mpe-blank-line-indicator');
+
+    const addedState = await page.evaluate(() => {
+      const ind = document.querySelector<HTMLElement>(
+        '.mpe-blank-line-indicator',
+      )!;
+      const pA = document.querySelector('p[data-source-line="1"]')!;
+      const pB = document.querySelector('p[data-source-line="5"]')!;
+      const indRect = ind.getBoundingClientRect();
+      const tops = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.markdown-preview[data-for="preview"] > *',
+        ),
+      ).map((el) => el.getBoundingClientRect().top);
+      const selMsg = (window as unknown as PageWindow).__hostMessages.find(
+        (m) => m.command === 'previewSelectionChanged',
+      );
+      return {
+        kind: ind.getAttribute('data-kind'),
+        label: ind.getAttribute('data-label'),
+        textContent: ind.textContent,
+        indCenterY: (indRect.top + indRect.bottom) / 2,
+        pABottom: pA.getBoundingClientRect().bottom,
+        pBTop: pB.getBoundingClientRect().top,
+        tops,
+        nativeCollapsed: Boolean(window.getSelection()?.isCollapsed),
+        selPayload: selMsg?.args?.[1] ?? null,
+      };
+    });
+    expect(addedState.kind).toBe('added');
+    expect(addedState.label).toBe('(blank)');
+    expect(addedState.textContent).toBe('');
+    expect(addedState.nativeCollapsed).toBe(true);
+    expect(addedState.tops).toEqual(baselineTops);
+    expect(addedState.indCenterY).toBeGreaterThanOrEqual(
+      addedState.pABottom - 1,
+    );
+    expect(addedState.indCenterY).toBeLessThanOrEqual(addedState.pBTop + 1);
+    expect(addedState.selPayload).toEqual({
+      range: {
+        start: { line: 2, character: 0 },
+        end: { line: 3, character: 0 },
+      },
+      selectedText: '',
+      diffSide: 'modified',
+    });
+
+    // Viewport query while indicator is visible returns the exact blank range
+    await page.evaluate(() => {
+      window.postMessage(
+        { command: 'requestViewportSourcePosition', requestId: 'vp-blank' },
+        '*',
+      );
+    });
+    await page.waitForFunction(() =>
+      (window as unknown as PageWindow).__hostMessages.some(
+        (m) =>
+          m.command === 'viewportSourcePosition' && m.args?.[1] === 'vp-blank',
+      ),
+    );
+    const vpPos = await page.evaluate(() => {
+      const msg = (window as unknown as PageWindow).__hostMessages.find(
+        (m) =>
+          m.command === 'viewportSourcePosition' && m.args?.[1] === 'vp-blank',
+      );
+      return msg?.args?.[2];
+    });
+    expect(vpPos).toEqual({
+      line: 2,
+      character: 0,
+      endLine: 3,
+      endCharacter: 0,
+      diffSide: 'modified',
+    });
+
+    // 2. Reveal pure removed blank lines (original lines 4..5 between Para B and Para C)
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 4,
+          endLine: 5,
+          select: true,
+          diffSide: 'original',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('.mpe-blank-line-indicator')
+          ?.getAttribute('data-kind') === 'removed',
+    );
+    const removedState = await page.evaluate(() => {
+      const ind = document.querySelector<HTMLElement>(
+        '.mpe-blank-line-indicator',
+      )!;
+      const pB = document.querySelector('p[data-source-line="5"]')!;
+      const pC = document.querySelector('p[data-source-line="7"]')!;
+      const indRect = ind.getBoundingClientRect();
+      const selMsg = (window as unknown as PageWindow).__hostMessages.find(
+        (m) => m.command === 'previewSelectionChanged',
+      );
+      return {
+        kind: ind.getAttribute('data-kind'),
+        label: ind.getAttribute('data-label'),
+        indCenterY: (indRect.top + indRect.bottom) / 2,
+        pBBottom: pB.getBoundingClientRect().bottom,
+        pCTop: pC.getBoundingClientRect().top,
+        selPayload: selMsg?.args?.[1] ?? null,
+      };
+    });
+    expect(removedState.kind).toBe('removed');
+    expect(removedState.label).toBe('(blank)');
+    expect(removedState.indCenterY).toBeGreaterThanOrEqual(
+      removedState.pBBottom - 1,
+    );
+    expect(removedState.indCenterY).toBeLessThanOrEqual(removedState.pCTop + 1);
+    expect(removedState.selPayload).toEqual({
+      range: {
+        start: { line: 4, character: 0 },
+        end: { line: 5, character: 0 },
+      },
+      selectedText: '',
+      diffSide: 'original',
+    });
+
+    // 3. Reveal blank lines inside larger added diff block (lines 9..10)
+    await page.evaluate(() => {
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 9,
+          endLine: 10,
+          select: true,
+          diffSide: 'modified',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('.mpe-blank-line-indicator')
+          ?.getAttribute('data-kind') === 'added',
+    );
+    const inBlockState = await page.evaluate(() => {
+      const ind = document.querySelector<HTMLElement>(
+        '.mpe-blank-line-indicator',
+      )!;
+      const first = document.querySelector('p[data-source-line="9"]')!;
+      const second = document.querySelector('p[data-source-line="12"]')!;
+      const indRect = ind.getBoundingClientRect();
+      return {
+        indCenterY: (indRect.top + indRect.bottom) / 2,
+        firstBottom: first.getBoundingClientRect().bottom,
+        secondTop: second.getBoundingClientRect().top,
+      };
+    });
+    expect(inBlockState.indCenterY).toBeGreaterThanOrEqual(
+      inBlockState.firstBottom - 1,
+    );
+    expect(inBlockState.indCenterY).toBeLessThanOrEqual(
+      inBlockState.secondTop + 1,
+    );
+
+    // 4. Blank line inside fenced code block (line 15) selects <pre> instead of showing indicator
+    await page.evaluate(() => {
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 15,
+          endLine: 15,
+          select: true,
+          diffSide: 'modified',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForFunction(
+      () => document.querySelector('.mpe-blank-line-indicator') === null,
+    );
+    expect(
+      await page.evaluate(() => window.getSelection()?.toString() ?? ''),
+    ).toContain('const x = 1;');
+
+    // 5. Plain click clears blank indicator with zero layout shift and emits empty selection
+    await page.evaluate(() => {
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 2,
+          endLine: 3,
+          select: true,
+          diffSide: 'modified',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForSelector('.mpe-blank-line-indicator');
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+    });
+    await page.locator('p[data-source-line="1"]').click();
+    await page.waitForFunction(
+      () => document.querySelector('.mpe-blank-line-indicator') === null,
+    );
+    const afterClick = await page.evaluate(() => {
+      const tops = Array.from(
+        document.querySelectorAll<HTMLElement>(
+          '.markdown-preview[data-for="preview"] > *',
+        ),
+      ).map((el) => el.getBoundingClientRect().top);
+      const cleared = (window as unknown as PageWindow).__hostMessages.find(
+        (m) => m.command === 'previewSelectionChanged',
+      );
+      return { tops, cleared: cleared?.args?.[1] ?? null };
+    });
+    expect(afterClick.tops).toEqual(baselineTops);
+    expect(afterClick.cleared).toEqual({
+      range: null,
+      selectedText: '',
+      diffSide: 'modified',
+    });
+
+    // 6. updateHtml preserves matching blank selection and clears when blank lines disappear
+    await page.evaluate(() => {
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 2,
+          endLine: 3,
+          select: true,
+          diffSide: 'modified',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForSelector('.mpe-blank-line-indicator');
+
+    // Re-render with unrelated edit at bottom -> blank selection stays active
+    const modifiedStillBlank = modifiedMd.replace(
+      'Added block second.',
+      'Added block second edited.',
+    );
+    await page.evaluate(
+      ({ html, markdown, originalMarkdown }) => {
+        (window as unknown as PageWindow).__hostMessages.length = 0;
+        window.postMessage(
+          {
+            command: 'updateHtml',
+            html,
+            markdown,
+            originalMarkdown,
+            totalLineCount: markdown.split('\n').length,
+            sourceUri: 'file:///tmp/preview-control.md',
+            sourceScheme: 'file',
+            sidebarTOCHTML: '',
+            id: '',
+            class: '',
+          },
+          '*',
+        );
+      },
+      {
+        html: diffHtml.replace(
+          'Added block second.',
+          'Added block second edited.',
+        ),
+        markdown: modifiedStillBlank,
+        originalMarkdown: originalMd,
+      },
+    );
+    await page.waitForFunction(() =>
+      (window as unknown as PageWindow).__hostMessages.some(
+        (m) => m.command === 'previewRendered',
+      ),
+    );
+    expect(
+      await page.evaluate(() =>
+        document
+          .querySelector('.mpe-blank-line-indicator')
+          ?.getAttribute('data-kind'),
+      ),
+    ).toBe('added');
+
+    // Re-render where lines 2..3 are no longer blank -> indicator clears + emits empty selection
+    const modifiedNoLongerBlank = [
+      'Para A unchanged.',
+      '',
+      'Filled line two.',
+      'Filled line three.',
+      'Para B unchanged.',
+    ].join('\n');
+    await page.evaluate(
+      ({ html, markdown, originalMarkdown }) => {
+        (window as unknown as PageWindow).__hostMessages.length = 0;
+        window.postMessage(
+          {
+            command: 'updateHtml',
+            html,
+            markdown,
+            originalMarkdown,
+            totalLineCount: markdown.split('\n').length,
+            sourceUri: 'file:///tmp/preview-control.md',
+            sourceScheme: 'file',
+            sidebarTOCHTML: '',
+            id: '',
+            class: '',
+          },
+          '*',
+        );
+      },
+      {
+        html: [
+          '<p data-source-line="1">Para A unchanged.</p>',
+          '<p data-source-line="3">Filled line two.\nFilled line three.</p>',
+          '<p data-source-line="5">Para B unchanged.</p>',
+        ].join('\n'),
+        markdown: modifiedNoLongerBlank,
+        originalMarkdown: originalMd,
+      },
+    );
+    await page.waitForFunction(() =>
+      (window as unknown as PageWindow).__hostMessages.some(
+        (m) => m.command === 'previewRendered',
+      ),
+    );
+    const afterGone = await page.evaluate(() => {
+      const selMsg = (window as unknown as PageWindow).__hostMessages.find(
+        (m) => m.command === 'previewSelectionChanged',
+      );
+      return {
+        hasIndicator:
+          document.querySelector('.mpe-blank-line-indicator') !== null,
+        payload: selMsg?.args?.[1] ?? null,
+      };
+    });
+    expect(afterGone.hasIndicator).toBe(false);
+    expect(afterGone.payload).toEqual({
+      range: null,
+      selectedText: '',
+      diffSide: 'modified',
+    });
+  });
 });

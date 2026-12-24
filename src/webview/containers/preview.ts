@@ -20,8 +20,12 @@ import { mermaidErrorHtml, renderMermaidDiagram } from '../lib/mermaid';
 import { renderPeleDiagrams } from '../lib/pele';
 import { applyColorSchemeToPictures } from '../lib/picture-color-scheme';
 import {
+  BLANK_LINE_INDICATOR_CLASS,
+  BlankLineDiffKind,
+  classifyBlankLineSelection,
   clearSelectedBlockFrames,
   createDomRangeForElements,
+  findBlankLineAnchorElements,
   findElementsForLineRange,
   isInsidePreviewContent,
   isRectInViewport,
@@ -487,6 +491,15 @@ interface SlideData {
   offset: number;
 }
 
+interface ActiveBlankLineSelection {
+  startLine: number;
+  endLine: number;
+  diffSide: PreviewDiffSide;
+  kind: BlankLineDiffKind;
+  label: string;
+  anchorModifiedLine: number | null;
+}
+
 const PreviewContainer = createContainer(() => {
   /**
    * Source URI of the current note
@@ -514,6 +527,11 @@ const PreviewContainer = createContainer(() => {
    * The DOM one is dropped whenever the preview content changes.
    */
   const markdownRef = useRef<string>('');
+  const originalMarkdownRef = useRef<string | undefined>(undefined);
+  const activeBlankSelectionRef = useRef<ActiveBlankLineSelection | null>(null);
+  const blankLineIndicatorRef = useRef<HTMLDivElement | null>(null);
+  const priorBlankSelectionBeforeUpdateRef =
+    useRef<ActiveBlankLineSelection | null>(null);
   const sourceTextIndex = useRef<{
     markdown: string;
     index: SourceTextIndex;
@@ -1363,18 +1381,198 @@ const PreviewContainer = createContainer(() => {
     [mapDomRangeToModifiedSource],
   );
 
+  const positionBlankLineIndicator = useCallback((): number | null => {
+    const active = activeBlankSelectionRef.current;
+    const indicator = blankLineIndicatorRef.current;
+    const element = previewElement.current;
+    if (!active || !indicator || !element) {
+      return null;
+    }
+
+    const sourceText =
+      active.diffSide === 'original'
+        ? originalMarkdownRef.current
+        : markdownRef.current;
+    const { prevEl, nextEl } = findBlankLineAnchorElements(
+      element,
+      active.startLine,
+      active.endLine,
+      active.diffSide,
+      active.anchorModifiedLine,
+      sourceText,
+    );
+
+    const rootRect = element.getBoundingClientRect();
+    let gapDocumentY: number;
+    if (prevEl && nextEl) {
+      const prevBottom = getDocumentY(prevEl.getBoundingClientRect().bottom);
+      const nextTop = getDocumentY(nextEl.getBoundingClientRect().top);
+      gapDocumentY =
+        nextTop >= prevBottom ? (prevBottom + nextTop) / 2 : prevBottom;
+    } else if (nextEl) {
+      gapDocumentY = Math.max(
+        getDocumentY(nextEl.getBoundingClientRect().top) - 10,
+        getDocumentY(rootRect.top) + 4,
+      );
+    } else if (prevEl) {
+      gapDocumentY = getDocumentY(prevEl.getBoundingClientRect().bottom) + 10;
+    } else {
+      gapDocumentY = getDocumentY(rootRect.top) + 16;
+    }
+
+    const zoom = parseFloat(document.body.style.zoom) || 1;
+    const style = window.getComputedStyle(element);
+    const padLeft = parseFloat(style.paddingLeft) || 0;
+    const padRight = parseFloat(style.paddingRight) || 0;
+    const cssTop = gapDocumentY / zoom;
+    const cssLeft =
+      (inScreenPixels(rootRect.left) + window.scrollX) / zoom + padLeft;
+    const cssWidth = Math.max(
+      inScreenPixels(rootRect.width) / zoom - padLeft - padRight,
+      40,
+    );
+
+    indicator.style.top = `${cssTop}px`;
+    indicator.style.left = `${cssLeft}px`;
+    indicator.style.width = `${cssWidth}px`;
+    return gapDocumentY;
+  }, []);
+
+  const clearBlankLineIndicator = useCallback(
+    (emitEmpty = false) => {
+      if (blankLineIndicatorRef.current) {
+        blankLineIndicatorRef.current.remove();
+        blankLineIndicatorRef.current = null;
+      }
+      activeBlankSelectionRef.current = null;
+      if (
+        emitEmpty &&
+        config.reportPreviewSelection &&
+        lastEmittedSelectionKey.current !== ''
+      ) {
+        lastEmittedSelectionKey.current = '';
+        postMessage('previewSelectionChanged', [
+          sourceUri.current,
+          { range: null, selectedText: '', diffSide: 'modified' },
+        ]);
+      }
+    },
+    [config.reportPreviewSelection, postMessage],
+  );
+
+  const showBlankLineIndicator = useCallback(
+    (selection: ActiveBlankLineSelection): number | null => {
+      activeBlankSelectionRef.current = selection;
+      let indicator = blankLineIndicatorRef.current;
+      if (!indicator || !indicator.isConnected) {
+        indicator = document.createElement('div');
+        indicator.className = BLANK_LINE_INDICATOR_CLASS;
+        indicator.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(indicator);
+        blankLineIndicatorRef.current = indicator;
+      }
+      indicator.setAttribute('data-kind', selection.kind);
+      indicator.setAttribute('data-label', selection.label);
+      return positionBlankLineIndicator();
+    },
+    [positionBlankLineIndicator],
+  );
+
   /**
    * Resolves the target elements for an external reveal request and, when
-   * `request.select` is true, applies a native browser DOM `Selection` and
-   * notifies the host immediately without echoing `selectSourceRange` back to
-   * the editor.
+   * `request.select` is true, applies a native browser DOM `Selection` (or a
+   * zero-layout-shift blank-line overlay when targeting unrendered blank lines)
+   * and notifies the host immediately without echoing `selectSourceRange` back
+   * to the editor.
    */
   const applyExternalSelectionDom = useCallback(
     (request: ExternalSelectionRequest) => {
       const element = previewElement.current;
       if (!element) {
-        return { primary: null, marked: [] };
+        return {
+          primary: null as HTMLElement | null,
+          marked: [] as HTMLElement[],
+          blankDocumentY: null as number | null,
+        };
       }
+
+      if (request.select) {
+        const blankInfo = classifyBlankLineSelection(
+          originalMarkdownRef.current,
+          markdownRef.current,
+          request.line,
+          request.endLine,
+          request.diffSide,
+        );
+        if (blankInfo) {
+          const targetSource =
+            request.diffSide === 'original'
+              ? originalMarkdownRef.current
+              : markdownRef.current;
+          const anchors = findBlankLineAnchorElements(
+            element,
+            request.line,
+            request.endLine,
+            request.diffSide,
+            blankInfo.anchorModifiedLine,
+            targetSource,
+          );
+          if (!anchors.insideCodeBlock) {
+            sourceSelection.current = null;
+            getHighlightApi()?.registry.delete(SELECTION_HIGHLIGHT);
+            if (previewSelectionTimer.current) {
+              clearTimeout(previewSelectionTimer.current);
+              previewSelectionTimer.current = null;
+            }
+            if (frameSyncRaf.current !== null) {
+              cancelAnimationFrame(frameSyncRaf.current);
+              frameSyncRaf.current = null;
+            }
+            programmaticOriginalEndLine.current = null;
+            lastProgrammaticSelectionKey.current = '';
+            lastSentPreviewSelection.current = '';
+            selectDomRange(null);
+            clearSelectedBlockFrames(element);
+
+            const gapDocumentY = showBlankLineIndicator({
+              startLine: request.line,
+              endLine: request.endLine,
+              diffSide: request.diffSide,
+              kind: blankInfo.kind,
+              label: blankInfo.label,
+              anchorModifiedLine: blankInfo.anchorModifiedLine,
+            });
+
+            const payload: PreviewSelectionMessagePayload = {
+              range: {
+                start: { line: request.line, character: 0 },
+                end: { line: request.endLine, character: 0 },
+              },
+              selectedText: '',
+              diffSide: request.diffSide,
+            };
+            const emitKey = buildSelectionEmitKey(payload);
+            if (
+              config.reportPreviewSelection &&
+              lastEmittedSelectionKey.current !== emitKey
+            ) {
+              lastEmittedSelectionKey.current = emitKey;
+              postMessage('previewSelectionChanged', [
+                sourceUri.current,
+                payload,
+              ]);
+            }
+
+            return {
+              primary: null as HTMLElement | null,
+              marked: [] as HTMLElement[],
+              blankDocumentY: gapDocumentY,
+            };
+          }
+        }
+        clearBlankLineIndicator(false);
+      }
+
       const result = findElementsForLineRange(
         element,
         request.line,
@@ -1382,7 +1580,7 @@ const PreviewContainer = createContainer(() => {
         request.diffSide,
       );
       if (!request.select) {
-        return result;
+        return { ...result, blankDocumentY: null as number | null };
       }
 
       sourceSelection.current = null;
@@ -1459,9 +1657,10 @@ const PreviewContainer = createContainer(() => {
         }
       }
 
-      return result;
+      return { ...result, blankDocumentY: null as number | null };
     },
     [
+      clearBlankLineIndicator,
       config.enhancedSelectionStyle,
       config.reportPreviewSelection,
       getDomTextIndex,
@@ -1469,6 +1668,7 @@ const PreviewContainer = createContainer(() => {
       mapDomRangeToModifiedSourceRange,
       matchSourceOffsetInPreview,
       postMessage,
+      showBlankLineIndicator,
     ],
   );
 
@@ -1566,6 +1766,27 @@ const PreviewContainer = createContainer(() => {
         return null;
       }
       const viewportHeight = getWindowHeight();
+      const activeBlank = activeBlankSelectionRef.current;
+      const blankIndicator = blankLineIndicatorRef.current;
+      if (activeBlank && blankIndicator && blankIndicator.isConnected) {
+        const rawRect = blankIndicator.getBoundingClientRect();
+        const screenRect = {
+          top: inScreenPixels(rawRect.top),
+          bottom: inScreenPixels(rawRect.bottom),
+          width: inScreenPixels(rawRect.width),
+          height: inScreenPixels(rawRect.height),
+        };
+        if (isRectInViewport(screenRect, viewportHeight)) {
+          return {
+            line: activeBlank.startLine,
+            character: 0,
+            endLine: activeBlank.endLine,
+            endCharacter: 0,
+            diffSide: activeBlank.diffSide,
+          };
+        }
+      }
+
       const selection = window.getSelection();
       if (selection && !selection.isCollapsed && selection.rangeCount > 0) {
         const domRange = selection.getRangeAt(0);
@@ -2679,9 +2900,13 @@ const PreviewContainer = createContainer(() => {
 
   const executeExternalReveal = useCallback(
     (request: ExternalSelectionRequest) => {
-      const { primary } = applyExternalSelectionDom(request);
+      const { primary, blankDocumentY } = applyExternalSelectionDom(request);
       if (request.scroll) {
-        if (request.diffSide === 'original' && primary) {
+        if (typeof blankDocumentY === 'number') {
+          scrollToPosition(
+            Math.max(blankDocumentY - getWindowHeight() * request.topRatio, 0),
+          );
+        } else if (request.diffSide === 'original' && primary) {
           const targetY = getDocumentY(primary.getBoundingClientRect().top);
           scrollToPosition(
             Math.max(targetY - getWindowHeight() * request.topRatio, 0),
@@ -2711,6 +2936,7 @@ const PreviewContainer = createContainer(() => {
           cancelAnimationFrame(frameSyncRaf.current);
           frameSyncRaf.current = null;
         }
+        clearBlankLineIndicator(false);
         selectDomRange(null);
         clearSelectedBlockFrames(element);
         lastSentPreviewSelection.current = '';
@@ -2727,6 +2953,42 @@ const PreviewContainer = createContainer(() => {
           ]);
         }
       };
+
+      const priorBlank = priorBlankSelectionBeforeUpdateRef.current;
+      priorBlankSelectionBeforeUpdateRef.current = null;
+      if (priorBlank) {
+        const blankInfo = classifyBlankLineSelection(
+          originalMarkdownRef.current,
+          markdownRef.current,
+          priorBlank.startLine,
+          priorBlank.endLine,
+          priorBlank.diffSide,
+        );
+        if (blankInfo && blankInfo.kind === priorBlank.kind) {
+          const targetSource =
+            priorBlank.diffSide === 'original'
+              ? originalMarkdownRef.current
+              : markdownRef.current;
+          const anchors = findBlankLineAnchorElements(
+            element,
+            priorBlank.startLine,
+            priorBlank.endLine,
+            priorBlank.diffSide,
+            blankInfo.anchorModifiedLine,
+            targetSource,
+          );
+          if (!anchors.insideCodeBlock) {
+            showBlankLineIndicator({
+              ...priorBlank,
+              label: blankInfo.label,
+              anchorModifiedLine: blankInfo.anchorModifiedLine,
+            });
+            return;
+          }
+        }
+        clearStale();
+        return;
+      }
 
       if (!prior || !prior.range || !prior.selectedText) {
         const currentSel = window.getSelection();
@@ -2842,6 +3104,7 @@ const PreviewContainer = createContainer(() => {
       }
     },
     [
+      clearBlankLineIndicator,
       config.enhancedSelectionStyle,
       config.reportPreviewSelection,
       getDomTextIndex,
@@ -2849,6 +3112,7 @@ const PreviewContainer = createContainer(() => {
       mapDomRangeToModifiedSourceRange,
       matchSourceOffsetInPreview,
       postMessage,
+      showBlankLineIndicator,
     ],
   );
 
@@ -2907,6 +3171,7 @@ const PreviewContainer = createContainer(() => {
             isLoadingPreviewRef.current = false;
             setIsLoadingPreview(false);
             priorSelectionBeforeUpdateRef.current = null;
+            priorBlankSelectionBeforeUpdateRef.current = null;
             if (pendingReveal) {
               pendingExternalReveal.current = null;
               executeExternalReveal(pendingReveal);
@@ -2923,6 +3188,7 @@ const PreviewContainer = createContainer(() => {
           } else if (pendingReveal) {
             pendingExternalReveal.current = null;
             priorSelectionBeforeUpdateRef.current = null;
+            priorBlankSelectionBeforeUpdateRef.current = null;
             executeExternalReveal(pendingReveal);
           } else {
             // restore scrollTop
@@ -3142,6 +3408,10 @@ const PreviewContainer = createContainer(() => {
           } else {
             priorSelectionBeforeUpdateRef.current = null;
           }
+          priorBlankSelectionBeforeUpdateRef.current =
+            activeBlankSelectionRef.current
+              ? { ...activeBlankSelectionRef.current }
+              : null;
         }
         const {
           totalLineCount: total,
@@ -3149,11 +3419,14 @@ const PreviewContainer = createContainer(() => {
           sourceUri: uri,
           sourceScheme: scheme,
           markdown,
+          originalMarkdown,
         } = data;
         totalLineCount.current = total;
         setSidebarTocHtml(tocHTML);
         setMarkdown(markdown);
         markdownRef.current = markdown;
+        originalMarkdownRef.current =
+          typeof originalMarkdown === 'string' ? originalMarkdown : undefined;
         sourceUri.current = uri;
         sourceScheme.current = scheme;
         updateHtml(data.html, data.id, data.class);
@@ -3257,6 +3530,7 @@ const PreviewContainer = createContainer(() => {
         programmaticOriginalEndLine.current = null;
         sourceSelection.current = null;
         getHighlightApi()?.registry.delete(SELECTION_HIGHLIGHT);
+        clearBlankLineIndicator(false);
         if (frameSyncRaf.current !== null) {
           cancelAnimationFrame(frameSyncRaf.current);
           frameSyncRaf.current = null;
@@ -3338,6 +3612,7 @@ const PreviewContainer = createContainer(() => {
       }
     },
     [
+      clearBlankLineIndicator,
       config.reportPreviewSelection,
       config.scrollSync,
       executeExternalReveal,
@@ -3691,6 +3966,9 @@ const PreviewContainer = createContainer(() => {
     }
     const selection = window.getSelection();
     if (!selection || selection.isCollapsed) {
+      if (activeBlankSelectionRef.current !== null) {
+        return;
+      }
       lastSentPreviewSelection.current = '';
       lastProgrammaticSelectionKey.current = '';
       programmaticOriginalEndLine.current = null;
@@ -3705,6 +3983,10 @@ const PreviewContainer = createContainer(() => {
         ]);
       }
       return;
+    }
+
+    if (activeBlankSelectionRef.current !== null) {
+      clearBlankLineIndicator(false);
     }
 
     // Ignore the single asynchronous browser `selectionchange` fired for our
@@ -3736,6 +4018,7 @@ const PreviewContainer = createContainer(() => {
       200,
     );
   }, [
+    clearBlankLineIndicator,
     config.clickToRevealSource,
     config.enhancedSelectionStyle,
     config.reportPreviewSelection,
@@ -3845,11 +4128,15 @@ const PreviewContainer = createContainer(() => {
         return;
       }
 
-      // Clear any lingering mirrored editor selection highlight on a plain
-      // click inside the preview (browser natively collapses DOM Selection).
+      // Clear any lingering mirrored editor selection highlight or blank-line
+      // selection overlay on a plain click inside the preview (browser
+      // natively collapses DOM Selection).
       if (sourceSelection.current !== null) {
         sourceSelection.current = null;
         getHighlightApi()?.registry.delete(SELECTION_HIGHLIGHT);
+      }
+      if (activeBlankSelectionRef.current !== null) {
+        clearBlankLineIndicator(true);
       }
 
       if (
@@ -3885,6 +4172,7 @@ const PreviewContainer = createContainer(() => {
       }
     },
     [
+      clearBlankLineIndicator,
       config.clickToRevealSource,
       findSourcePositionAtPoint,
       isPresentationMode,
@@ -3892,6 +4180,30 @@ const PreviewContainer = createContainer(() => {
       postMessage,
     ],
   );
+
+  useEffect(() => {
+    const onResize = () => {
+      if (activeBlankSelectionRef.current) {
+        positionBlankLineIndicator();
+      }
+    };
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.removeEventListener('resize', onResize);
+    };
+  }, [positionBlankLineIndicator]);
+
+  useEffect(() => {
+    if (activeBlankSelectionRef.current) {
+      positionBlankLineIndicator();
+    }
+  }, [positionBlankLineIndicator, zoomLevel]);
+
+  useEffect(() => {
+    return () => {
+      clearBlankLineIndicator(false);
+    };
+  }, [clearBlankLineIndicator]);
 
   useEffect(() => {
     document.addEventListener('mousedown', onPreviewMouseDown);

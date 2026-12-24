@@ -6,8 +6,25 @@ import {
 
 const REMOVED_DIFF_SELECTOR = '.mpe-diff-removed';
 export const SELECTED_BLOCK_CLASS = 'mpe-selected-block';
+export const BLANK_LINE_INDICATOR_CLASS = 'mpe-blank-line-indicator';
+export const BLANK_LINE_INDICATOR_LABEL = '(blank)';
 const SELECTABLE_BLOCK_SELECTOR =
   '[data-source-line], .mpe-diff-removed, .mpe-diff-added, .mpe-diff-modified';
+
+export type BlankLineDiffKind = 'added' | 'removed' | 'neutral';
+
+export interface BlankLineSelectionInfo {
+  readonly kind: BlankLineDiffKind;
+  readonly label: string;
+  readonly count: number;
+  readonly anchorModifiedLine: number | null;
+}
+
+export interface BlankLineAnchorResult {
+  readonly prevEl: HTMLElement | null;
+  readonly nextEl: HTMLElement | null;
+  readonly insideCodeBlock: boolean;
+}
 const NON_FRAME_BLOCK_TAGS = new Set([
   'A',
   'INPUT',
@@ -134,10 +151,10 @@ export function isRemovedDiffRange(domRange: Range): boolean {
  * the requested diff side (`'modified'` via `data-source-line`, or `'original'`
  * via `.mpe-diff-removed` + `data-original-line`).
  *
- * Note: blank lines in Markdown are block separators and have no rendered HTML
- * element, so a range falling purely on blank lines snaps to the nearest
- * rendered block (the preceding block when one exists, otherwise the earliest
- * block).
+ * Blank-only ranges outside rendered blocks are handled separately by
+ * `classifyBlankLineSelection` + `findBlankLineAnchorElements` when selecting
+ * in the preview; this helper snaps to the nearest rendered block when used
+ * as a general block lookup.
  */
 export function findElementsForLineRange(
   root: HTMLElement,
@@ -488,4 +505,436 @@ export function resolvePreviewSelection(
   }
 
   return { range: null, selectedText, diffSide: 'modified' };
+}
+
+const FENCE_OPEN_RE = /^ {0,3}(?:> ?)* {0,3}(`{3,}|~{3,})(.*)$/;
+const DISPLAY_MATH_FENCE_RE = /^ {0,3}(?:> ?)* {0,3}\$\$\s*$/;
+const MAX_LINE_DIFF_CELLS = 4_000_000;
+
+/**
+ * Whether every 0-based line in `[startLine, endLine]` of `sourceText` is
+ * whitespace-only and lies outside fenced code blocks and `$$` display math.
+ */
+export function isBlankOnlySourceRange(
+  sourceText: string,
+  startLine: number,
+  endLine: number,
+): boolean {
+  if (!sourceText) {
+    return false;
+  }
+  const from = Math.floor(startLine);
+  const to = Math.floor(endLine);
+  const lines = sourceText.split(/\r?\n/);
+  if (from < 0 || to < from || to >= lines.length) {
+    return false;
+  }
+  for (let i = from; i <= to; i++) {
+    if (lines[i].trim() !== '') {
+      return false;
+    }
+  }
+
+  let fenceChar: '`' | '~' | null = null;
+  let fenceLen = 0;
+  let inDisplayMath = false;
+
+  for (let i = 0; i < from; i++) {
+    const line = lines[i];
+    if (fenceChar !== null) {
+      const stripped = line.replace(/^ {0,3}(?:> ?)* {0,3}/, '');
+      const closeMatch =
+        fenceChar === '`'
+          ? stripped.match(/^(`{3,})\s*$/)
+          : stripped.match(/^(~{3,})\s*$/);
+      if (closeMatch && closeMatch[1].length >= fenceLen) {
+        fenceChar = null;
+        fenceLen = 0;
+      }
+      continue;
+    }
+
+    const openMatch = line.match(FENCE_OPEN_RE);
+    if (openMatch) {
+      const marker = openMatch[1];
+      const info = openMatch[2];
+      // Backtick fence info strings cannot contain backticks in CommonMark.
+      if (marker[0] === '~' || !info.includes('`')) {
+        fenceChar = marker[0] as '`' | '~';
+        fenceLen = marker.length;
+        continue;
+      }
+    }
+
+    if (DISPLAY_MATH_FENCE_RE.test(line)) {
+      inDisplayMath = !inDisplayMath;
+    }
+  }
+
+  return fenceChar === null && !inDisplayMath;
+}
+
+interface LineDiffSummary {
+  readonly origStatus: ('equal' | 'removed')[];
+  readonly modStatus: ('equal' | 'added')[];
+  readonly origToModAnchor: number[];
+}
+
+function diffSourceLines(
+  origLines: string[],
+  modLines: string[],
+): LineDiffSummary {
+  const origLen = origLines.length;
+  const modLen = modLines.length;
+  const origStatus: ('equal' | 'removed')[] = new Array(origLen).fill('equal');
+  const modStatus: ('equal' | 'added')[] = new Array(modLen).fill('equal');
+  const origToModAnchor: number[] = new Array(origLen).fill(0);
+
+  let prefix = 0;
+  while (
+    prefix < origLen &&
+    prefix < modLen &&
+    origLines[prefix] === modLines[prefix]
+  ) {
+    origToModAnchor[prefix] = prefix;
+    prefix++;
+  }
+
+  let suffix = 0;
+  while (
+    suffix < origLen - prefix &&
+    suffix < modLen - prefix &&
+    origLines[origLen - 1 - suffix] === modLines[modLen - 1 - suffix]
+  ) {
+    origToModAnchor[origLen - 1 - suffix] = modLen - 1 - suffix;
+    suffix++;
+  }
+
+  const m = origLen - prefix - suffix;
+  const n = modLen - prefix - suffix;
+  if (m === 0 && n === 0) {
+    return { origStatus, modStatus, origToModAnchor };
+  }
+  if (m === 0) {
+    for (let j = prefix; j < prefix + n; j++) {
+      modStatus[j] = 'added';
+    }
+    return { origStatus, modStatus, origToModAnchor };
+  }
+  if (n === 0) {
+    for (let i = prefix; i < prefix + m; i++) {
+      origStatus[i] = 'removed';
+      origToModAnchor[i] = prefix;
+    }
+    return { origStatus, modStatus, origToModAnchor };
+  }
+
+  if (m * n > MAX_LINE_DIFF_CELLS) {
+    for (let i = 0; i < m; i++) {
+      origStatus[prefix + i] = 'removed';
+      origToModAnchor[prefix + i] = prefix + Math.floor((i / m) * n);
+    }
+    for (let j = 0; j < n; j++) {
+      modStatus[prefix + j] = 'added';
+    }
+    return { origStatus, modStatus, origToModAnchor };
+  }
+
+  // Backward weighted LCS table: non-blank lines carry much higher weight than
+  // blank lines so prose/heading lines always align across blank-line runs
+  // (preventing multiple blank lines from outvoting a real paragraph match),
+  // while forward reconstruction prefers the earliest equal match.
+  const cols = n + 1;
+  const dp = new Int32Array((m + 1) * cols);
+  for (let i = m - 1; i >= 0; i--) {
+    const rowOffset = i * cols;
+    const nextRowOffset = (i + 1) * cols;
+    const origLine = origLines[prefix + i];
+    const weight = origLine.trim() === '' ? 1 : 100;
+    for (let j = n - 1; j >= 0; j--) {
+      if (origLine === modLines[prefix + j]) {
+        dp[rowOffset + j] = dp[nextRowOffset + j + 1] + weight;
+      } else {
+        const down = dp[nextRowOffset + j];
+        const right = dp[rowOffset + j + 1];
+        dp[rowOffset + j] = down >= right ? down : right;
+      }
+    }
+  }
+
+  let i = 0;
+  let j = 0;
+  while (i < m && j < n) {
+    if (origLines[prefix + i] === modLines[prefix + j]) {
+      origStatus[prefix + i] = 'equal';
+      modStatus[prefix + j] = 'equal';
+      origToModAnchor[prefix + i] = prefix + j;
+      i++;
+      j++;
+    } else if (dp[(i + 1) * cols + j] >= dp[i * cols + j + 1]) {
+      origStatus[prefix + i] = 'removed';
+      origToModAnchor[prefix + i] = prefix + j;
+      i++;
+    } else {
+      modStatus[prefix + j] = 'added';
+      j++;
+    }
+  }
+  while (i < m) {
+    origStatus[prefix + i] = 'removed';
+    origToModAnchor[prefix + i] = prefix + j;
+    i++;
+  }
+  while (j < n) {
+    modStatus[prefix + j] = 'added';
+    j++;
+  }
+
+  return { origStatus, modStatus, origToModAnchor };
+}
+
+/**
+ * Classify a 0-based `[startLine, endLine]` selection on `diffSide` as a
+ * blank-only selection (`'added' | 'removed' | 'neutral'`), or return `null`
+ * if the range contains non-blank lines or lies inside a fenced block.
+ */
+export function classifyBlankLineSelection(
+  originalMarkdown: string | undefined,
+  modifiedMarkdown: string,
+  startLine: number,
+  endLine: number,
+  diffSide: PreviewDiffSide,
+): BlankLineSelectionInfo | null {
+  const from = Math.max(0, Math.floor(startLine));
+  const to = Math.max(from, Math.floor(endLine));
+  const targetSource =
+    diffSide === 'original' ? originalMarkdown : modifiedMarkdown;
+  if (!targetSource || !isBlankOnlySourceRange(targetSource, from, to)) {
+    return null;
+  }
+
+  const count = to - from + 1;
+
+  if (originalMarkdown === undefined) {
+    return diffSide === 'modified'
+      ? {
+          kind: 'neutral',
+          label: BLANK_LINE_INDICATOR_LABEL,
+          count,
+          anchorModifiedLine: from,
+        }
+      : null;
+  }
+
+  const diff = diffSourceLines(
+    originalMarkdown.split(/\r?\n/),
+    modifiedMarkdown.split(/\r?\n/),
+  );
+
+  if (diffSide === 'modified') {
+    let allAdded = true;
+    for (let i = from; i <= to; i++) {
+      if (diff.modStatus[i] !== 'added') {
+        allAdded = false;
+        break;
+      }
+    }
+    return {
+      kind: allAdded ? 'added' : 'neutral',
+      label: BLANK_LINE_INDICATOR_LABEL,
+      count,
+      anchorModifiedLine: from,
+    };
+  }
+
+  let allRemoved = true;
+  for (let i = from; i <= to; i++) {
+    if (diff.origStatus[i] !== 'removed') {
+      allRemoved = false;
+      break;
+    }
+  }
+  return {
+    kind: allRemoved ? 'removed' : 'neutral',
+    label: BLANK_LINE_INDICATOR_LABEL,
+    count,
+    anchorModifiedLine: diff.origToModAnchor[from] ?? null,
+  };
+}
+
+function isBeforeInDom(a: Element, b: Element): boolean {
+  return Boolean(
+    a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING,
+  );
+}
+
+function collectVisibleBlockCandidates(
+  root: HTMLElement,
+  diffSide: PreviewDiffSide,
+): LineElementCandidate[] {
+  return collectLineCandidates(root, diffSide).filter(
+    ({ element }) =>
+      !element.classList.contains('end-of-document') &&
+      !element.classList.contains('empty-line'),
+  );
+}
+
+function isInsideIndentedPre(
+  prevCandidate: LineElementCandidate | null,
+  nextCandidate: LineElementCandidate | null,
+  endLine: number,
+  sourceText: string | undefined,
+): boolean {
+  if (
+    !sourceText ||
+    !prevCandidate ||
+    prevCandidate.element.tagName !== 'PRE'
+  ) {
+    return false;
+  }
+  const lines = sourceText.split(/\r?\n/);
+  const prevLineText = lines[prevCandidate.line] ?? '';
+  if (!/^(?: {4}|\t)/.test(prevLineText)) {
+    return false;
+  }
+  const limit = nextCandidate
+    ? Math.min(nextCandidate.line, lines.length)
+    : lines.length;
+  for (let i = endLine + 1; i < limit; i++) {
+    if (lines[i].trim() !== '') {
+      return /^(?: {4}|\t)/.test(lines[i]);
+    }
+  }
+  return false;
+}
+
+/**
+ * Find the rendered elements immediately above (`prevEl`) and below (`nextEl`)
+ * a blank-only line range so a zero-layout-shift overlay can be anchored in the
+ * gap between them. Also detects blank lines inside an indented `<pre>` code
+ * block so callers fall back to normal `<pre>` selection.
+ */
+export function findBlankLineAnchorElements(
+  root: HTMLElement,
+  startLine: number,
+  endLine: number,
+  diffSide: PreviewDiffSide,
+  anchorModifiedLine: number | null,
+  sourceText?: string,
+): BlankLineAnchorResult {
+  const from = Math.max(0, Math.floor(startLine));
+  const to = Math.max(from, Math.floor(endLine));
+
+  const modCandidates = collectVisibleBlockCandidates(root, 'modified');
+  const findLastBefore = (
+    list: LineElementCandidate[],
+    line: number,
+  ): LineElementCandidate | null => {
+    let best: LineElementCandidate | null = null;
+    for (const c of list) {
+      if (c.line < line) {
+        if (
+          !best ||
+          c.line > best.line ||
+          (c.line === best.line && isBeforeInDom(best.element, c.element))
+        ) {
+          best = c;
+        }
+      }
+    }
+    return best;
+  };
+  const findFirstAtOrAfter = (
+    list: LineElementCandidate[],
+    line: number,
+  ): LineElementCandidate | null => {
+    let best: LineElementCandidate | null = null;
+    for (const c of list) {
+      if (c.line >= line) {
+        if (
+          !best ||
+          c.line < best.line ||
+          (c.line === best.line && isBeforeInDom(c.element, best.element))
+        ) {
+          best = c;
+        }
+      }
+    }
+    return best;
+  };
+
+  if (diffSide === 'modified') {
+    const prevCand = findLastBefore(modCandidates, from);
+    const nextCand = findFirstAtOrAfter(modCandidates, to + 1);
+    if (isInsideIndentedPre(prevCand, nextCand, to, sourceText)) {
+      return {
+        prevEl: prevCand?.element ?? null,
+        nextEl: nextCand?.element ?? null,
+        insideCodeBlock: true,
+      };
+    }
+
+    let prevEl = prevCand?.element ?? null;
+    const nextEl = nextCand?.element ?? null;
+    // If a removed diff block sits in the DOM between `prevEl` and `nextEl`,
+    // anchor right above `nextEl` so the hairline doesn't cut across the
+    // removed block.
+    if (
+      prevEl &&
+      nextEl &&
+      prevEl.parentElement === nextEl.parentElement &&
+      nextEl.previousElementSibling instanceof HTMLElement &&
+      nextEl.previousElementSibling !== prevEl &&
+      nextEl.previousElementSibling.matches(REMOVED_DIFF_SELECTOR)
+    ) {
+      prevEl = nextEl.previousElementSibling;
+    }
+    return { prevEl, nextEl, insideCodeBlock: false };
+  }
+
+  const origCandidates = collectVisibleBlockCandidates(root, 'original');
+  const prevOrig = findLastBefore(origCandidates, from);
+  const nextOrig = findFirstAtOrAfter(origCandidates, to + 1);
+  if (isInsideIndentedPre(prevOrig, nextOrig, to, sourceText)) {
+    return {
+      prevEl: prevOrig?.element ?? null,
+      nextEl: nextOrig?.element ?? null,
+      insideCodeBlock: true,
+    };
+  }
+
+  const prevMod =
+    anchorModifiedLine !== null
+      ? findLastBefore(modCandidates, anchorModifiedLine)
+      : null;
+  const nextMod =
+    anchorModifiedLine !== null
+      ? findFirstAtOrAfter(modCandidates, anchorModifiedLine)
+      : null;
+
+  // Pick the tightest bounding pair in actual DOM order so removed blank lines
+  // between two removed blocks anchor between them, while pure removed blank
+  // lines between two unchanged blocks anchor between those unchanged blocks.
+  const nextCandidates = [nextOrig?.element, nextMod?.element].filter(
+    (el): el is HTMLElement => Boolean(el),
+  );
+  let nextEl: HTMLElement | null = null;
+  for (const cand of nextCandidates) {
+    if (!nextEl || isBeforeInDom(cand, nextEl)) {
+      nextEl = cand;
+    }
+  }
+
+  const prevCandidates = [prevOrig?.element, prevMod?.element].filter(
+    (el): el is HTMLElement =>
+      el !== undefined && (!nextEl || isBeforeInDom(el, nextEl)),
+  );
+  let prevEl: HTMLElement | null = null;
+  for (const cand of prevCandidates) {
+    if (!prevEl || isBeforeInDom(prevEl, cand)) {
+      prevEl = cand;
+    }
+  }
+
+  return { prevEl, nextEl, insideCodeBlock: false };
 }

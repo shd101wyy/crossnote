@@ -713,6 +713,89 @@ body[data-preview-theme='dark'] .crossnote {
   );
 }
 
+// Zero-layout-shift overlay shown when a selection targets blank lines that
+// render no DOM block (`(blank)`). Rendered via `::after` with `user-select:
+// none` so the muted italic label never leaks into copied text or shifts layout.
+.mpe-blank-line-indicator {
+  --mpe-blank-text: #6e7781;
+  --mpe-blank-line: rgba(110, 119, 129, 0.32);
+  --mpe-blank-bg: #f6f8fa;
+  --mpe-blank-border: rgba(110, 119, 129, 0.28);
+
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  height: 18px;
+  z-index: 5;
+  background: linear-gradient(
+    to bottom,
+    transparent calc(50% - 0.5px),
+    var(--mpe-blank-line) calc(50% - 0.5px),
+    var(--mpe-blank-line) calc(50% + 0.5px),
+    transparent calc(50% + 0.5px)
+  );
+
+  &::after {
+    content: attr(data-label);
+    padding: 0 8px;
+    border-radius: 999px;
+    border: 1px solid var(--mpe-blank-border);
+    background-color: var(--mpe-blank-bg);
+    color: var(--mpe-blank-text);
+    font-family:
+      -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial,
+      sans-serif;
+    font-size: 11px;
+    font-style: italic;
+    line-height: 16px;
+    white-space: nowrap;
+  }
+
+  &[data-kind='added'] {
+    --mpe-blank-line: rgba(26, 127, 55, 0.42);
+    --mpe-blank-bg: #eaf6ee;
+    --mpe-blank-border: rgba(26, 127, 55, 0.36);
+  }
+
+  &[data-kind='removed'] {
+    --mpe-blank-line: rgba(207, 34, 46, 0.42);
+    --mpe-blank-bg: #fdeeed;
+    --mpe-blank-border: rgba(207, 34, 46, 0.36);
+  }
+}
+
+body.enhanced-selection-style .mpe-blank-line-indicator::after {
+  box-shadow: 0 0 0 1.5px var(--vscode-focusBorder, #0969da);
+}
+
+body[data-preview-theme='dark'] .mpe-blank-line-indicator {
+  --mpe-blank-text: #8b949e;
+  --mpe-blank-line: rgba(139, 148, 158, 0.32);
+  --mpe-blank-bg: #161b22;
+  --mpe-blank-border: rgba(139, 148, 158, 0.3);
+
+  &[data-kind='added'] {
+    --mpe-blank-line: rgba(63, 185, 80, 0.45);
+    --mpe-blank-bg: #14281b;
+    --mpe-blank-border: rgba(63, 185, 80, 0.4);
+  }
+
+  &[data-kind='removed'] {
+    --mpe-blank-line: rgba(248, 81, 73, 0.45);
+    --mpe-blank-bg: #2c1618;
+    --mpe-blank-border: rgba(248, 81, 73, 0.4);
+  }
+}
+
+body.enhanced-selection-style[data-preview-theme='dark']
+  .mpe-blank-line-indicator::after {
+  box-shadow: 0 0 0 1.5px var(--vscode-focusBorder, #388bfd);
+}
+
 // A checkbox that is not the bullet of a list item (`enableTaskCheckboxSyntax`)
 // sits in the text: the themes pull every `.task-list-item-checkbox` into the
 // place of the bullet.

@@ -2,10 +2,14 @@
  * @jest-environment jsdom
  */
 import {
+  BLANK_LINE_INDICATOR_LABEL,
+  classifyBlankLineSelection,
   clearSelectedBlockFrames,
   createDomRangeForElements,
+  findBlankLineAnchorElements,
   findElementsForLineRange,
   getDataLine,
+  isBlankOnlySourceRange,
   isRectInViewport,
   resolvePreviewSelection,
   SELECTED_BLOCK_CLASS,
@@ -480,5 +484,236 @@ describe('syncSelectedBlockFrames / clearSelectedBlockFrames', () => {
     expect(syncSelectedBlockFrames(root, selectRange(removedOnly))).toEqual([
       removedRow,
     ]);
+  });
+});
+
+describe('blank-line selection detection and anchoring', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  it('detects blank-only ranges outside fenced code blocks and display math', () => {
+    const md = [
+      'Paragraph one.', // 0
+      '', // 1
+      '   ', // 2
+      'Paragraph two.', // 3
+      '```js', // 4
+      'const a = 1;', // 5
+      '', // 6 (inside fenced code)
+      'const b = 2;', // 7
+      '```', // 8
+      '', // 9 (after closed fence)
+      '$$', // 10
+      'x = 1', // 11
+      '', // 12 (inside display math)
+      'y = 2', // 13
+      '$$', // 14
+      '', // 15 (after closed math)
+      'Paragraph three.', // 16
+    ].join('\n');
+
+    expect(isBlankOnlySourceRange(md, 1, 2)).toBe(true);
+    expect(isBlankOnlySourceRange(md, 1, 1)).toBe(true);
+    expect(isBlankOnlySourceRange(md, 0, 1)).toBe(false);
+    expect(isBlankOnlySourceRange(md, 1, 3)).toBe(false);
+    expect(isBlankOnlySourceRange(md, 6, 6)).toBe(false);
+    expect(isBlankOnlySourceRange(md, 9, 9)).toBe(true);
+    expect(isBlankOnlySourceRange(md, 12, 12)).toBe(false);
+    expect(isBlankOnlySourceRange(md, 15, 15)).toBe(true);
+    expect(isBlankOnlySourceRange(md, 99, 99)).toBe(false);
+  });
+
+  it('classifies added, removed, in-block diff, and unchanged blank ranges with (blank) label', () => {
+    const original = [
+      'Para A.', // 0
+      '', // 1
+      'Para B.', // 2
+      '', // 3 (kept)
+      '', // 4 (removed)
+      '', // 5 (removed)
+      'Para C.', // 6
+      '', // 7
+      'Old X.', // 8
+      '', // 9 (removed inside multi-para removed block)
+      '', // 10 (removed inside multi-para removed block)
+      'Old Y.', // 11
+      '', // 12
+      'Footer.', // 13
+    ].join('\n');
+
+    const modified = [
+      'Para A.', // 0
+      '', // 1 (kept)
+      '', // 2 (added)
+      '', // 3 (added)
+      'Para B.', // 4
+      '', // 5 (kept)
+      'Para C.', // 6
+      '', // 7
+      'Footer.', // 8
+      '', // 9
+      'New X.', // 10
+      '', // 11 (added inside multi-para added block)
+      '', // 12 (added inside multi-para added block)
+      'New Y.', // 13
+    ].join('\n');
+
+    // Pure added blank lines between unchanged paragraphs
+    const added = classifyBlankLineSelection(
+      original,
+      modified,
+      2,
+      3,
+      'modified',
+    );
+    expect(added).toEqual({
+      kind: 'added',
+      label: BLANK_LINE_INDICATOR_LABEL,
+      count: 2,
+      anchorModifiedLine: 2,
+    });
+
+    // Pure removed blank lines between unchanged paragraphs
+    const removed = classifyBlankLineSelection(
+      original,
+      modified,
+      4,
+      5,
+      'original',
+    );
+    expect(removed).not.toBeNull();
+    expect(removed!.kind).toBe('removed');
+    expect(removed!.label).toBe('(blank)');
+    expect(removed!.count).toBe(2);
+    expect(removed!.anchorModifiedLine).toBeGreaterThanOrEqual(5);
+    expect(removed!.anchorModifiedLine).toBeLessThanOrEqual(6);
+
+    // Blank lines selected inside a larger added diff block
+    const addedInside = classifyBlankLineSelection(
+      original,
+      modified,
+      11,
+      12,
+      'modified',
+    );
+    expect(addedInside).toEqual({
+      kind: 'added',
+      label: '(blank)',
+      count: 2,
+      anchorModifiedLine: 11,
+    });
+
+    // Blank lines selected inside a larger removed diff block
+    const removedInside = classifyBlankLineSelection(
+      original,
+      modified,
+      9,
+      10,
+      'original',
+    );
+    expect(removedInside).not.toBeNull();
+    expect(removedInside!.kind).toBe('removed');
+    expect(removedInside!.label).toBe('(blank)');
+    expect(removedInside!.count).toBe(2);
+
+    // Unchanged blank line in diff preview -> neutral
+    const unchanged = classifyBlankLineSelection(
+      original,
+      modified,
+      1,
+      1,
+      'modified',
+    );
+    expect(unchanged).toEqual({
+      kind: 'neutral',
+      label: '(blank)',
+      count: 1,
+      anchorModifiedLine: 1,
+    });
+
+    // Non-diff preview (no originalMarkdown) -> neutral on modified side
+    const nonDiff = classifyBlankLineSelection(
+      undefined,
+      modified,
+      2,
+      3,
+      'modified',
+    );
+    expect(nonDiff).toEqual({
+      kind: 'neutral',
+      label: '(blank)',
+      count: 2,
+      anchorModifiedLine: 2,
+    });
+
+    // Non-blank selection returns null
+    expect(
+      classifyBlankLineSelection(original, modified, 0, 2, 'modified'),
+    ).toBeNull();
+  });
+
+  it('anchors blank lines to surrounding modified/removed blocks and excludes indented code blocks', () => {
+    const root = document.createElement('div');
+    root.innerHTML = [
+      '<p data-source-line="2">Para A.</p>',
+      '<p data-source-line="6">Para B.</p>',
+      '<p data-source-line="8">Para C.</p>',
+      '<p class="mpe-diff-block mpe-diff-removed" data-original-line="9">Old X.</p>',
+      '<p class="mpe-diff-block mpe-diff-removed" data-original-line="12">Old Y.</p>',
+      '<pre data-source-line="14"><code>    line1\n\n    line2</code></pre>',
+      '<p data-source-line="18">After code.</p>',
+    ].join('');
+    document.body.appendChild(root);
+
+    const paragraphs = root.querySelectorAll('p');
+    const [pA, pB, pC, oldX, oldY, afterCode] = Array.from(paragraphs);
+
+    // Added blank lines between Para A (line 1) and Para B (line 5)
+    expect(findBlankLineAnchorElements(root, 3, 4, 'modified', 3)).toEqual({
+      prevEl: pA,
+      nextEl: pB,
+      insideCodeBlock: false,
+    });
+
+    // Pure removed blank lines mapped between Para B (line 5) and Para C (line 7)
+    expect(findBlankLineAnchorElements(root, 4, 5, 'original', 6)).toEqual({
+      prevEl: pB,
+      nextEl: pC,
+      insideCodeBlock: false,
+    });
+
+    // Removed blank lines between two removed blocks Old X (orig 8) and Old Y (orig 11)
+    expect(findBlankLineAnchorElements(root, 9, 10, 'original', 8)).toEqual({
+      prevEl: oldX,
+      nextEl: oldY,
+      insideCodeBlock: false,
+    });
+
+    // BOF & EOF anchors (line 0 precedes Para A at line 1)
+    expect(findBlankLineAnchorElements(root, 0, 0, 'modified', 0)).toEqual({
+      prevEl: null,
+      nextEl: pA,
+      insideCodeBlock: false,
+    });
+    expect(findBlankLineAnchorElements(root, 20, 21, 'modified', 20)).toEqual({
+      prevEl: afterCode,
+      nextEl: null,
+      insideCodeBlock: false,
+    });
+
+    // Blank line inside an indented 4-space code block (<pre> at line 13)
+    const indentedSource = [
+      ...Array.from({ length: 13 }, (_, i) => `line ${i}`),
+      '    line1', // 13
+      '', // 14 (inside indented code block)
+      '    line2', // 15
+      '', // 16
+      'After code.', // 17
+    ].join('\n');
+    expect(
+      findBlankLineAnchorElements(root, 14, 14, 'modified', 14, indentedSource)
+        .insideCodeBlock,
+    ).toBe(true);
   });
 });
