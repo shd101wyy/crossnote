@@ -91,6 +91,7 @@ export function resolveWikilinkTarget(
   notebook: Notebook,
   content: string,
   inAnImportedFile: boolean = notebook.renderingAnImportedFile,
+  importedFileDirectory: string | null = notebook.importedFileDirectory,
 ): { href: string; text: string } {
   const { text, link, hash, blockRef } = notebook.processWikilink(content);
 
@@ -101,14 +102,22 @@ export function resolveWikilinkTarget(
     ? link.slice(0, link.length - fragment.length)
     : link;
 
+  // Resolve file-bearing wikilinks in an imported file from that file's own
+  // directory (matching how #727 resolves its other relative paths), while
+  // keeping bare self-links (`[[#Heading]]`, `[[^block]]`) on the rendered page.
+  const resolveFromPath =
+    filePart && importedFileDirectory !== null
+      ? path.join(
+          path.relative(notebook.notebookPath.fsPath, importedFileDirectory),
+          '__imported__.md',
+        )
+      : notebook.currentRenderFilePath;
+
   // Resolve using the configured wikiLinkResolution mode so that
   // wikiLinkResolution:'shortest' (and 'absolute') actually affect
   // the preview <a href>.  (Previously only processWikilink() was
   // called, which never does path resolution.)
-  const resolvedPath = notebook.resolveWikilink(
-    filePart,
-    notebook.currentRenderFilePath,
-  );
+  const resolvedPath = notebook.resolveWikilink(filePart, resolveFromPath);
 
   // resolveWikilink returns a notebook-root-relative path (e.g. 'test.md',
   // 'sub\dir\note.md' on Windows).  The render-enhancer resolved-image-paths.ts

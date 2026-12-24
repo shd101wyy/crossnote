@@ -55,12 +55,15 @@ export default (md: MarkdownIt, notebook: Notebook) => {
         // what they name from the directory of that file, and a wikilink of
         // the lines is written for that (`resolveWikilinkTarget`).
         const renderingAnImportedFile = notebook.renderingAnImportedFile;
-        notebook.renderingAnImportedFile =
-          importedFileDirectoryOf(decoded) !== null;
+        const importedFileDirectory = notebook.importedFileDirectory;
+        const dir = importedFileDirectoryOf(decoded);
+        notebook.renderingAnImportedFile = dir !== null;
+        notebook.importedFileDirectory = dir;
         try {
           return newMd.render(decoded);
         } finally {
           notebook.renderingAnImportedFile = renderingAnImportedFile;
+          notebook.importedFileDirectory = importedFileDirectory;
         }
       }
     }
