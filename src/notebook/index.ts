@@ -257,6 +257,13 @@ export class Notebook {
    * from the note `currentRenderFilePath` names, as every wikilink is.
    */
   public renderingAnImportedFile: boolean = false;
+  /**
+   * Absolute directory of the imported file currently being rendered, or
+   * `null` when rendering the page itself. Set alongside
+   * `renderingAnImportedFile` so `resolveWikilinkTarget()` resolves wikilinks
+   * inside imported files from the imported file's directory (#728).
+   */
+  public importedFileDirectory: string | null = null;
   public referenceMap: ReferenceMap = new ReferenceMap();
   /**
    * Global `#tag` index.  Independent of the file system: tags are
@@ -802,18 +809,19 @@ export class Notebook {
       // an imported file (`resolveWikilinkTarget`).
       const imported = importedFileRanges(html);
       let next = 0;
-      let inAnImportedFile = false;
+      let importedDir: string | null = null;
       html = html.replace(
         /<a href="([^"]*)" class="wikilink">/g,
         (_match, href: string, offset: number) => {
           while (next < imported.length && imported[next][0] < offset) {
-            inAnImportedFile = imported[next][1] !== null;
+            importedDir = imported[next][1];
             next++;
           }
           const { href: resolved } = resolveWikilinkTarget(
             this,
             unescape(href),
-            inAnImportedFile,
+            importedDir !== null,
+            importedDir,
           );
           return `<a href="${this.md.utils.escapeHtml(resolved)}">`;
         },
