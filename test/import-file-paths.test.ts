@@ -337,11 +337,11 @@ describe.each(PARSERS)(
         fs.writeFileSync(path.join(tmp, 'docs', 'sub', 'links.md'), LINKS);
       });
 
-      // A wikilink is resolved by the notebook, from the note being rendered,
-      // not by the file it is written in: what the page resolves from the
-      // directory of an imported file must not move it.
+      // A file-bearing wikilink in an imported file is resolved from that
+      // file's directory (#728), matching how #727 resolves its other relative
+      // paths. Bare self-links (`[[#Links]]`) stay on the rendered page.
       test.each(['relative', 'shortest', 'absolute'] as const)(
-        'leads where it leads in the page (wikilinkResolution %s)',
+        'resolves from the imported file directory (wikilinkResolution %s)',
         async (wikiLinkResolution) => {
           const resolving = await Notebook.init({
             notebookPath: tmp,
@@ -360,11 +360,20 @@ describe.each(PARSERS)(
             .get();
           // Those of the page, then those of the imported file.
           expect(hrefs).toHaveLength(8);
-          expect(hrefs.slice(4)).toEqual(hrefs.slice(0, 4));
+          if (wikiLinkResolution === 'relative') {
+            expect(hrefs.slice(4)).toEqual([
+              fileUrl('docs/sub/other.md'),
+              fileUrl('docs/sub/sub/other.md'),
+              fileUrl('docs/sub/deep/target.md'),
+              hrefs[3],
+            ]);
+          } else {
+            expect(hrefs.slice(4)).toEqual(hrefs.slice(0, 4));
+          }
         },
       );
 
-      test('leads where it leads in the second of two imported files', async () => {
+      test('resolves from the imported file directory in the second of two imported files', async () => {
         // The page's own wikilink stands between the two files.
         const html = await render(
           `${LINKS}\n@import "/docs/sub/links.md"\n\nown [[other]]\n\n@import "/docs/sub/links.md"\n`,
@@ -374,12 +383,18 @@ describe.each(PARSERS)(
         const hrefs = $('a')
           .map((_, link) => $(link).attr('href'))
           .get();
+        const expectedImported = [
+          fileUrl('docs/sub/other.md'),
+          fileUrl('docs/sub/sub/other.md'),
+          fileUrl('docs/sub/deep/target.md'),
+          hrefs[3],
+        ];
         // Those of the page, of the first file, of the page again, of the
         // second file.
         expect(hrefs).toHaveLength(13);
-        expect(hrefs.slice(4, 8)).toEqual(hrefs.slice(0, 4));
+        expect(hrefs.slice(4, 8)).toEqual(expectedImported);
         expect(hrefs[8]).toBe(hrefs[0]);
-        expect(hrefs.slice(9)).toEqual(hrefs.slice(0, 4));
+        expect(hrefs.slice(9)).toEqual(expectedImported);
       });
 
       test('a note embedded in a line of the page that imports a file', async () => {
