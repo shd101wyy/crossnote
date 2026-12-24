@@ -334,16 +334,58 @@ describe('a notebook the user does not vouch for', () => {
       expect(html).toContain('A draft.');
     });
 
-    it('still imports from the web', async () => {
+    // What the engine would fetch for a note from the web: a file it shows,
+    // a PDF it turns into pages, a stylesheet it brings into the page.
+    it.each(['part.md', 'doc.pdf', 'style.css'])(
+      'refuses an import of %s from the web',
+      async (file) => {
+        const fetch = jest
+          .spyOn(globalThis, 'fetch')
+          .mockResolvedValue(new Response('From the web.\n', { status: 200 }));
+        try {
+          const { render } = await makeRepositoryWithAFileOutside(false);
+
+          const html = await render(`@import "https://example.com/${file}";\n`);
+
+          expect(fetch).not.toHaveBeenCalled();
+          expect(html).not.toContain('From the web.');
+          expect(html).toContain('Not imported');
+        } finally {
+          fetch.mockRestore();
+        }
+      },
+    );
+
+    it('imports from the web while the notebook is trusted', async () => {
       const fetch = jest
         .spyOn(globalThis, 'fetch')
         .mockResolvedValue(new Response('From the web.\n', { status: 200 }));
       try {
-        const { render } = await makeRepositoryWithAFileOutside(false);
+        const { render } = await makeRepositoryWithAFileOutside();
 
         const html = await render('@import "https://example.com/part.md";\n');
 
+        expect(fetch).toHaveBeenCalledTimes(1);
         expect(html).toContain('From the web.');
+      } finally {
+        fetch.mockRestore();
+      }
+    });
+
+    it('leaves an image of the web to the browser', async () => {
+      const fetch = jest
+        .spyOn(globalThis, 'fetch')
+        .mockResolvedValue(new Response('not an image', { status: 200 }));
+      try {
+        const { render } = await makeRepositoryWithAFileOutside(false);
+
+        const html = await render(
+          '![remote](https://example.com/remote.png)\n',
+        );
+
+        expect(fetch).not.toHaveBeenCalled();
+        expect(html).toContain('<img src="https://example.com/remote.png"');
+        expect(html).not.toContain('Not imported');
       } finally {
         fetch.mockRestore();
       }

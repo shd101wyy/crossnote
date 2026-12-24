@@ -382,6 +382,14 @@ async function loadFile(
     );
   }
 
+  // The engine would request the address a note names from there — the
+  // machine's own or the intranet's included — and what comes back is shown
+  // in the page and carried into a wiki: a notebook that is not trusted
+  // imports nothing from the web either.
+  if (!notebook.trusted && /^https?:\/\//i.test(filePath)) {
+    throw new Error(untrustedNotebookRefusal('Not imported', filePath));
+  }
+
   if (filePath.endsWith('.less')) {
     // less file
     const data = await notebook.fs.readFile(filePath);
@@ -1393,7 +1401,9 @@ export async function transformMarkdown(
 
         // A notebook the user does not vouch for imports nothing from outside
         // it: a `..` or a `file://` in a note would otherwise read any file of
-        // the user's. What is fetched from the web is not on the user's disk.
+        // the user's. What comes from the web is not on the user's disk: an
+        // image of it is left for the browser to load, and a file of it is
+        // refused where the engine would fetch it (`loadFile`).
         const outsideNotebook =
           !/^https?:\/\//i.test(absoluteFilePath) &&
           isOutsideUntrustedNotebook(notebook, absoluteFilePath);
