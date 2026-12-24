@@ -693,6 +693,22 @@ function diffSourceLines(
   return { origStatus, modStatus, origToModAnchor };
 }
 
+function expandBlankRun(
+  lines: string[],
+  from: number,
+  to: number,
+): { runStart: number; runEnd: number } {
+  let runStart = from;
+  while (runStart > 0 && lines[runStart - 1].trim() === '') {
+    runStart--;
+  }
+  let runEnd = to;
+  while (runEnd + 1 < lines.length && lines[runEnd + 1].trim() === '') {
+    runEnd++;
+  }
+  return { runStart, runEnd };
+}
+
 /**
  * Classify a 0-based `[startLine, endLine]` selection on `diffSide` as a
  * blank-only selection (`'added' | 'removed' | 'neutral'`), or return `null`
@@ -726,36 +742,41 @@ export function classifyBlankLineSelection(
       : null;
   }
 
-  const diff = diffSourceLines(
-    originalMarkdown.split(/\r?\n/),
-    modifiedMarkdown.split(/\r?\n/),
-  );
+  const origLines = originalMarkdown.split(/\r?\n/);
+  const modLines = modifiedMarkdown.split(/\r?\n/);
+  const diff = diffSourceLines(origLines, modLines);
 
+  // Within a contiguous run of identical blank lines between two blocks, Git
+  // and LCS may mark different subsets as equal vs added/removed. Classify by
+  // whether the enclosing blank-line run on `diffSide` contains any added (or
+  // removed) blank lines.
   if (diffSide === 'modified') {
-    let allAdded = true;
-    for (let i = from; i <= to; i++) {
-      if (diff.modStatus[i] !== 'added') {
-        allAdded = false;
+    const { runStart, runEnd } = expandBlankRun(modLines, from, to);
+    let hasAdded = false;
+    for (let i = runStart; i <= runEnd; i++) {
+      if (diff.modStatus[i] === 'added') {
+        hasAdded = true;
         break;
       }
     }
     return {
-      kind: allAdded ? 'added' : 'neutral',
+      kind: hasAdded ? 'added' : 'neutral',
       label: BLANK_LINE_INDICATOR_LABEL,
       count,
       anchorModifiedLine: from,
     };
   }
 
-  let allRemoved = true;
-  for (let i = from; i <= to; i++) {
-    if (diff.origStatus[i] !== 'removed') {
-      allRemoved = false;
+  const { runStart, runEnd } = expandBlankRun(origLines, from, to);
+  let hasRemoved = false;
+  for (let i = runStart; i <= runEnd; i++) {
+    if (diff.origStatus[i] === 'removed') {
+      hasRemoved = true;
       break;
     }
   }
   return {
-    kind: allRemoved ? 'removed' : 'neutral',
+    kind: hasRemoved ? 'removed' : 'neutral',
     label: BLANK_LINE_INDICATOR_LABEL,
     count,
     anchorModifiedLine: diff.origToModAnchor[from] ?? null,

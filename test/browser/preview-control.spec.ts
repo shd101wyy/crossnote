@@ -1282,14 +1282,15 @@ test.describe('webview external preview control & native selection', () => {
       ).map((el) => el.getBoundingClientRect().top),
     );
 
-    // 1. Reveal pure added blank lines (lines 2..3 between Para A and Para B)
+    // 1. Reveal pure added blank lines using top-aligned lines 1..2 (matching
+    // Git's diff alignment inside the 3-blank-line run 1..3 between Para A & B)
     await page.evaluate(() => {
       (window as unknown as PageWindow).__hostMessages.length = 0;
       window.postMessage(
         {
           command: 'revealAndSelectPosition',
-          line: 2,
-          endLine: 3,
+          line: 1,
+          endLine: 2,
           select: true,
           diffSide: 'modified',
           scroll: false,
@@ -1337,8 +1338,8 @@ test.describe('webview external preview control & native selection', () => {
     expect(addedState.indCenterY).toBeLessThanOrEqual(addedState.pBTop + 1);
     expect(addedState.selPayload).toEqual({
       range: {
-        start: { line: 2, character: 0 },
-        end: { line: 3, character: 0 },
+        start: { line: 1, character: 0 },
+        end: { line: 2, character: 0 },
       },
       selectedText: '',
       diffSide: 'modified',
@@ -1365,12 +1366,33 @@ test.describe('webview external preview control & native selection', () => {
       return msg?.args?.[2];
     });
     expect(vpPos).toEqual({
-      line: 2,
+      line: 1,
       character: 0,
-      endLine: 3,
+      endLine: 2,
       endCharacter: 0,
       diffSide: 'modified',
     });
+
+    // 1b. Selecting unchanged blank line 5 on modified side renders neutral (gray)
+    await page.evaluate(() => {
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 5,
+          endLine: 5,
+          select: true,
+          diffSide: 'modified',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForFunction(
+      () =>
+        document
+          .querySelector('.mpe-blank-line-indicator')
+          ?.getAttribute('data-kind') === 'neutral',
+    );
 
     // 2. Reveal pure removed blank lines (original lines 4..5 between Para B and Para C)
     await page.evaluate(() => {

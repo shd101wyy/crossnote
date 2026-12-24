@@ -559,35 +559,50 @@ describe('blank-line selection detection and anchoring', () => {
       'New Y.', // 13
     ].join('\n');
 
-    // Pure added blank lines between unchanged paragraphs
-    const added = classifyBlankLineSelection(
-      original,
-      modified,
-      2,
-      3,
-      'modified',
-    );
-    expect(added).toEqual({
-      kind: 'added',
-      label: BLANK_LINE_INDICATOR_LABEL,
-      count: 2,
-      anchorModifiedLine: 2,
-    });
+    // Pure added blank lines between unchanged paragraphs (original had 1 blank
+    // at line 1, modified has 3 blanks at lines 1..3). Regardless of which
+    // subset of the expanded blank run Git/VS Code highlights (top 1..2, bottom
+    // 2..3, single 1..1, or full 1..3), all classify as 'added'.
+    for (const [from, to] of [
+      [2, 3],
+      [1, 2],
+      [1, 1],
+      [1, 3],
+    ]) {
+      expect(
+        classifyBlankLineSelection(original, modified, from, to, 'modified'),
+      ).toEqual({
+        kind: 'added',
+        label: BLANK_LINE_INDICATOR_LABEL,
+        count: to - from + 1,
+        anchorModifiedLine: from,
+      });
+    }
 
-    // Pure removed blank lines between unchanged paragraphs
-    const removed = classifyBlankLineSelection(
-      original,
-      modified,
-      4,
-      5,
-      'original',
-    );
-    expect(removed).not.toBeNull();
-    expect(removed!.kind).toBe('removed');
-    expect(removed!.label).toBe('(blank)');
-    expect(removed!.count).toBe(2);
-    expect(removed!.anchorModifiedLine).toBeGreaterThanOrEqual(5);
-    expect(removed!.anchorModifiedLine).toBeLessThanOrEqual(6);
+    // Pure removed blank lines between unchanged paragraphs (original had 3
+    // blanks at lines 3..5, modified has 1 at line 5). Regardless of which
+    // subset of the shrunk blank run is selected on 'original', all classify as
+    // 'removed'.
+    for (const [from, to] of [
+      [4, 5],
+      [3, 4],
+      [3, 3],
+      [3, 5],
+    ]) {
+      const removed = classifyBlankLineSelection(
+        original,
+        modified,
+        from,
+        to,
+        'original',
+      );
+      expect(removed).not.toBeNull();
+      expect(removed!.kind).toBe('removed');
+      expect(removed!.label).toBe('(blank)');
+      expect(removed!.count).toBe(to - from + 1);
+      expect(removed!.anchorModifiedLine).toBeGreaterThanOrEqual(5);
+      expect(removed!.anchorModifiedLine).toBeLessThanOrEqual(6);
+    }
 
     // Blank lines selected inside a larger added diff block
     const addedInside = classifyBlankLineSelection(
@@ -617,19 +632,20 @@ describe('blank-line selection detection and anchoring', () => {
     expect(removedInside!.label).toBe('(blank)');
     expect(removedInside!.count).toBe(2);
 
-    // Unchanged blank line in diff preview -> neutral
+    // Unchanged blank line gap on modified side (line 5 between Para B and Para C
+    // had 0 blank lines added on modified) -> neutral
     const unchanged = classifyBlankLineSelection(
       original,
       modified,
-      1,
-      1,
+      5,
+      5,
       'modified',
     );
     expect(unchanged).toEqual({
       kind: 'neutral',
       label: '(blank)',
       count: 1,
-      anchorModifiedLine: 1,
+      anchorModifiedLine: 5,
     });
 
     // Non-diff preview (no originalMarkdown) -> neutral on modified side
