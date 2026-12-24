@@ -133,6 +133,11 @@ export function isRemovedDiffRange(domRange: Range): boolean {
  * Find the preview block element(s) covering 0-based `[startLine, endLine]` on
  * the requested diff side (`'modified'` via `data-source-line`, or `'original'`
  * via `.mpe-diff-removed` + `data-original-line`).
+ *
+ * Note: blank lines in Markdown are block separators and have no rendered HTML
+ * element, so a range falling purely on blank lines snaps to the nearest
+ * rendered block (the preceding block when one exists, otherwise the earliest
+ * block).
  */
 export function findElementsForLineRange(
   root: HTMLElement,

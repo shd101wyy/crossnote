@@ -967,4 +967,231 @@ test.describe('webview external preview control & native selection', () => {
       ),
     );
   });
+
+  test('emits deduplicated previewFocusChanged on window focus/blur only when reportPreviewSelection is true', async ({
+    page,
+  }) => {
+    // 1. Default reportPreviewSelection: false stays silent on focus/blur
+    await openHarness(page, {
+      isDiff: false,
+      clickToRevealSource: false,
+      reportPreviewSelection: false,
+      enhancedSelectionStyle: false,
+    });
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await page.waitForTimeout(100);
+    expect(
+      await page.evaluate(() =>
+        (window as unknown as PageWindow).__hostMessages.some(
+          (m) => m.command === 'previewFocusChanged',
+        ),
+      ),
+    ).toBe(false);
+
+    // 2. With reportPreviewSelection: true, blur/focus emits deduplicated booleans
+    await openHarness(page, {
+      isDiff: false,
+      clickToRevealSource: false,
+      reportPreviewSelection: true,
+      enhancedSelectionStyle: false,
+    });
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('blur'));
+      window.dispatchEvent(new Event('focus'));
+      window.dispatchEvent(new Event('focus'));
+    });
+    await page.waitForFunction(() =>
+      (window as unknown as PageWindow).__hostMessages.some(
+        (m) => m.command === 'previewFocusChanged' && m.args?.[1] === true,
+      ),
+    );
+    const focusStates = await page.evaluate(() =>
+      (window as unknown as PageWindow).__hostMessages
+        .filter((m) => m.command === 'previewFocusChanged')
+        .map((m) => m.args?.[1]),
+    );
+    expect(focusStates).toEqual([false, true]);
+  });
+
+  test('updateHtml preserves matching selections, clears vanished diff hunks with previewSelectionChanged, and emits previewRendered', async ({
+    page,
+  }) => {
+    await openHarness(page, {
+      isDiff: true,
+      clickToRevealSource: true,
+      reportPreviewSelection: true,
+      enhancedSelectionStyle: true,
+    });
+
+    // Part A: Select an unchanged paragraph, then re-render with an unrelated edit elsewhere.
+    await page.evaluate(() => {
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 2,
+          endLine: 2,
+          select: true,
+          diffSide: 'modified',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForFunction(() =>
+      (window.getSelection()?.toString() ?? '').includes(
+        'First normal paragraph with distinct wording.',
+      ),
+    );
+
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      window.postMessage(
+        {
+          command: 'updateHtml',
+          html: [
+            '<h1 id="heading-one" data-source-line="1">Heading One</h1>',
+            '<p data-source-line="3">First normal paragraph with distinct wording.</p>',
+            '<p class="mpe-diff-block mpe-diff-removed" data-diff-side="original" data-original-line="4">Removed original paragraph block.</p>',
+            '<p data-source-line="5" class="mpe-diff-block mpe-diff-added" data-diff-side="modified">Unrelated later line changed.</p>',
+          ].join('\n'),
+          markdown:
+            '# Heading One\n\nFirst normal paragraph with distinct wording.\n\nUnrelated later line changed.',
+          totalLineCount: 5,
+          sourceUri: 'file:///tmp/preview-control.md',
+          sourceScheme: 'file',
+          sidebarTOCHTML: '',
+          id: '',
+          class: '',
+        },
+        '*',
+      );
+    });
+    await page.waitForFunction(() =>
+      (window as unknown as PageWindow).__hostMessages.some(
+        (m) => m.command === 'previewRendered',
+      ),
+    );
+    await page.waitForTimeout(250);
+    const preserved = await page.evaluate(() => ({
+      text: window.getSelection()?.toString() ?? '',
+      framed: document.querySelectorAll('.mpe-selected-block').length,
+      echoed: (window as unknown as PageWindow).__hostMessages.some(
+        (m) => m.command === 'selectSourceRange',
+      ),
+    }));
+    expect(preserved.text).toContain(
+      'First normal paragraph with distinct wording.',
+    );
+    expect(preserved.framed).toBe(1);
+    expect(preserved.echoed).toBe(false);
+
+    // Part B: Select a removed diff block, then re-render after that hunk is staged/gone
+    // (while a different unrelated removed block exists elsewhere). Must clear cleanly
+    // instead of jumping to the unrelated removed block.
+    await page.evaluate(() => {
+      window.postMessage(
+        {
+          command: 'revealAndSelectPosition',
+          line: 3,
+          endLine: 3,
+          select: true,
+          diffSide: 'original',
+          scroll: false,
+        },
+        '*',
+      );
+    });
+    await page.waitForFunction(() =>
+      (window.getSelection()?.toString() ?? '').includes(
+        'Removed original paragraph block.',
+      ),
+    );
+
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      window.postMessage(
+        {
+          command: 'updateHtml',
+          html: [
+            '<h1 id="heading-one" data-source-line="1">Heading One</h1>',
+            '<p data-source-line="3">First normal paragraph with distinct wording.</p>',
+            '<p data-source-line="5">Staged content.</p>',
+            '<p class="mpe-diff-block mpe-diff-removed" data-diff-side="original" data-original-line="10">Completely different removed block elsewhere.</p>',
+          ].join('\n'),
+          markdown:
+            '# Heading One\n\nFirst normal paragraph with distinct wording.\n\nStaged content.',
+          totalLineCount: 5,
+          sourceUri: 'file:///tmp/preview-control.md',
+          sourceScheme: 'file',
+          sidebarTOCHTML: '',
+          id: '',
+          class: '',
+        },
+        '*',
+      );
+    });
+    await page.waitForFunction(() =>
+      (window as unknown as PageWindow).__hostMessages.some(
+        (m) => m.command === 'previewRendered',
+      ),
+    );
+    const cleared = await page.evaluate(() => {
+      const msgs = (window as unknown as PageWindow).__hostMessages;
+      const clearedSel = msgs
+        .filter((m) => m.command === 'previewSelectionChanged')
+        .pop();
+      return {
+        isCollapsed: Boolean(window.getSelection()?.isCollapsed),
+        framed: document.querySelectorAll('.mpe-selected-block').length,
+        clearedPayload: clearedSel?.args?.[1] ?? null,
+      };
+    });
+    expect(cleared.isCollapsed).toBe(true);
+    expect(cleared.framed).toBe(0);
+    expect(cleared.clearedPayload).toEqual({
+      range: null,
+      selectedText: '',
+      diffSide: 'modified',
+    });
+
+    // Part C: With reportPreviewSelection: false, updateHtml does NOT emit previewRendered
+    await openHarness(page, {
+      isDiff: false,
+      clickToRevealSource: false,
+      reportPreviewSelection: false,
+      enhancedSelectionStyle: false,
+    });
+    await page.evaluate(() => {
+      (window as unknown as PageWindow).__hostMessages.length = 0;
+      window.postMessage(
+        {
+          command: 'updateHtml',
+          html: '<p data-source-line="1">Silent refresh.</p>',
+          markdown: 'Silent refresh.',
+          totalLineCount: 1,
+          sourceUri: 'file:///tmp/preview-control.md',
+          sourceScheme: 'file',
+          sidebarTOCHTML: '',
+          id: '',
+          class: '',
+        },
+        '*',
+      );
+    });
+    await page.waitForSelector('p[data-source-line="1"]');
+    await page.waitForTimeout(150);
+    expect(
+      await page.evaluate(() =>
+        (window as unknown as PageWindow).__hostMessages.some(
+          (m) => m.command === 'previewRendered',
+        ),
+      ),
+    ).toBe(false);
+  });
 });

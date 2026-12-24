@@ -894,10 +894,11 @@ export interface WebviewConfig extends Partial<NotebookConfig> {
    */
   enhancedSelectionStyle?: boolean;
   /**
-   * When true, emit diff-aware `previewSelectionChanged` messages to the host
-   * whenever the preview's selection changes (independent of
-   * `clickToRevealSource`). Defaults to `false` so hosts that do not consume
-   * preview selection context pay no overhead on selection changes.
+   * When true, emit diff-aware `previewSelectionChanged`,
+   * `previewFocusChanged`, and `previewRendered` messages to the host
+   * (independent of `clickToRevealSource`). Defaults to `false` so hosts that
+   * do not consume preview context pay no overhead on selection, focus, or
+   * render events.
    */
   reportPreviewSelection?: boolean;
 }

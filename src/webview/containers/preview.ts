@@ -539,6 +539,9 @@ const PreviewContainer = createContainer(() => {
   const lastProgrammaticSelectionKey = useRef<string>('');
   const programmaticOriginalEndLine = useRef<number | null>(null);
   const pendingExternalReveal = useRef<ExternalSelectionRequest | null>(null);
+  const priorSelectionBeforeUpdateRef =
+    useRef<PreviewSelectionMessagePayload | null>(null);
+  const lastReportedFocus = useRef<boolean | null>(null);
   const inFlightHtmlUpdatesRef = useRef<number>(0);
   const frameSyncRaf = useRef<number | null>(null);
   const previewSelectionTimer = useRef<ReturnType<typeof setTimeout> | null>(
@@ -1721,6 +1724,7 @@ const PreviewContainer = createContainer(() => {
             }
 
             scrollMap.current = null;
+            domTextIndex.current = null;
             return resolve();
           })
           .catch(reject);
@@ -2695,6 +2699,159 @@ const PreviewContainer = createContainer(() => {
     [applyExternalSelectionDom, scrollToPosition, scrollToRevealSourceLine],
   );
 
+  const restoreSelectionAfterUpdate = useCallback(
+    (prior: PreviewSelectionMessagePayload | null) => {
+      const element = previewElement.current;
+      if (!element) {
+        return;
+      }
+
+      const clearStale = () => {
+        if (frameSyncRaf.current !== null) {
+          cancelAnimationFrame(frameSyncRaf.current);
+          frameSyncRaf.current = null;
+        }
+        selectDomRange(null);
+        clearSelectedBlockFrames(element);
+        lastSentPreviewSelection.current = '';
+        lastProgrammaticSelectionKey.current = '';
+        programmaticOriginalEndLine.current = null;
+        if (
+          config.reportPreviewSelection &&
+          lastEmittedSelectionKey.current !== ''
+        ) {
+          lastEmittedSelectionKey.current = '';
+          postMessage('previewSelectionChanged', [
+            sourceUri.current,
+            { range: null, selectedText: '', diffSide: 'modified' },
+          ]);
+        }
+      };
+
+      if (!prior || !prior.range || !prior.selectedText) {
+        const currentSel = window.getSelection();
+        if (!currentSel || currentSel.isCollapsed) {
+          clearStale();
+        }
+        return;
+      }
+
+      let domRange: Range | null = null;
+
+      // 1. Check for an exact full-block match first (handles whole paragraphs
+      //    with trailing punctuation, emojis/math, and original-side diff blocks).
+      const blockResult = findElementsForLineRange(
+        element,
+        prior.range.start.line,
+        prior.range.end.line,
+        prior.diffSide,
+      );
+      const blockRange = createDomRangeForElements(blockResult.marked);
+      if (blockRange && blockRange.toString() === prior.selectedText) {
+        domRange = blockRange;
+      }
+
+      // 2. Otherwise try an exact sub-block inline match on the modified side.
+      if (!domRange && prior.diffSide === 'modified' && markdownRef.current) {
+        const offsets = sourceRangeToOffsets(
+          getSourceTextIndex(),
+          prior.range.start,
+          prior.range.end,
+        );
+        const dom = getDomTextIndex();
+        if (offsets && dom) {
+          const first = matchSourceOffsetInPreview(offsets[0]);
+          const last = matchSourceOffsetInPreview(offsets[1]);
+          if (first && last && last.k >= first.k) {
+            const startNode = dom.nodes[dom.nodeIndices[first.k]];
+            const endNode = dom.nodes[dom.nodeIndices[last.k]];
+            const inlineRange = document.createRange();
+            inlineRange.setStart(startNode, dom.offsets[first.k]);
+            let endOffset = Math.min(
+              dom.offsets[last.k] + 1,
+              endNode.data.length,
+            );
+            inlineRange.setEnd(endNode, endOffset);
+            const matchedText = inlineRange.toString();
+            if (
+              matchedText !== prior.selectedText &&
+              prior.selectedText.startsWith(matchedText)
+            ) {
+              const tail = prior.selectedText.slice(matchedText.length);
+              if (
+                endOffset + tail.length <= endNode.data.length &&
+                endNode.data.slice(endOffset, endOffset + tail.length) === tail
+              ) {
+                endOffset += tail.length;
+                inlineRange.setEnd(endNode, endOffset);
+              }
+            }
+            if (inlineRange.toString() === prior.selectedText) {
+              domRange = inlineRange;
+            }
+          }
+        }
+      }
+
+      // Only restore if the exact selected text still lives at the target in
+      // the new DOM; if a diff hunk was staged/removed or text changed, clear
+      // cleanly instead of jumping to an unrelated block.
+      if (!domRange) {
+        clearStale();
+        return;
+      }
+
+      if (previewSelectionTimer.current) {
+        clearTimeout(previewSelectionTimer.current);
+        previewSelectionTimer.current = null;
+      }
+      if (frameSyncRaf.current !== null) {
+        cancelAnimationFrame(frameSyncRaf.current);
+        frameSyncRaf.current = null;
+      }
+
+      programmaticOriginalEndLine.current =
+        prior.diffSide === 'original' ? prior.range.end.line : null;
+
+      if (selectDomRange(domRange)) {
+        if (config.enhancedSelectionStyle) {
+          syncSelectedBlockFrames(element, window.getSelection());
+        }
+        const resolved = resolvePreviewSelection(
+          element,
+          window.getSelection(),
+          mapDomRangeToModifiedSourceRange,
+          programmaticOriginalEndLine.current,
+        );
+        if (resolved) {
+          const emitKey = buildSelectionEmitKey(resolved);
+          lastProgrammaticSelectionKey.current = emitKey;
+          if (
+            config.reportPreviewSelection &&
+            lastEmittedSelectionKey.current !== emitKey
+          ) {
+            lastEmittedSelectionKey.current = emitKey;
+            postMessage('previewSelectionChanged', [
+              sourceUri.current,
+              resolved,
+            ]);
+          }
+        }
+      } else {
+        clearStale();
+      }
+    },
+    [
+      config.enhancedSelectionStyle,
+      config.reportPreviewSelection,
+      getDomTextIndex,
+      getSourceTextIndex,
+      mapDomRangeToModifiedSourceRange,
+      matchSourceOffsetInPreview,
+      postMessage,
+    ],
+  );
+
   const updateHtml = useCallback(
     (html: string, id: string, classes: string) => {
       if (!previewElement.current || !hiddenPreviewElement.current) {
@@ -2723,6 +2880,7 @@ const PreviewContainer = createContainer(() => {
           }
 
           scrollMap.current = null;
+          domTextIndex.current = null;
 
           bindAnchorElementsClickEvent(
             Array.from(previewElement.current.getElementsByTagName('a')),
@@ -2739,15 +2897,16 @@ const PreviewContainer = createContainer(() => {
             } ${classes}`,
           );
 
-          const pendingReveal =
-            inFlightHtmlUpdatesRef.current === 0
-              ? pendingExternalReveal.current
-              : null;
+          const isSettled = inFlightHtmlUpdatesRef.current === 0;
+          const pendingReveal = isSettled
+            ? pendingExternalReveal.current
+            : null;
 
           // scroll to initial position
           if (isLoadingPreviewRef.current) {
             isLoadingPreviewRef.current = false;
             setIsLoadingPreview(false);
+            priorSelectionBeforeUpdateRef.current = null;
             if (pendingReveal) {
               pendingExternalReveal.current = null;
               executeExternalReveal(pendingReveal);
@@ -2759,9 +2918,11 @@ const PreviewContainer = createContainer(() => {
             // loading images will change scrollHeight.
             setTimeout(() => {
               scrollMap.current = null;
+              domTextIndex.current = null;
             }, 2000);
           } else if (pendingReveal) {
             pendingExternalReveal.current = null;
+            priorSelectionBeforeUpdateRef.current = null;
             executeExternalReveal(pendingReveal);
           } else {
             // restore scrollTop
@@ -2771,11 +2932,21 @@ const PreviewContainer = createContainer(() => {
             if (userScrolls.current === scrolls) {
               rememberOwnScroll();
             }
+            if (isSettled) {
+              const priorSel = priorSelectionBeforeUpdateRef.current;
+              priorSelectionBeforeUpdateRef.current = null;
+              restoreSelectionAfterUpdate(priorSel);
+            }
+          }
+
+          if (isSettled && config.reportPreviewSelection) {
+            postMessage('previewRendered', [sourceUri.current]);
           }
         });
       }
     },
     [
+      config.reportPreviewSelection,
       sanitizePreviewHtml,
       executeExternalReveal,
       bindAnchorElementsClickEvent,
@@ -2785,6 +2956,7 @@ const PreviewContainer = createContainer(() => {
       isPresentationMode,
       postMessage,
       rememberOwnScroll,
+      restoreSelectionAfterUpdate,
       scrollToRevealSourceLine,
       enablePreviewZenMode,
     ],
@@ -2944,6 +3116,33 @@ const PreviewContainer = createContainer(() => {
       }
 
       if (data.command === 'updateHtml') {
+        if (
+          !isLoadingPreviewRef.current &&
+          inFlightHtmlUpdatesRef.current === 0 &&
+          previewElement.current
+        ) {
+          const currentSel = window.getSelection();
+          if (
+            currentSel &&
+            !currentSel.isCollapsed &&
+            currentSel.rangeCount > 0 &&
+            isInsidePreviewContent(
+              previewElement.current,
+              currentSel.getRangeAt(0).commonAncestorContainer,
+            )
+          ) {
+            const resolved = resolvePreviewSelection(
+              previewElement.current,
+              currentSel,
+              mapDomRangeToModifiedSourceRange,
+              programmaticOriginalEndLine.current,
+            );
+            priorSelectionBeforeUpdateRef.current =
+              resolved && resolved.selectedText ? resolved : null;
+          } else {
+            priorSelectionBeforeUpdateRef.current = null;
+          }
+        }
         const {
           totalLineCount: total,
           tocHTML,
@@ -3145,6 +3344,7 @@ const PreviewContainer = createContainer(() => {
       getOpenSourcePosition,
       highlightSourceSelection,
       isPresentationMode,
+      mapDomRangeToModifiedSourceRange,
       postMessage,
       previewSyncSource,
       refreshBacklinks,
@@ -3580,6 +3780,28 @@ const PreviewContainer = createContainer(() => {
       }
     };
   }, [onSelectionChange]);
+
+  useEffect(() => {
+    if (!isVSCode || !config.reportPreviewSelection) {
+      return;
+    }
+    const reportFocus = (focused: boolean) => {
+      if (lastReportedFocus.current === focused) {
+        return;
+      }
+      lastReportedFocus.current = focused;
+      postMessage('previewFocusChanged', [sourceUri.current, focused]);
+    };
+    const onFocus = () => reportFocus(true);
+    const onBlur = () => reportFocus(false);
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('blur', onBlur);
+    reportFocus(document.hasFocus());
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [config.reportPreviewSelection, isVSCode, postMessage]);
 
   /**
    * Clicking the preview reveals the clicked text in the editor, at the same
