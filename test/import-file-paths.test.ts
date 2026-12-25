@@ -426,10 +426,9 @@ describe.each(PARSERS)(
 
       test('a file from the web has no directory here', async () => {
         const fetch = global.fetch;
-        global.fetch = jest.fn(async () => ({
-          ok: true,
-          text: async () => '# Remote\n\n![](img/r.png)\n',
-        })) as unknown as typeof fetch;
+        global.fetch = jest.fn(
+          async () => new Response('# Remote\n\n![](img/r.png)\n'),
+        ) as unknown as typeof fetch;
         try {
           const imported = '@import "https://example.com/r.md"\n';
           const { outputString } = await transform(imported, 'pandoc');

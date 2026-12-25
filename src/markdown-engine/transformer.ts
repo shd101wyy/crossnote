@@ -351,6 +351,14 @@ async function isFile(notebook: Notebook, filePath: string): Promise<boolean> {
 }
 
 /**
+ * Whether `loadFile` found an image at an address of the web: its content is
+ * the address then, which is also how `filesCache` keeps such an image.
+ */
+function isWebImage(filePath: string, fileContent: string): boolean {
+  return /^https?:\/\//.test(filePath) && fileContent === filePath;
+}
+
+/**
  *
  * Load file by `filePath`
  * @param filePath
@@ -419,6 +427,7 @@ async function loadFile(
     #  return reject(error)
   */
     // online file
+    const url = filePath;
     // github
     if (filePath.startsWith('https://github.com/')) {
       filePath = filePath
@@ -430,7 +439,9 @@ async function loadFile(
       if (!res.ok) {
         throw new Error(`Failed to fetch ${filePath}: ${res.status}`);
       }
-      return res.text();
+      return /^image\//i.test(res.headers.get('content-type') ?? '')
+        ? url
+        : res.text();
     });
   } else {
     // local file
@@ -1317,11 +1328,14 @@ export async function transformMarkdown(
 
         // URL-decode so `my%20origin.md` resolves to `my origin.md` —
         // standard for markdown links and Obsidian's URI form for
-        // wikilinks / @import targets with spaces in the path.
-        try {
-          filePath = decodeURIComponent(filePath);
-        } catch {
-          // Leave as-is on malformed encoding.
+        // wikilinks / @import targets with spaces in the path. An address of
+        // the web is requested as written: decoded, `82.0%25` is another one.
+        if (!/^https?:\/\//i.test(filePath)) {
+          try {
+            filePath = decodeURIComponent(filePath);
+          } catch {
+            // Leave as-is on malformed encoding.
+          }
         }
 
         let config: BlockAttributes = {};
@@ -1398,42 +1412,8 @@ export async function transformMarkdown(
           !/^https?:\/\//i.test(absoluteFilePath) &&
           isOutsideUntrustedNotebook(notebook, absoluteFilePath);
         const extname = path.extname(absoluteFilePath).toLocaleLowerCase();
-        let output = '';
-        if (filePath === '[TOC]') {
-          /*
-          // NOTE: No need to set this
-          config['depth_from'] = config['depth_from'] ?? 1;
-          config['depth_to'] = config['depth_to'] ?? 6;
-          config['ordered_list'] = config['ordered_list'] ?? true;
-          */
-          config['cmd'] = 'toc';
-          config['hide'] = true;
-          config['run_on_save'] = true;
-          config['modify_source'] = true;
-          if (!notSourceFile) {
-            // mark code_chunk_offset
-            config['code_chunk_offset'] = codeChunkOffset;
-            codeChunkOffset++;
-          }
-
-          const output2 = `\`\`\`text ${stringifyBlockAttributes(
-            config,
-          )}  \n\`\`\`  `;
-          i = end + 1;
-          lineNo = lineNo + 1;
-          outputString = outputString + output2;
-          continue;
-        }
-        // https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Image_types#common_image_file_types
-        else if (
-          !outsideNotebook &&
-          (extname.match(/^\.(apng|avif|gif|jpeg|jpg|png|svg|bmp|webp|emf)/) ||
-            // NOTE: For example, for github image like: ![Screenshot from 2023-10-15 15-34-27](https://github.com/shd101wyy/crossnote/assets/1908863/ede91390-3cca-4b83-8e30-33027bf0a363)
-            // A local file without an extension is an image only when written
-            // as `![](...)`; `@import "Caddyfile"` is shown as a code block below.
-            (extname === '' &&
-              (absoluteFilePath === filePath || !!imageImportMatch)))
-        ) {
+        const imageOutput = () => {
+          let output = '';
           if (importMatch || wikilinkImportMatch) {
             // image
             let imageSrc: string = filesCache[filePath];
@@ -1487,8 +1467,46 @@ export async function transformMarkdown(
               imageImportMatch[3] ?? ''
             })${configStr ? `{${configStr}}` : ''}${imageImportMatch[5]}`;
           }
+          return output;
+        };
+        let output: string;
+        if (filePath === '[TOC]') {
+          /*
+          // NOTE: No need to set this
+          config['depth_from'] = config['depth_from'] ?? 1;
+          config['depth_to'] = config['depth_to'] ?? 6;
+          config['ordered_list'] = config['ordered_list'] ?? true;
+          */
+          config['cmd'] = 'toc';
+          config['hide'] = true;
+          config['run_on_save'] = true;
+          config['modify_source'] = true;
+          if (!notSourceFile) {
+            // mark code_chunk_offset
+            config['code_chunk_offset'] = codeChunkOffset;
+            codeChunkOffset++;
+          }
+
+          const output2 = `\`\`\`text ${stringifyBlockAttributes(
+            config,
+          )}  \n\`\`\`  `;
           i = end + 1;
-          writeLine(lineNo, output);
+          lineNo = lineNo + 1;
+          outputString = outputString + output2;
+          continue;
+        }
+        // https://developer.mozilla.org/en-US/docs/Web/Media/Formats/Image_types#common_image_file_types
+        else if (
+          !outsideNotebook &&
+          (extname.match(/^\.(apng|avif|gif|jpeg|jpg|png|svg|bmp|webp|emf)/) ||
+            // NOTE: For example, for github image like: ![Screenshot from 2023-10-15 15-34-27](https://github.com/shd101wyy/crossnote/assets/1908863/ede91390-3cca-4b83-8e30-33027bf0a363)
+            // A local file without an extension is an image only when written
+            // as `![](...)`; `@import "Caddyfile"` is shown as a code block below.
+            (extname === '' &&
+              (absoluteFilePath === filePath || !!imageImportMatch)))
+        ) {
+          i = end + 1;
+          writeLine(lineNo, imageOutput());
           lineNo = lineNo + 1;
           continue;
         } else {
@@ -1515,6 +1533,16 @@ export async function transformMarkdown(
               filesCache,
             );
             filesCache[absoluteFilePath] = fileContent;
+
+            // The address of a badge can have a dot in it that starts no
+            // extension (`.../Coverage-82.0%25-green`, `.../stars/a/b.js`):
+            // what the web answers with an image is one (vscode-mpe#1968).
+            if (isWebImage(absoluteFilePath, fileContent)) {
+              i = end + 1;
+              writeLine(lineNo, imageOutput());
+              lineNo = lineNo + 1;
+              continue;
+            }
 
             if (config['line_begin'] || config['line_end']) {
               const lines = fileContent.split(/\n/);
