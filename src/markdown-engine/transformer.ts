@@ -24,6 +24,7 @@ import { MarkdownParser } from '../notebook/types';
 import * as PDF from '../tools/pdf';
 import { COLON_FENCE_CODE_LANGUAGES } from '../custom-markdown-it-features/colon-fenced-code-blocks';
 import { parseBlockInfo } from '../lib/block-info/parse-block-info';
+import { withoutClosingSequence } from './atx-heading';
 import { CustomSubjects } from './custom-subjects';
 import HeadingIdGenerator from './heading-id-generator';
 import { renderLess } from '../lib/render-less';
@@ -1086,7 +1087,9 @@ export async function transformMarkdown(
       // ========== End: Custom Comment ==========
       // ========== Start: Heading ==========
       else if ((headingMatch = line.match(/^(#{1,7})\s.*/))) {
-        let heading = line.replace(headingMatch[1], '').trim();
+        let heading = withoutClosingSequence(
+          line.replace(headingMatch[1], ''),
+        ).trim();
         const tag = headingMatch[1];
         const level = tag.length;
 
@@ -1098,7 +1101,11 @@ export async function transformMarkdown(
         let ignore = false;
         let opt: BlockAttributes = {};
         if (optMatch) {
-          heading = heading.replace(optMatch[0], '').trim();
+          // The closing sequence may stand before the attributes as well:
+          // `## Usage ## {#usage}`, as pandoc writes it.
+          heading = withoutClosingSequence(
+            heading.replace(optMatch[0], '').trim(),
+          ).trim();
 
           try {
             opt = parseBlockAttributes(optMatch[0]);

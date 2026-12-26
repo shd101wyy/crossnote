@@ -12,6 +12,7 @@
  * the same parsing rules without re-implementing them.  All functions
  * are pure (no I/O, no vscode types) — easy to unit-test.
  */
+import { withoutClosingSequence } from '../markdown-engine/atx-heading';
 import HeadingIdGenerator from '../markdown-engine/heading-id-generator';
 
 /**
@@ -42,6 +43,16 @@ export function extractBlockIds(
 }
 
 /**
+ * What a heading says: `raw` is what follows the opening `#` of its line, and
+ * neither a trailing `{#id .class}` span nor the closing `##` is part of it.
+ */
+function headingTextOf(raw: string): string {
+  return withoutClosingSequence(
+    withoutClosingSequence(raw).replace(/\s*\{[^}]+\}\s*$/, ''),
+  ).trim();
+}
+
+/**
  * Extract every ATX heading (`# Title`, `## Subtitle`, …) and return
  * `{ level, text, slug }` triples in source order.  `slug` is what
  * crossnote's HeadingIdGenerator produces — the value the click
@@ -54,7 +65,8 @@ export function extractBlockIds(
  * If a heading has a trailing `{#explicit-id}` block-attribute span
  * (the syntax crossnote's curly-bracket-attributes plugin
  * recognises), it's stripped before slugifying so the slug matches
- * the heading text rather than the literal `{...}` block.
+ * the heading text rather than the literal `{...}` block.  The closing
+ * `##` of `## Title ##` is no part of the text either.
  */
 export function extractHeadings(
   text: string,
@@ -81,7 +93,7 @@ export function extractHeadings(
     const headingMatch = line.match(/^(#{1,6})\s+(.+?)\s*$/);
     if (!headingMatch) continue;
     const level = headingMatch[1].length;
-    const headingText = headingMatch[2].replace(/\s*\{[^}]+\}\s*$/, '').trim();
+    const headingText = headingTextOf(headingMatch[2]);
     if (!headingText) continue;
     const slug = headingIdGenerator.generateId(headingText);
     out.push({ level, text: headingText, slug });
@@ -146,7 +158,7 @@ function findLine(text: string, fragment: string): number {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     if (!line.match(/^#{1,6}\s+/)) continue;
-    const attrMatch = line.match(/\{([^}]+)\}\s*$/);
+    const attrMatch = withoutClosingSequence(line).match(/\{([^}]+)\}\s*$/);
     if (!attrMatch) continue;
     // `(?:^|\s)#([a-zA-Z][\w-]*)` — `#` at start-of-curly or after
     // whitespace, followed by an identifier.  Avoids matching
@@ -163,14 +175,11 @@ function findLine(text: string, fragment: string): number {
     const line = lines[i];
     if (line.match(/^#{1,6}\s+/)) {
       // Strip the heading marker AND any trailing `{#explicit-id …}`
-      // attribute span, the same way extractHeadings does.  Without
+      // attribute span or closing `##`, the same way extractHeadings does.  Without
       // this, `## My Heading {#custom-id}` would slug to
       // `my-heading-custom-id` instead of `my-heading`, and a link to
       // `#my-heading` wouldn't resolve to it.
-      const heading = line
-        .replace(/^#+\s+/, '')
-        .replace(/\s*\{[^}]+\}\s*$/, '')
-        .trim();
+      const heading = headingTextOf(line.replace(/^#+\s+/, ''));
       const headingId = headingIdGenerator.generateId(heading);
       if (headingId === fragment) {
         return i;
