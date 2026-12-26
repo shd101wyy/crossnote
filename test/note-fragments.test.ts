@@ -79,6 +79,26 @@ describe('extractHeadings', () => {
     expect(out[0].text).toBe('Custom ID heading');
   });
 
+  it('leaves the closing hashes of a heading out of its text', () => {
+    const text = [
+      '# Setup Guide #',
+      '## Usage ########',
+      '## With an id ## {#my-id}',
+      '## With an id inside {#my-id} ##',
+      '### ###',
+      '## C#',
+      '## Not closed \\##',
+    ].join('\n');
+    expect(extractHeadings(text)).toEqual([
+      { level: 1, text: 'Setup Guide', slug: 'setup-guide' },
+      { level: 2, text: 'Usage', slug: 'usage' },
+      { level: 2, text: 'With an id', slug: 'with-an-id' },
+      { level: 2, text: 'With an id inside', slug: 'with-an-id-inside' },
+      { level: 2, text: 'C#', slug: 'c' },
+      { level: 2, text: 'Not closed \\##', slug: 'not-closed-' },
+    ]);
+  });
+
   it('disambiguates duplicate headings the way HeadingIdGenerator does', () => {
     const text = '# Setup\n\n# Setup\n\n# Setup';
     expect(extractHeadings(text).map((h) => h.slug)).toEqual([
@@ -207,6 +227,23 @@ describe('findFragmentTargetLine', () => {
     expect(findFragmentTargetLine(text, 'welcome')).toBe(0);
     expect(findFragmentTargetLine(text, 'part-one')).toBe(2);
     expect(findFragmentTargetLine(text, 'spacey')).toBe(4);
+  });
+
+  it('finds a heading that ends in closing hashes', () => {
+    const text = [
+      '# Title #',
+      '',
+      '## Setup guide ##',
+      '',
+      '## Other ## {#one}',
+      '',
+      '## More {#two} ##',
+    ].join('\n');
+    expect(findFragmentTargetLine(text, 'setup-guide')).toBe(2);
+    expect(findFragmentTargetLine(text, 'Setup guide')).toBe(2);
+    expect(findFragmentTargetLine(text, 'one')).toBe(4);
+    expect(findFragmentTargetLine(text, 'other')).toBe(4);
+    expect(findFragmentTargetLine(text, 'two')).toBe(6);
   });
 
   it('prefers the explicit id over the auto-slug when both could match', () => {
