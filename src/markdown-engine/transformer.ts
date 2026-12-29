@@ -1672,9 +1672,13 @@ export async function transformMarkdown(
             } else if (extname === '.csv') {
               // csv file
               const parseResult = Papa.parse(fileContent.trim());
-              if (parseResult.errors.length) {
+              // A file with one column has no delimiter to detect: not an error
+              const error = parseResult.errors.find(
+                (e) => e.type !== 'Delimiter',
+              );
+              if (error) {
                 output = `<pre class="language-text"><code>${escape(
-                  parseResult.errors[0].toString(),
+                  `CSV parse error: ${error.message}`,
                 )}</code></pre>  `;
               } else {
                 // format csv to markdown table

@@ -1,3 +1,5 @@
+import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 import * as cheerio from 'cheerio';
 import { renderCsv } from '../src/renderers/csv';
@@ -93,5 +95,41 @@ describe('```csv fenced block', () => {
     const $ = await render(['```csv', 'a,b', '1,"oops', '```'].join('\n'));
     expect($('table').length).toBe(0);
     expect($('pre').text()).toContain('CSV parse error');
+  });
+});
+
+describe('@import of a csv file', () => {
+  let directory: string;
+  let notebook: Notebook;
+  const render = async (file: string, content: string) => {
+    fs.writeFileSync(path.join(directory, file), content);
+    const engine = notebook.getNoteMarkdownEngine(
+      path.join(directory, 'note.md'),
+    );
+    const { html } = await engine.parseMD(`@import "${file}"`, parseOpts);
+    return cheerio.load(html);
+  };
+
+  beforeAll(async () => {
+    directory = fs.mkdtempSync(path.join(os.tmpdir(), 'crossnote-csv-'));
+    fs.writeFileSync(path.join(directory, 'note.md'), '');
+    notebook = await Notebook.init({ notebookPath: directory, config: {} });
+  });
+
+  afterAll(() => {
+    fs.rmSync(directory, { recursive: true, force: true });
+  });
+
+  test('renders a single-column file', async () => {
+    const $ = await render('one.csv', 'name\nAli\nSara\n');
+    expect($('table th').text()).toBe('name');
+    expect($('table td').length).toBe(2);
+    expect($('pre').length).toBe(0);
+  });
+
+  test('shows the parse error for a malformed file', async () => {
+    const $ = await render('bad.csv', 'a,b\n1,"oops\n');
+    expect($('table').length).toBe(0);
+    expect($('pre').text()).toContain('CSV parse error: Quoted field');
   });
 });
